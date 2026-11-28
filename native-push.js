@@ -21,6 +21,15 @@
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-mid{z-index:4;justify-content:flex-start;flex:0;align-self:flex-start;align-items:flex-start;text-align:left;padding-top:calc(env(safe-area-inset-top,0px) + 20px)}
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-mid .av{display:none}
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-btns{z-index:5}
+#call-ui:not(.cl-vid){background:linear-gradient(180deg,#0E3FD6 0%,#2C2BC9 45%,#140F6B 80%,#0A1050 100%)!important}
+#call-ui:not(.cl-vid)::after{content:"";position:absolute;left:0;right:0;bottom:0;height:200px;pointer-events:none;z-index:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%2335D4FF'/%3E%3Cstop offset='1' stop-color='%23B04DFF'/%3E%3C/linearGradient%3E%3ClinearGradient id='f' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%233B3BFF' stop-opacity='0'/%3E%3Cstop offset='1' stop-color='%233B3BFF' stop-opacity='.35'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 120 C100 30 180 190 280 110 C340 60 380 70 400 44 L400 200 L0 200Z' fill='url(%23f)'/%3E%3Cpath d='M0 120 C100 30 180 190 280 110 C340 60 380 70 400 44' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Cpath d='M0 144 C120 60 220 200 310 124 C360 82 390 96 400 80' fill='none' stroke='url(%23g)' stroke-opacity='.5' stroke-width='2'/%3E%3C/svg%3E") bottom/100% 100% no-repeat}
+#call-ui .cl-mid,#call-ui .cl-btns{position:relative;z-index:2}
+#call-ui .cl-btns{position:absolute!important;z-index:3}
+#call-ui:not(.cl-in):not(.cl-vid) .cl-btns{flex-wrap:wrap;row-gap:18px;padding-bottom:46px!important}
+#call-ui:not(.cl-in):not(.cl-vid) .cl-btns .cl-w:last-child{flex:0 0 100%}
+#call-ui:not(.cl-in):not(.cl-vid) .cl-btns .cl-w:last-child .cl-b{width:80px!important;height:80px!important;box-shadow:0 0 28px rgba(229,51,75,.65)!important}
+#call-ui:not(.cl-in):not(.cl-vid) .cl-btns .cl-w:last-child .cl-b svg{width:34px;height:34px}
+#call-ui .cl-title{text-align:center;font-size:26px;font-weight:500;margin-bottom:18px}
 `;
   try {
     const st = document.createElement("style");
@@ -36,6 +45,15 @@
       const r = origDraw.apply(this, arguments);
       try {
         const ui = document.getElementById("call-ui");
+        if (ui && typeof call !== "undefined" && call && call.state === "calling" && !ui.classList.contains("cl-vid")) {
+          const mid0 = ui.querySelector(".cl-mid");
+          if (mid0 && !mid0.querySelector(".cl-title")) {
+            const t0 = document.createElement("div");
+            t0.className = "cl-title";
+            t0.textContent = "📞 Calling…";
+            mid0.insertBefore(t0, mid0.firstChild);
+          }
+        }
         if (ui && typeof call !== "undefined" && call && call.state === "incoming") {
           ui.classList.add("cl-in");
           const mid = ui.querySelector(".cl-mid");
@@ -59,6 +77,7 @@
       try { c = (typeof call !== "undefined") ? call : null; } catch (e) {}
       const wasCalling = !!(c && !c.ended && c.caller && c.state === "calling" && !fromRemote);
       const r = origEnd.apply(this, arguments);
+      try { if (window.CircleNative && window.CircleNative.resetAudio) window.CircleNative.resetAudio(); } catch (e) {}
       if (wasCalling) {
         try { if (typeof pushNotify === "function") pushNotify(c.peer, { kind: "cancel", callId: c.id }); } catch (e) {}
       }
@@ -189,10 +208,94 @@
       }
       if (!N.getPendingAccept) return;
       const pid = N.getPendingAccept();
+      /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
+      if (pid) { pending = pid; coverAt = coverAt || Date.now(); }
       if (pid && typeof call !== "undefined" && call && call.id === pid && call.state === "incoming") {
         N.clearPendingAccept();
         acceptCall();
       }
+      if (pending) {
+        const up = typeof call !== "undefined" && call && call.id === pending && call.state !== "incoming";
+        if (up || Date.now() - coverAt > 25000) { try { N.callUp(); } catch (e) {} pending = ""; coverAt = 0; }
+      }
     } catch (e) {}
-  }, 400);
+  }, 150);
+
+  let pending = "", coverAt = 0;
+})();
+
+/* ---------- 5: one-time "allow the call screen" setup (Redmi / Xiaomi and Android 14+ block it by default) ---------- */
+(function () {
+  const cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  const LS = "circle_callperm_v1";
+  let shown = false;
+
+  function perms() {
+    try { return JSON.parse(window.CircleNative.callPerms()); } catch (e) { return null; }
+  }
+  function ls(k, v) {
+    try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {}
+    return null;
+  }
+  function steps(p) {
+    const s = [];
+    if (!p.fs) s.push(["fullscreen", "Full-screen notifications", "Lets the call screen open over the lock screen."]);
+    if (!p.ov) s.push(["overlay", "Display over other apps", "Lets the call screen pop up when the app is closed."]);
+    if (p.mi) s.push(["xiaomi", "Redmi / Xiaomi permissions", "Turn ON: Show on lock screen, and Display pop-up windows while running in the background."]);
+    if (!p.bat) s.push(["battery", "Allow background activity", "Stops the phone from killing Circle, so calls always ring."]);
+    return s;
+  }
+
+  function close() {
+    const d = document.getElementById("cp-dlg");
+    if (d) d.remove();
+    shown = false;
+  }
+
+  function render() {
+    const p = perms();
+    if (!p) return;
+    const list = steps(p);
+    let d = document.getElementById("cp-dlg");
+    if (!list.length) { if (d) close(); return; }
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "cp-dlg";
+      d.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(10,14,40,.72);display:flex;align-items:center;justify-content:center;padding:20px;font-family:inherit";
+      document.body.appendChild(d);
+    }
+    d.innerHTML = '<div style="background:#fff;color:#111;border-radius:20px;max-width:420px;width:100%;padding:20px;max-height:90vh;overflow:auto">' +
+      '<div style="font-size:20px;font-weight:700;margin-bottom:6px">Turn on the call screen</div>' +
+      '<div style="font-size:14px;opacity:.75;margin-bottom:14px">So calls ring like WhatsApp, even when the phone is locked. Tap each button and switch the permission ON, then come back.</div>' +
+      list.map(function (x) {
+        return '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #eee">' +
+          '<div style="flex:1"><div style="font-weight:600;font-size:15px">' + x[1] + '</div><div style="font-size:12.5px;opacity:.7">' + x[2] + '</div></div>' +
+          '<button data-cp="' + x[0] + '" style="background:#0B3DD8;color:#fff;border:0;border-radius:12px;padding:10px 14px;font-weight:600">Open</button></div>';
+      }).join("") +
+      '<div style="display:flex;gap:10px;margin-top:14px"><button id="cp-later" style="flex:1;background:#eef;border:0;border-radius:12px;padding:12px;font-weight:600">Later</button>' +
+      '<button id="cp-done" style="flex:1;background:#1FB45A;color:#fff;border:0;border-radius:12px;padding:12px;font-weight:600">Done</button></div></div>';
+    d.querySelectorAll("[data-cp]").forEach(function (b) {
+      b.onclick = function () { try { window.CircleNative.openCallSetting(b.getAttribute("data-cp")); } catch (e) {} };
+    });
+    d.querySelector("#cp-later").onclick = function () { ls(LS, "later:" + Date.now()); close(); };
+    d.querySelector("#cp-done").onclick = function () { ls(LS, "done"); close(); };
+  }
+
+  /* open it by hand any time from the console / a settings button: openCallSetup() */
+  window.openCallSetup = function () { shown = true; render(); };
+
+  setInterval(function () {
+    try {
+      if (typeof me === "undefined" || !me || !window.CircleNative || !window.CircleNative.callPerms) return;
+      if (shown) { render(); return; }  /* refresh after the user comes back from Settings */
+      const v = ls(LS) || "";
+      if (v === "done") return;
+      if (v.indexOf("later:") === 0 && Date.now() - Number(v.slice(6)) < 86400000) return;
+      if (typeof call !== "undefined" && call) return;
+      if (window.CircleNative.getPendingAccept()) return;
+      shown = true;
+      render();
+    } catch (e) {}
+  }, 2500);
 })();
