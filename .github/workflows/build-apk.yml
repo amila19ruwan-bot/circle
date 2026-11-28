@@ -114,12 +114,22 @@ jobs:
             @Override
             public void onStart() {
               super.onStart();
+              CallHelper.foreground = true;
               final WebView webView = getBridge().getWebView();
 
-              /* the page (native-push.js) tells us whether the scrolled area under the finger is at its top */
+              /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
                 public void setTop(boolean t) { atTop = t; }
+
+                @JavascriptInterface
+                public void saveConfig(String url, String key, String uid) { CallHelper.saveConfig(MainActivity.this, url, key, uid); }
+
+                @JavascriptInterface
+                public String getPendingAccept() { return CallHelper.getPendingAccept(); }
+
+                @JavascriptInterface
+                public void clearPendingAccept() { CallHelper.pendingAcceptId = ""; }
               }, "CircleNative");
 
               if (!backPatched) {
@@ -153,8 +163,513 @@ jobs:
                 swipe.postDelayed(() -> swipe.setRefreshing(false), 1000);
               });
             }
+
+            @Override
+            public void onStop() {
+              super.onStop();
+              CallHelper.foreground = false;
+            }
           }
           JAVA
+
+      - name: Add incoming call screen (full-screen ringing)
+        run: |
+          cd app/android/app
+          cat > src/main/java/com/circle/test/CallHelper.java <<'JAVA'
+          package com.circle.test;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.media.AudioAttributes;
+          import android.media.AudioManager;
+          import android.media.MediaPlayer;
+          import android.media.RingtoneManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          public class CallHelper {
+            public static final int NOTIF_ID = 7001;
+            public static volatile boolean foreground = false;
+            public static volatile String pendingAcceptId = "";
+            public static volatile long pendingAt = 0;
+
+            private static MediaPlayer player;
+            private static Vibrator vib;
+            private static boolean ringing = false;
+            private static final Handler main = new Handler(Looper.getMainLooper());
+            private static Runnable stopper;
+
+            public static synchronized boolean isRinging() { return ringing; }
+
+            public static synchronized void startRing(Context ctx) {
+              stopRing();
+              ringing = true;
+              try {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                int mode = am.getRingerMode();
+                if (mode == AudioManager.RINGER_MODE_NORMAL) {
+                  Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                  player = new MediaPlayer();
+                  player.setDataSource(ctx, uri);
+                  player.setAudioAttributes(new AudioAttributes.Builder()
+                      .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                  player.setLooping(true);
+                  player.prepare();
+                  player.start();
+                }
+                if (mode != AudioManager.RINGER_MODE_SILENT) {
+                  vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+                  long[] pat = {0, 900, 900};
+                  if (vib != null) {
+                    if (Build.VERSION.SDK_INT >= 26) vib.vibrate(VibrationEffect.createWaveform(pat, 0));
+                    else vib.vibrate(pat, 0);
+                  }
+                }
+              } catch (Exception e) {}
+              stopper = new Runnable() { public void run() { stopRing(); } };
+              main.postDelayed(stopper, 45000);
+            }
+
+            public static synchronized void stopRing() {
+              ringing = false;
+              try { if (stopper != null) main.removeCallbacks(stopper); } catch (Exception e) {}
+              try { if (player != null) { player.stop(); player.release(); } } catch (Exception e) {}
+              player = null;
+              try { if (vib != null) vib.cancel(); } catch (Exception e) {}
+              vib = null;
+            }
+
+            public static void saveConfig(Context ctx, String url, String key, String uid) {
+              SharedPreferences sp = ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE);
+              sp.edit().putString("url", url).putString("key", key).putString("uid", uid).apply();
+            }
+
+            public static String getPendingAccept() {
+              if (pendingAcceptId == null || pendingAcceptId.isEmpty()) return "";
+              if (System.currentTimeMillis() - pendingAt > 60000) { pendingAcceptId = ""; return ""; }
+              return pendingAcceptId;
+            }
+
+            /* tell the caller "declined" through the Supabase Realtime broadcast REST endpoint */
+            public static void sendDecline(Context ctx, final String callerId, final String callId) {
+              if (callerId == null || callId == null) return;
+              SharedPreferences sp = ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE);
+              final String url = sp.getString("url", "");
+              final String key = sp.getString("key", "");
+              final String uid = sp.getString("uid", "");
+              if (url.isEmpty() || key.isEmpty() || uid.isEmpty()) return;
+              new Thread(new Runnable() {
+                public void run() {
+                  try {
+                    String body = "{\"messages\":[{\"topic\":\"call-" + callerId + "\",\"event\":\"sig\",\"private\":false,"
+                        + "\"payload\":{\"type\":\"decline\",\"callId\":\"" + callId + "\",\"from\":\"" + uid + "\"}}]}";
+                    HttpURLConnection c = (HttpURLConnection) new URL(url + "/realtime/v1/api/broadcast").openConnection();
+                    c.setRequestMethod("POST");
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    c.setRequestProperty("apikey", key);
+                    c.setRequestProperty("Authorization", "Bearer " + key);
+                    OutputStream os = c.getOutputStream();
+                    os.write(body.getBytes("UTF-8"));
+                    os.close();
+                    c.getResponseCode();
+                    c.disconnect();
+                  } catch (Exception e) {}
+                }
+              }).start();
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/CallActionReceiver.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.NotificationManager;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+
+          public class CallActionReceiver extends BroadcastReceiver {
+            @Override
+            public void onReceive(Context c, Intent i) {
+              CallHelper.stopRing();
+              NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+              nm.cancel(CallHelper.NOTIF_ID);
+              CallHelper.sendDecline(c, i.getStringExtra("callerId"), i.getStringExtra("callId"));
+              IncomingCallActivity.dismiss(i.getStringExtra("callId"));
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/CircleMessagingService.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Intent;
+          import android.os.Build;
+          import androidx.core.app.NotificationCompat;
+          import com.google.firebase.messaging.RemoteMessage;
+          import java.util.Map;
+
+          public class CircleMessagingService extends com.capacitorjs.plugins.pushnotifications.MessagingService {
+
+            @Override
+            public void onMessageReceived(RemoteMessage m) {
+              Map<String, String> d = m.getData();
+              String type = d.get("type");
+              if ("call".equals(type)) {
+                /* if the app is open, the web app rings by itself */
+                if (!CallHelper.foreground) showCall(d);
+                return;
+              }
+              if ("call_cancel".equals(type)) {
+                String id = d.get("callId");
+                CallHelper.stopRing();
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                nm.cancel(CallHelper.NOTIF_ID);
+                IncomingCallActivity.dismiss(id);
+                return;
+              }
+              super.onMessageReceived(m);
+            }
+
+            private void showCall(Map<String, String> d) {
+              String callId = d.get("callId") == null ? "" : d.get("callId");
+              String callerId = d.get("callerId") == null ? "" : d.get("callerId");
+              String name = d.get("callerName") == null ? "Circle" : d.get("callerName");
+              String avatar = d.get("avatar") == null ? "" : d.get("avatar");
+              String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
+
+              CallHelper.startRing(getApplicationContext());
+
+              NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+              if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel("incoming_calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(ch);
+              }
+
+              int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+
+              Intent full = new Intent(this, IncomingCallActivity.class);
+              full.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+              full.putExtra("callId", callId).putExtra("callerId", callerId).putExtra("callerName", name)
+                  .putExtra("avatar", avatar).putExtra("callKind", kind);
+              PendingIntent fullPi = PendingIntent.getActivity(this, 13, full, flags);
+
+              Intent acc = new Intent(this, IncomingCallActivity.class);
+              acc.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+              acc.putExtra("callId", callId).putExtra("callerId", callerId).putExtra("callerName", name)
+                  .putExtra("avatar", avatar).putExtra("callKind", kind).putExtra("autoAccept", true);
+              PendingIntent accPi = PendingIntent.getActivity(this, 11, acc, flags);
+
+              Intent dec = new Intent(this, CallActionReceiver.class);
+              dec.putExtra("callId", callId).putExtra("callerId", callerId);
+              PendingIntent decPi = PendingIntent.getBroadcast(this, 12, dec, flags);
+
+              Notification n = new NotificationCompat.Builder(this, "incoming_calls")
+                  .setSmallIcon(android.R.drawable.sym_action_call)
+                  .setContentTitle(name)
+                  .setContentText("video".equals(kind) ? "Incoming video call" : "Incoming voice call")
+                  .setPriority(NotificationCompat.PRIORITY_MAX)
+                  .setCategory(NotificationCompat.CATEGORY_CALL)
+                  .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                  .setOngoing(true)
+                  .setAutoCancel(false)
+                  .setTimeoutAfter(45000)
+                  .setFullScreenIntent(fullPi, true)
+                  .setContentIntent(fullPi)
+                  .addAction(0, "Decline", decPi)
+                  .addAction(0, "Answer", accPi)
+                  .build();
+              nm.notify(CallHelper.NOTIF_ID, n);
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/IncomingCallActivity.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Activity;
+          import android.app.KeyguardManager;
+          import android.app.NotificationManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Color;
+          import android.graphics.Outline;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewOutlineProvider;
+          import android.view.WindowManager;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          public class IncomingCallActivity extends Activity {
+            private static IncomingCallActivity current;
+            private String callId = "", callerId = "", callerName = "Circle", avatar = "", callKind = "audio";
+            private final Handler h = new Handler(Looper.getMainLooper());
+
+            static void dismiss(final String id) {
+              final IncomingCallActivity a = current;
+              if (a != null && id != null && id.equals(a.callId)) {
+                a.runOnUiThread(new Runnable() { public void run() { a.finish(); } });
+              }
+            }
+
+            private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+            @Override
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              current = this;
+              if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                  | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                  | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                  | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+
+              Intent in = getIntent();
+              if (in.getStringExtra("callId") != null) callId = in.getStringExtra("callId");
+              if (in.getStringExtra("callerId") != null) callerId = in.getStringExtra("callerId");
+              if (in.getStringExtra("callerName") != null) callerName = in.getStringExtra("callerName");
+              if (in.getStringExtra("avatar") != null) avatar = in.getStringExtra("avatar");
+              if (in.getStringExtra("callKind") != null) callKind = in.getStringExtra("callKind");
+              boolean video = "video".equals(callKind);
+
+              if (!CallHelper.isRinging()) CallHelper.startRing(getApplicationContext());
+
+              FrameLayout root = new FrameLayout(this);
+              GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                  new int[]{0xFF1747D9, 0xFF4A35D8, 0xFF2A1A7A});
+              root.setBackground(bg);
+
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+              col.setGravity(Gravity.CENTER_HORIZONTAL);
+              col.setPadding(dp(24), dp(64), dp(24), dp(56));
+              root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+              TextView title = new TextView(this);
+              title.setText(video ? "Incoming Video Call" : "Incoming Call");
+              title.setTextColor(Color.WHITE);
+              title.setTextSize(22);
+              col.addView(title, new LinearLayout.LayoutParams(-2, -2));
+
+              FrameLayout box = new FrameLayout(this);
+              GradientDrawable ring = new GradientDrawable();
+              ring.setShape(GradientDrawable.OVAL);
+              ring.setColor(0x33FFFFFF);
+              ring.setStroke(dp(5), 0xCC6C93FF);
+              box.setBackground(ring);
+              TextView initial = new TextView(this);
+              String nm = callerName.trim();
+              initial.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+              initial.setTextColor(Color.WHITE);
+              initial.setTextSize(64);
+              initial.setTypeface(Typeface.DEFAULT_BOLD);
+              initial.setGravity(Gravity.CENTER);
+              box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+              final ImageView photo = new ImageView(this);
+              photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+              photo.setVisibility(View.INVISIBLE);
+              photo.setClipToOutline(true);
+              photo.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+              });
+              FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -1);
+              plp.setMargins(dp(8), dp(8), dp(8), dp(8));
+              box.addView(photo, plp);
+              LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(196), dp(196));
+              blp.topMargin = dp(48);
+              col.addView(box, blp);
+
+              TextView name = new TextView(this);
+              name.setText(callerName);
+              name.setTextColor(Color.WHITE);
+              name.setTextSize(32);
+              name.setTypeface(Typeface.DEFAULT_BOLD);
+              name.setGravity(Gravity.CENTER);
+              LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+              nlp.topMargin = dp(28);
+              col.addView(name, nlp);
+
+              TextView sub = new TextView(this);
+              sub.setText(video ? "Incoming video call..." : "Incoming call...");
+              sub.setTextColor(0xD9FFFFFF);
+              sub.setTextSize(17);
+              LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+              slp.topMargin = dp(8);
+              col.addView(sub, slp);
+
+              View spacer = new View(this);
+              col.addView(spacer, new LinearLayout.LayoutParams(0, 0, 1f));
+
+              LinearLayout row = new LinearLayout(this);
+              row.setOrientation(LinearLayout.HORIZONTAL);
+              LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+              rlp.leftMargin = dp(16); rlp.rightMargin = dp(16);
+              row.addView(column(0xFFE5334B, false, "Decline", new View.OnClickListener() {
+                public void onClick(View v) { doDecline(); }
+              }), new LinearLayout.LayoutParams(0, -2, 1f));
+              row.addView(column(0xFF1FB45A, true, "Accept", new View.OnClickListener() {
+                public void onClick(View v) { doAccept(); }
+              }), new LinearLayout.LayoutParams(0, -2, 1f));
+              col.addView(row, rlp);
+
+              setContentView(root);
+
+              loadPhoto(photo, initial);
+
+              h.postDelayed(new Runnable() {
+                public void run() { CallHelper.stopRing(); cancelNotif(); finish(); }
+              }, 43000);
+
+              if (in.getBooleanExtra("autoAccept", false)) doAccept();
+            }
+
+            private View column(int color, boolean accept, String label, View.OnClickListener l) {
+              LinearLayout c = new LinearLayout(this);
+              c.setOrientation(LinearLayout.VERTICAL);
+              c.setGravity(Gravity.CENTER_HORIZONTAL);
+              FrameLayout f = new FrameLayout(this);
+              GradientDrawable g = new GradientDrawable();
+              g.setShape(GradientDrawable.OVAL);
+              g.setColor(color);
+              f.setBackground(g);
+              f.setElevation(dp(8));
+              ImageView ic = new ImageView(this);
+              ic.setImageResource(android.R.drawable.ic_menu_call);
+              ic.setColorFilter(Color.WHITE);
+              if (!accept) ic.setRotation(135);
+              FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER);
+              f.addView(ic, ilp);
+              f.setOnClickListener(l);
+              c.addView(f, new LinearLayout.LayoutParams(dp(78), dp(78)));
+              TextView t = new TextView(this);
+              t.setText(label);
+              t.setTextColor(Color.WHITE);
+              t.setTextSize(16);
+              LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+              tlp.topMargin = dp(10);
+              c.addView(t, tlp);
+              return c;
+            }
+
+            private void loadPhoto(final ImageView iv, final TextView initial) {
+              if (avatar == null || !avatar.startsWith("http")) return;
+              new Thread(new Runnable() {
+                public void run() {
+                  try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(avatar).openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(6000);
+                    final Bitmap bm = BitmapFactory.decodeStream(c.getInputStream());
+                    c.disconnect();
+                    if (bm != null) {
+                      runOnUiThread(new Runnable() {
+                        public void run() { iv.setImageBitmap(bm); iv.setVisibility(View.VISIBLE); initial.setVisibility(View.INVISIBLE); }
+                      });
+                    }
+                  } catch (Exception e) {}
+                }
+              }).start();
+            }
+
+            private void cancelNotif() {
+              try {
+                ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(CallHelper.NOTIF_ID);
+              } catch (Exception e) {}
+            }
+
+            private void doDecline() {
+              CallHelper.stopRing();
+              cancelNotif();
+              CallHelper.sendDecline(getApplicationContext(), callerId, callId);
+              finish();
+            }
+
+            private void doAccept() {
+              CallHelper.stopRing();
+              cancelNotif();
+              final Runnable launch = new Runnable() {
+                public void run() {
+                  CallHelper.pendingAcceptId = callId;
+                  CallHelper.pendingAt = System.currentTimeMillis();
+                  Intent i = new Intent(IncomingCallActivity.this, MainActivity.class);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                  startActivity(i);
+                  finish();
+                }
+              };
+              KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+              if (Build.VERSION.SDK_INT >= 26 && km != null && km.isKeyguardLocked()) {
+                km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+                  @Override public void onDismissSucceeded() { launch.run(); }
+                });
+              } else {
+                launch.run();
+              }
+            }
+
+            @Override
+            protected void onDestroy() {
+              super.onDestroy();
+              if (current == this) current = null;
+              h.removeCallbacksAndMessages(null);
+            }
+          }
+          JAVA
+
+          cd "$GITHUB_WORKSPACE/app/android/app/src/main"
+          python3 - <<'PY'
+          p = "AndroidManifest.xml"
+          s = open(p).read()
+          comps = """
+              <activity android:name=".IncomingCallActivity" android:exported="false"
+                  android:launchMode="singleTask" android:excludeFromRecents="true"
+                  android:showWhenLocked="true" android:turnScreenOn="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <service android:name=".CircleMessagingService" android:exported="false">
+                  <intent-filter android:priority="100">
+                      <action android:name="com.google.firebase.MESSAGING_EVENT" />
+                  </intent-filter>
+              </service>
+              <receiver android:name=".CallActionReceiver" android:exported="false" />
+          """
+          perms = """
+              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+          """
+          s = s.replace("</application>", comps + "</application>", 1)
+          s = s.replace("</manifest>", perms + "</manifest>", 1)
+          open(p, "w").write(s)
+          PY
+          cat AndroidManifest.xml
 
       - name: Set app icon from repo
         run: |
