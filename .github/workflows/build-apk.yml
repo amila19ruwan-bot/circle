@@ -101,6 +101,13 @@ jobs:
           package com.circle.test;
 
           import android.view.ViewGroup;
+          import android.view.Gravity;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
           import androidx.activity.OnBackPressedCallback;
@@ -111,10 +118,93 @@ jobs:
             private boolean backPatched = false;
             private volatile boolean atTop = true;
 
+            private FrameLayout cover;
+
+            private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+            /* shown the moment you tap Accept, so the home page never shows: looks like the call screen */
+            private void showCover() {
+              if (cover != null) return;
+              FrameLayout f = new FrameLayout(this);
+              f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                  new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050}));
+              f.setClickable(true);
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+              col.setGravity(Gravity.CENTER_HORIZONTAL);
+              col.setPadding(dp(24), dp(96), dp(24), dp(40));
+              f.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+              TextView title = new TextView(this);
+              title.setText("Connecting\u2026");
+              title.setTextColor(Color.WHITE);
+              title.setTextSize(26);
+              col.addView(title, new LinearLayout.LayoutParams(-2, -2));
+
+              FrameLayout box = new FrameLayout(this);
+              GradientDrawable ring = new GradientDrawable();
+              ring.setShape(GradientDrawable.OVAL);
+              ring.setColor(0x33FFFFFF);
+              ring.setStroke(dp(6), 0xFF4F8BFF);
+              box.setBackground(ring);
+              String nm = CallHelper.pendingName == null ? "" : CallHelper.pendingName.trim();
+              if (CallHelper.callerBitmap != null) {
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setImageBitmap(CallHelper.callerBitmap);
+                iv.setClipToOutline(true);
+                iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                  @Override public void getOutline(android.view.View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+                });
+                FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(-1, -1);
+                ilp.setMargins(dp(7), dp(7), dp(7), dp(7));
+                box.addView(iv, ilp);
+              } else {
+                TextView ini = new TextView(this);
+                ini.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+                ini.setTextColor(Color.WHITE);
+                ini.setTextSize(72);
+                ini.setGravity(Gravity.CENTER);
+                box.addView(ini, new FrameLayout.LayoutParams(-1, -1));
+              }
+              LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(214), dp(214));
+              blp.topMargin = dp(40);
+              col.addView(box, blp);
+
+              TextView name = new TextView(this);
+              name.setText(nm);
+              name.setTextColor(Color.WHITE);
+              name.setTextSize(34);
+              name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+              name.setGravity(Gravity.CENTER);
+              LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+              nlp.topMargin = dp(26);
+              col.addView(name, nlp);
+
+              TextView sub = new TextView(this);
+              sub.setText("Joining the call\u2026");
+              sub.setTextColor(0xD9FFFFFF);
+              sub.setTextSize(18);
+              LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+              slp.topMargin = dp(6);
+              col.addView(sub, slp);
+
+              addContentView(f, new ViewGroup.LayoutParams(-1, -1));
+              cover = f;
+              f.postDelayed(() -> hideCover(), 25000);
+            }
+
+            private void hideCover() {
+              if (cover == null) return;
+              try { ((ViewGroup) cover.getParent()).removeView(cover); } catch (Exception e) {}
+              cover = null;
+            }
+
             @Override
             public void onStart() {
               super.onStart();
               CallHelper.foreground = true;
+              if (!CallHelper.getPendingAccept().isEmpty()) showCover();
               final WebView webView = getBridge().getWebView();
 
               /* bridge between the web page (native-push.js) and the app */
@@ -130,6 +220,44 @@ jobs:
 
                 @JavascriptInterface
                 public void clearPendingAccept() { CallHelper.pendingAcceptId = ""; }
+
+                @JavascriptInterface
+                public String callPerms() {
+                  return "{\"fs\":" + CallHelper.canFullScreen(MainActivity.this)
+                      + ",\"ov\":" + CallHelper.canOverlay(MainActivity.this)
+                      + ",\"bat\":" + CallHelper.ignoringBattery(MainActivity.this)
+                      + ",\"mi\":" + CallHelper.isXiaomi() + "}";
+                }
+
+                @JavascriptInterface
+                public void callUp() { runOnUiThread(() -> hideCover()); }
+
+                @JavascriptInterface
+                public void setSpeaker(final boolean on) {
+                  runOnUiThread(() -> {
+                    try {
+                      android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                      am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
+                      am.setSpeakerphoneOn(on);
+                    } catch (Exception e) {}
+                  });
+                }
+
+                @JavascriptInterface
+                public void resetAudio() {
+                  runOnUiThread(() -> {
+                    try {
+                      android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                      am.setSpeakerphoneOn(false);
+                      am.setMode(android.media.AudioManager.MODE_NORMAL);
+                    } catch (Exception e) {}
+                  });
+                }
+
+                @JavascriptInterface
+                public void openCallSetting(final String which) {
+                  runOnUiThread(() -> CallHelper.openSetting(MainActivity.this, which));
+                }
               }, "CircleNative");
 
               if (!backPatched) {
@@ -172,6 +300,67 @@ jobs:
           }
           JAVA
 
+      - name: Add heads-up call banner layout
+        run: |
+          cd app/android/app/src/main/res
+          mkdir -p layout drawable
+          cat > drawable/notif_call_bg.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#0E3FD6" android:centerColor="#3B2FD0" android:endColor="#2A1A7A" />
+            <corners android:radius="26dp" />
+            <stroke android:width="1.5dp" android:color="#99B7C8FF" />
+          </shape>
+          XML
+          cat > drawable/notif_btn_red.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <gradient android:angle="0" android:startColor="#FF3B55" android:endColor="#E0123A" />
+            <corners android:radius="30dp" />
+          </shape>
+          XML
+          cat > drawable/notif_btn_green.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <gradient android:angle="0" android:startColor="#12C65A" android:endColor="#0A9B3E" />
+            <corners android:radius="30dp" />
+          </shape>
+          XML
+          cat > layout/notif_call.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:orientation="vertical" android:padding="12dp"
+              android:background="@drawable/notif_call_bg">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+              <ImageView android:id="@+id/nc_avatar" android:layout_width="64dp" android:layout_height="64dp"
+                  android:scaleType="centerCrop" />
+              <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                  android:orientation="vertical" android:paddingLeft="14dp">
+                <TextView android:id="@+id/nc_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold"
+                    android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/nc_sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="#E6FFFFFF" android:textSize="15sp" android:maxLines="1" />
+              </LinearLayout>
+              <TextView android:id="@+id/nc_kind" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:textSize="22sp" android:textColor="#FFFFFF" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:layout_marginTop="10dp">
+              <TextView android:id="@+id/nc_decline" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1"
+                  android:layout_marginRight="8dp" android:gravity="center" android:text="Decline"
+                  android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold"
+                  android:background="@drawable/notif_btn_red" />
+              <TextView android:id="@+id/nc_accept" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1"
+                  android:layout_marginLeft="8dp" android:gravity="center"
+                  android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold"
+                  android:background="@drawable/notif_btn_green" />
+            </LinearLayout>
+          </LinearLayout>
+          XML
+
       - name: Add incoming call screen (full-screen ringing)
         run: |
           cd app/android/app
@@ -200,6 +389,9 @@ jobs:
             public static volatile boolean foreground = false;
             public static volatile String pendingAcceptId = "";
             public static volatile long pendingAt = 0;
+            public static volatile String pendingName = "";
+            public static volatile String pendingKind = "audio";
+            public static volatile android.graphics.Bitmap callerBitmap = null;
 
             private static MediaPlayer player;
             private static Vibrator vib;
@@ -288,6 +480,64 @@ jobs:
                   } catch (Exception e) {}
                 }
               }).start();
+            }
+
+            /* ---- call-screen permissions (full-screen intent, overlay, Xiaomi, battery) ---- */
+            public static boolean canFullScreen(Context ctx) {
+              if (Build.VERSION.SDK_INT >= 34) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                return nm.canUseFullScreenIntent();
+              }
+              return true;
+            }
+
+            public static boolean canOverlay(Context ctx) {
+              return Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(ctx);
+            }
+
+            public static boolean ignoringBattery(Context ctx) {
+              if (Build.VERSION.SDK_INT < 23) return true;
+              android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+              return pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+            }
+
+            public static boolean isXiaomi() {
+              String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
+              String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+              return m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") || b.contains("xiaomi");
+            }
+
+            private static boolean tryStart(Context ctx, android.content.Intent i) {
+              try {
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                return true;
+              } catch (Exception e) { return false; }
+            }
+
+            public static void openSetting(Context ctx, String which) {
+              String pkg = ctx.getPackageName();
+              Uri pu = Uri.parse("package:" + pkg);
+              boolean ok = false;
+              if ("fullscreen".equals(which) && Build.VERSION.SDK_INT >= 34) {
+                ok = tryStart(ctx, new android.content.Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", pu));
+              } else if ("overlay".equals(which)) {
+                ok = tryStart(ctx, new android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pu));
+              } else if ("battery".equals(which)) {
+                ok = tryStart(ctx, new android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pu));
+              } else if ("xiaomi".equals(which)) {
+                android.content.Intent mi = new android.content.Intent("miui.intent.action.APP_PERM_EDITOR");
+                mi.setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity");
+                mi.putExtra("extra_pkgname", pkg);
+                ok = tryStart(ctx, mi);
+                if (!ok) {
+                  android.content.Intent mi2 = new android.content.Intent("miui.intent.action.APP_PERM_EDITOR");
+                  mi2.setPackage("com.miui.securitycenter");
+                  mi2.putExtra("extra_pkgname", pkg);
+                  ok = tryStart(ctx, mi2);
+                }
+              }
+              if (!ok) tryStart(ctx, new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pu));
             }
           }
           JAVA
@@ -381,22 +631,76 @@ jobs:
               dec.putExtra("callId", callId).putExtra("callerId", callerId);
               PendingIntent decPi = PendingIntent.getBroadcast(this, 12, dec, flags);
 
-              Notification n = new NotificationCompat.Builder(this, "incoming_calls")
+              final boolean isVideo = "video".equals(kind);
+              final String fName = name, fKind = kind, fAvatar = avatar;
+              final PendingIntent fFull = fullPi, fAcc = accPi, fDec = decPi;
+              nm.notify(CallHelper.NOTIF_ID, buildBanner(fName, isVideo, null, fFull, fAcc, fDec, false));
+              /* load the caller photo, then refresh the banner quietly */
+              if (fAvatar.startsWith("http")) {
+                try {
+                  java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL(fAvatar).openConnection();
+                  hc.setConnectTimeout(3000);
+                  hc.setReadTimeout(3000);
+                  android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(hc.getInputStream());
+                  hc.disconnect();
+                  if (bm != null && CallHelper.isRinging()) {
+                    nm.notify(CallHelper.NOTIF_ID, buildBanner(fName, isVideo, roundBitmap(bm), fFull, fAcc, fDec, true));
+                  }
+                } catch (Exception e) {}
+              }
+
+              /* Xiaomi/Redmi often block the full-screen notification. When the phone is locked or the screen is off,
+                 and "Display over other apps" is on, open the call screen directly. When the phone is in use,
+                 the banner above is shown instead. */
+              android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+              android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+              boolean locked = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+              if (locked && CallHelper.canOverlay(this)) {
+                try { startActivity(full); } catch (Exception e) {}
+              }
+            }
+
+            private android.graphics.Bitmap roundBitmap(android.graphics.Bitmap src) {
+              int sz = Math.min(src.getWidth(), src.getHeight());
+              android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+              android.graphics.Canvas c = new android.graphics.Canvas(out);
+              android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+              c.drawCircle(sz / 2f, sz / 2f, sz / 2f, p);
+              p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN));
+              c.drawBitmap(src, (sz - src.getWidth()) / 2f, (sz - src.getHeight()) / 2f, p);
+              return android.graphics.Bitmap.createScaledBitmap(out, 160, 160, true);
+            }
+
+            private Notification buildBanner(String name, boolean video, android.graphics.Bitmap photo,
+                PendingIntent fullPi, PendingIntent accPi, PendingIntent decPi, boolean quiet) {
+              android.widget.RemoteViews rv = new android.widget.RemoteViews(getPackageName(), R.layout.notif_call);
+              rv.setTextViewText(R.id.nc_name, name);
+              rv.setTextViewText(R.id.nc_sub, video ? "Incoming video call..." : "Incoming call...");
+              rv.setTextViewText(R.id.nc_kind, video ? "\uD83D\uDCF9" : "\uD83D\uDCDE");
+              rv.setTextViewText(R.id.nc_accept, video ? "Accept Video" : "Accept");
+              if (photo != null) rv.setImageViewBitmap(R.id.nc_avatar, photo);
+              else rv.setImageViewResource(R.id.nc_avatar, android.R.drawable.sym_action_call);
+              rv.setOnClickPendingIntent(R.id.nc_decline, decPi);
+              rv.setOnClickPendingIntent(R.id.nc_accept, accPi);
+              return new NotificationCompat.Builder(this, "incoming_calls")
                   .setSmallIcon(android.R.drawable.sym_action_call)
                   .setContentTitle(name)
-                  .setContentText("video".equals(kind) ? "Incoming video call" : "Incoming voice call")
+                  .setContentText(video ? "Incoming video call" : "Incoming voice call")
+                  .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                  .setCustomContentView(rv)
+                  .setCustomHeadsUpContentView(rv)
+                  .setCustomBigContentView(rv)
                   .setPriority(NotificationCompat.PRIORITY_MAX)
                   .setCategory(NotificationCompat.CATEGORY_CALL)
                   .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                   .setOngoing(true)
                   .setAutoCancel(false)
+                  .setOnlyAlertOnce(quiet)
                   .setTimeoutAfter(45000)
                   .setFullScreenIntent(fullPi, true)
                   .setContentIntent(fullPi)
-                  .addAction(0, "Decline", decPi)
-                  .addAction(0, "Answer", accPi)
                   .build();
-              nm.notify(CallHelper.NOTIF_ID, n);
+
             }
           }
           JAVA
@@ -410,6 +714,11 @@ jobs:
           import android.content.Intent;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
+          import android.graphics.Canvas;
+          import android.graphics.LinearGradient;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.Shader;
           import android.graphics.Color;
           import android.graphics.Outline;
           import android.graphics.Typeface;
@@ -443,6 +752,39 @@ jobs:
 
             private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
+            /* glowing wave decoration at the bottom of the call screen */
+            private static class Wave extends View {
+              private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint line2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+              Wave(Context c) {
+                super(c);
+                line.setStyle(Paint.Style.STROKE); line.setStrokeWidth(5f);
+                line2.setStyle(Paint.Style.STROKE); line2.setStrokeWidth(3f);
+                fill.setStyle(Paint.Style.FILL);
+              }
+              @Override protected void onDraw(Canvas c) {
+                int w = getWidth(), h = getHeight();
+                if (w == 0 || h == 0) return;
+                line.setShader(new LinearGradient(0, 0, w, 0, 0xFF35D4FF, 0xFFB04DFF, Shader.TileMode.CLAMP));
+                line2.setShader(new LinearGradient(0, 0, w, 0, 0x8835D4FF, 0x88B04DFF, Shader.TileMode.CLAMP));
+                fill.setShader(new LinearGradient(0, 0, 0, h, 0x00000000, 0x553B3BFF, Shader.TileMode.CLAMP));
+                Path a = new Path();
+                a.moveTo(0, h * 0.60f);
+                a.cubicTo(w * 0.25f, h * 0.15f, w * 0.45f, h * 0.95f, w * 0.70f, h * 0.55f);
+                a.cubicTo(w * 0.85f, h * 0.30f, w * 0.95f, h * 0.35f, w, h * 0.22f);
+                Path f = new Path(a);
+                f.lineTo(w, h); f.lineTo(0, h); f.close();
+                c.drawPath(f, fill);
+                c.drawPath(a, line);
+                Path b = new Path();
+                b.moveTo(0, h * 0.72f);
+                b.cubicTo(w * 0.30f, h * 0.30f, w * 0.55f, h * 1.00f, w * 0.78f, h * 0.62f);
+                b.cubicTo(w * 0.90f, h * 0.45f, w * 0.97f, h * 0.50f, w, h * 0.40f);
+                c.drawPath(b, line2);
+              }
+            }
+
             @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
@@ -464,86 +806,139 @@ jobs:
               if (!CallHelper.isRinging()) CallHelper.startRing(getApplicationContext());
 
               FrameLayout root = new FrameLayout(this);
-              GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                  new int[]{0xFF1747D9, 0xFF4A35D8, 0xFF2A1A7A});
-              root.setBackground(bg);
+          GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+              new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050});
+          root.setBackground(bg);
+          try {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(0xFF0A1050);
+          } catch (Exception e) {}
 
-              LinearLayout col = new LinearLayout(this);
-              col.setOrientation(LinearLayout.VERTICAL);
-              col.setGravity(Gravity.CENTER_HORIZONTAL);
-              col.setPadding(dp(24), dp(64), dp(24), dp(56));
-              root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+          /* glowing wave at the bottom */
+          FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(-1, dp(230), Gravity.BOTTOM);
+          root.addView(new Wave(this), wlp);
 
-              TextView title = new TextView(this);
-              title.setText(video ? "Incoming Video Call" : "Incoming Call");
-              title.setTextColor(Color.WHITE);
-              title.setTextSize(22);
-              col.addView(title, new LinearLayout.LayoutParams(-2, -2));
+          LinearLayout col = new LinearLayout(this);
+          col.setOrientation(LinearLayout.VERTICAL);
+          col.setGravity(Gravity.CENTER_HORIZONTAL);
+          col.setPadding(dp(24), dp(56), dp(24), dp(40));
+          root.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
-              FrameLayout box = new FrameLayout(this);
-              GradientDrawable ring = new GradientDrawable();
-              ring.setShape(GradientDrawable.OVAL);
-              ring.setColor(0x33FFFFFF);
-              ring.setStroke(dp(5), 0xCC6C93FF);
-              box.setBackground(ring);
-              TextView initial = new TextView(this);
-              String nm = callerName.trim();
-              initial.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
-              initial.setTextColor(Color.WHITE);
-              initial.setTextSize(64);
-              initial.setTypeface(Typeface.DEFAULT_BOLD);
-              initial.setGravity(Gravity.CENTER);
-              box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
-              final ImageView photo = new ImageView(this);
-              photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-              photo.setVisibility(View.INVISIBLE);
-              photo.setClipToOutline(true);
-              photo.setOutlineProvider(new ViewOutlineProvider() {
-                @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
-              });
-              FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -1);
-              plp.setMargins(dp(8), dp(8), dp(8), dp(8));
-              box.addView(photo, plp);
-              LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(196), dp(196));
-              blp.topMargin = dp(48);
-              col.addView(box, blp);
+          TextView bell = new TextView(this);
+          bell.setText("\uD83D\uDD14");
+          bell.setTextSize(34);
+          bell.setGravity(Gravity.CENTER);
+          col.addView(bell, new LinearLayout.LayoutParams(-2, -2));
 
-              TextView name = new TextView(this);
-              name.setText(callerName);
-              name.setTextColor(Color.WHITE);
-              name.setTextSize(32);
-              name.setTypeface(Typeface.DEFAULT_BOLD);
-              name.setGravity(Gravity.CENTER);
-              LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
-              nlp.topMargin = dp(28);
-              col.addView(name, nlp);
+          TextView title = new TextView(this);
+          title.setText(video ? "Incoming Video Call" : "Incoming Call");
+          title.setTextColor(Color.WHITE);
+          title.setTextSize(26);
+          col.addView(title, new LinearLayout.LayoutParams(-2, -2));
 
-              TextView sub = new TextView(this);
-              sub.setText(video ? "Incoming video call..." : "Incoming call...");
-              sub.setTextColor(0xD9FFFFFF);
-              sub.setTextSize(17);
-              LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-              slp.topMargin = dp(8);
-              col.addView(sub, slp);
+          /* avatar with glow rings */
+          FrameLayout holder = new FrameLayout(this);
+          final View halo = new View(this);
+          GradientDrawable haloBg = new GradientDrawable();
+          haloBg.setShape(GradientDrawable.OVAL);
+          haloBg.setColor(0x14FFFFFF);
+          haloBg.setStroke(dp(2), 0x446C93FF);
+          halo.setBackground(haloBg);
+          holder.addView(halo, new FrameLayout.LayoutParams(dp(270), dp(270), Gravity.CENTER));
+          try {
+            android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofPropertyValuesHolder(halo,
+                android.animation.PropertyValuesHolder.ofFloat("scaleX", 0.92f, 1.08f),
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.92f, 1.08f),
+                android.animation.PropertyValuesHolder.ofFloat("alpha", 1f, 0.35f));
+            pulse.setDuration(1400);
+            pulse.setRepeatCount(android.animation.ObjectAnimator.INFINITE);
+            pulse.setRepeatMode(android.animation.ObjectAnimator.REVERSE);
+            pulse.start();
+          } catch (Exception e) {}
 
-              View spacer = new View(this);
-              col.addView(spacer, new LinearLayout.LayoutParams(0, 0, 1f));
+          FrameLayout box = new FrameLayout(this);
+          GradientDrawable ring = new GradientDrawable();
+          ring.setShape(GradientDrawable.OVAL);
+          ring.setColor(0x33FFFFFF);
+          ring.setStroke(dp(6), 0xFF4F8BFF);
+          box.setBackground(ring);
+          TextView initial = new TextView(this);
+          String nm = callerName.trim();
+          initial.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+          initial.setTextColor(Color.WHITE);
+          initial.setTextSize(72);
+          initial.setTypeface(Typeface.DEFAULT_BOLD);
+          initial.setGravity(Gravity.CENTER);
+          box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+          final ImageView photo = new ImageView(this);
+          photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+          photo.setVisibility(View.INVISIBLE);
+          photo.setClipToOutline(true);
+          photo.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+          });
+          FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -1);
+          plp.setMargins(dp(7), dp(7), dp(7), dp(7));
+          box.addView(photo, plp);
+          holder.addView(box, new FrameLayout.LayoutParams(dp(214), dp(214), Gravity.CENTER));
 
-              LinearLayout row = new LinearLayout(this);
-              row.setOrientation(LinearLayout.HORIZONTAL);
-              LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-              rlp.leftMargin = dp(16); rlp.rightMargin = dp(16);
-              row.addView(column(0xFFE5334B, false, "Decline", new View.OnClickListener() {
-                public void onClick(View v) { doDecline(); }
-              }), new LinearLayout.LayoutParams(0, -2, 1f));
-              row.addView(column(0xFF1FB45A, true, "Accept", new View.OnClickListener() {
-                public void onClick(View v) { doAccept(); }
-              }), new LinearLayout.LayoutParams(0, -2, 1f));
-              col.addView(row, rlp);
+          if (video) {
+            FrameLayout badge = new FrameLayout(this);
+            GradientDrawable bgd = new GradientDrawable();
+            bgd.setShape(GradientDrawable.OVAL);
+            bgd.setColor(0xFF2D6BFF);
+            bgd.setStroke(dp(3), 0x88FFFFFF);
+            badge.setBackground(bgd);
+            ImageView cam = new ImageView(this);
+            cam.setImageResource(android.R.drawable.ic_menu_camera);
+            cam.setColorFilter(Color.WHITE);
+            badge.addView(cam, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+            FrameLayout.LayoutParams blp2 = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
+            blp2.rightMargin = dp(34); blp2.bottomMargin = dp(34);
+            holder.addView(badge, blp2);
+          }
+          LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(270), dp(270));
+          hlp.topMargin = dp(14);
+          col.addView(holder, hlp);
 
-              setContentView(root);
+          TextView name = new TextView(this);
+          name.setText(callerName);
+          name.setTextColor(Color.WHITE);
+          name.setTextSize(34);
+          name.setTypeface(Typeface.DEFAULT_BOLD);
+          name.setGravity(Gravity.CENTER);
+          name.setMaxLines(2);
+          LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+          nlp.topMargin = dp(8);
+          col.addView(name, nlp);
 
-              loadPhoto(photo, initial);
+          TextView sub = new TextView(this);
+          sub.setText(video ? "Incoming video call..." : "Incoming call...");
+          sub.setTextColor(0xD9FFFFFF);
+          sub.setTextSize(18);
+          LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+          slp.topMargin = dp(6);
+          col.addView(sub, slp);
+
+
+          View spacer = new View(this);
+          col.addView(spacer, new LinearLayout.LayoutParams(0, 0, 1f));
+
+          LinearLayout row = new LinearLayout(this);
+          row.setOrientation(LinearLayout.HORIZONTAL);
+          LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+          rlp.leftMargin = dp(8); rlp.rightMargin = dp(8);
+          row.addView(column(0xFFE5334B, false, "Decline", new View.OnClickListener() {
+            public void onClick(View v) { doDecline(); }
+          }), new LinearLayout.LayoutParams(0, -2, 1f));
+          row.addView(column(0xFF1FB45A, true, "Accept", new View.OnClickListener() {
+            public void onClick(View v) { doAccept(); }
+          }), new LinearLayout.LayoutParams(0, -2, 1f));
+          col.addView(row, rlp);
+
+          setContentView(root);
+
+          loadPhoto(photo, initial);
 
               h.postDelayed(new Runnable() {
                 public void run() { CallHelper.stopRing(); cancelNotif(); finish(); }
@@ -566,10 +961,10 @@ jobs:
               ic.setImageResource(android.R.drawable.ic_menu_call);
               ic.setColorFilter(Color.WHITE);
               if (!accept) ic.setRotation(135);
-              FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER);
+              FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER);
               f.addView(ic, ilp);
               f.setOnClickListener(l);
-              c.addView(f, new LinearLayout.LayoutParams(dp(78), dp(78)));
+              c.addView(f, new LinearLayout.LayoutParams(dp(86), dp(86)));
               TextView t = new TextView(this);
               t.setText(label);
               t.setTextColor(Color.WHITE);
@@ -591,6 +986,7 @@ jobs:
                     final Bitmap bm = BitmapFactory.decodeStream(c.getInputStream());
                     c.disconnect();
                     if (bm != null) {
+                      CallHelper.callerBitmap = bm;
                       runOnUiThread(new Runnable() {
                         public void run() { iv.setImageBitmap(bm); iv.setVisibility(View.VISIBLE); initial.setVisibility(View.INVISIBLE); }
                       });
@@ -620,6 +1016,8 @@ jobs:
                 public void run() {
                   CallHelper.pendingAcceptId = callId;
                   CallHelper.pendingAt = System.currentTimeMillis();
+                  CallHelper.pendingName = callerName;
+                  CallHelper.pendingKind = callKind;
                   Intent i = new Intent(IncomingCallActivity.this, MainActivity.class);
                   i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                   startActivity(i);
@@ -665,6 +1063,8 @@ jobs:
               <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
               <uses-permission android:name="android.permission.VIBRATE" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
           """
           s = s.replace("</application>", comps + "</application>", 1)
           s = s.replace("</manifest>", perms + "</manifest>", 1)
