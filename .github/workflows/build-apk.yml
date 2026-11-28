@@ -175,6 +175,7 @@ jobs:
       - name: Add incoming call screen (full-screen ringing)
         run: |
           cd app/android/app
+          sed -i '0,/dependencies {/s//dependencies {\n    implementation "com.google.firebase:firebase-messaging:24.0.1"/' build.gradle
           cat > src/main/java/com/circle/test/CallHelper.java <<'JAVA'
           package com.circle.test;
 
