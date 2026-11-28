@@ -86,7 +86,7 @@ async function startCall(kind){
     const reI = setInterval(() => {
       if (!call || call.id !== cid || call.state !== "calling") return clearInterval(reI);
       sendSig(peer, { type: "ring", callId: cid, kind });
-    }, 3000);
+    }, 1000);
     wakeOn();
   } catch (e) {
     callStarting = false;
@@ -118,6 +118,7 @@ async function onSig(p){
     ]);
     if (!u || !f || call) return;
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
+    peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
     drawCall();
     ringLoop("in");
     sendSig(p.from, { type: "ringing", callId: p.callId });
