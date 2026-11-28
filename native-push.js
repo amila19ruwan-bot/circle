@@ -79,7 +79,8 @@
   function onTap(action) {
     try {
       const d = (action && action.notification && action.notification.data) || {};
-      if (d.from && typeof openChat === "function") openChat(d.from);
+      const f = d.sender || d.from;
+      if (f && typeof openChat === "function") openChat(f);
     } catch (e) {}
   }
 
