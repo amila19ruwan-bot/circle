@@ -76,8 +76,10 @@
       let c = null;
       try { c = (typeof call !== "undefined") ? call : null; } catch (e) {}
       const wasCalling = !!(c && !c.ended && c.caller && c.state === "calling" && !fromRemote);
+      const wasNat = !!(c && c.nat);
       const r = origEnd.apply(this, arguments);
       try { if (window.CircleNative && window.CircleNative.resetAudio) window.CircleNative.resetAudio(); } catch (e) {}
+      if (wasNat) { try { setTimeout(function () { if (window.CircleNative && window.CircleNative.toBackground) window.CircleNative.toBackground(); }, 400); } catch (e) {} }
       if (wasCalling) {
         try { if (typeof pushNotify === "function") pushNotify(c.peer, { kind: "cancel", callId: c.id }); } catch (e) {}
       }
@@ -196,7 +198,30 @@
 (function () {
   const cap = window.Capacitor;
   if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
-  let cfg = "";
+  let cfg = "", pending = "", coverAt = 0, booted = "";
+
+  /* Build the incoming call straight from the push data (caller id, name, photo) instead of waiting for the
+     caller's next "ring" signal, wait until our own channel is joined, then accept. */
+  async function bootFromPush(pid) {
+    booted = pid;
+    const N = window.CircleNative;
+    let info = {};
+    try { info = JSON.parse(N.getPendingInfo()); } catch (e) { return; }
+    if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
+    if (typeof call !== "undefined" && call) return;             /* the ring signal already built it */
+    seenCalls.add(pid);
+    call = newCall(info.callerId, { id: info.callerId, name: info.name || "Circle", avatar_url: info.avatar || "" },
+      info.kind === "video" ? "video" : "audio", false, pid);
+    call.nat = true;
+    peerChannel(info.callerId);
+    drawCall();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 6000 && !(callCh && callCh.state === "joined")) await new Promise(function (r) { setTimeout(r, 100); });
+    if (!call || call.id !== pid) return;                        /* caller cancelled meanwhile */
+    try { N.clearPendingAccept(); } catch (e) {}
+    acceptCall();
+  }
+
   setInterval(function () {
     try {
       const N = window.CircleNative;
@@ -210,7 +235,9 @@
       const pid = N.getPendingAccept();
       /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
       if (pid) { pending = pid; coverAt = coverAt || Date.now(); }
+      if (pid && booted !== pid && N.getPendingInfo && typeof me !== "undefined" && me && typeof callCh !== "undefined" && callCh) bootFromPush(pid);
       if (pid && typeof call !== "undefined" && call && call.id === pid && call.state === "incoming") {
+        call.nat = true;
         N.clearPendingAccept();
         acceptCall();
       }
@@ -220,8 +247,6 @@
       }
     } catch (e) {}
   }, 150);
-
-  let pending = "", coverAt = 0;
 })();
 
 /* ---------- 5: one-time "allow the call screen" setup (Redmi / Xiaomi and Android 14+ block it by default) ---------- */
