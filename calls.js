@@ -80,7 +80,7 @@ async function startCall(kind){
     ringLoop("out");
     call.ringT = setTimeout(() => { if (call && call.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
     sendSig(peer, { type: "ring", callId: call.id, kind });
-    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind });
+    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" });
     /* keep ringing while the other phone wakes up and opens the app from the notification */
     const cid = call.id;
     const reI = setInterval(() => {
@@ -316,6 +316,7 @@ const CALL_IC = {
   share: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 13V7M9 10l3-3 3 3M8 20h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   flip: '<svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3M20 15a8 8 0 0 1-14 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 3v4h-4M6 21v-4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   msg: '<svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="currentColor"/></svg>',
+  spk: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   end: '<svg viewBox="0 0 24 24"><path d="M3 13c4-4 14-4 18 0l-2.5 3-3.5-2v-2c-2-.7-4-.7-6 0v2l-3.5 2L3 13z" fill="currentColor"/></svg>'
 };
 /* ---------- video quality: Low / Medium / High (saved per viewer) ---------- */
@@ -354,6 +355,12 @@ function cycleVq(){
   try { localStorage.setItem("cl-vq", vq); } catch (e) {}
   applyVq(); paintBtns();
 }
+function toggleSpeaker(){
+  if (!call || !window.CircleNative || !window.CircleNative.setSpeaker) return;
+  call.spk = !call.spk;
+  try { window.CircleNative.setSpeaker(call.spk); } catch (e) {}
+  paintBtns();
+}
 function paintBtns(){
   const c = call, b = document.getElementById("cl-btns"); if (!c || !b) return;
   const w = (btn, label) => `<div class="cl-w">${btn}<span>${label}</span></div>`;
@@ -364,13 +371,16 @@ function paintBtns(){
       w(`<button class="cl-b grn" onclick="acceptCall()" aria-label="Answer">${c.kind === "video" ? CALL_IC.cam : CALL_IC.mic}</button>`, "Answer");
     return;
   }
+  const nat = window.CircleNative && window.CircleNative.setSpeaker;
+  if (nat && c.spk === undefined){ c.spk = c.kind === "video"; try { window.CircleNative.setSpeaker(c.spk); } catch (e) {} }
   b.innerHTML =
     w(`<button id="cl-mute" class="cl-b ${c.muted ? "off" : ""}" onclick="toggleMute()" aria-label="Mute">${c.muted ? CALL_IC.micOff : CALL_IC.mic}</button>`, "Mute") +
+    (nat ? w(`<button id="cl-spk" class="cl-b ${c.spk ? "on" : ""}" onclick="toggleSpeaker()" aria-label="Speaker">${CALL_IC.spk}</button>`, "Speaker") : "") +
     (c.kind === "video" ? w(`<button id="cl-cam" class="cl-b ${c.camOff ? "off" : ""}" onclick="toggleCam()" aria-label="Video">${c.camOff ? CALL_IC.camOff : CALL_IC.cam}</button>`, "Video") : "") +
     (c.kind === "video" && !CALL_IS_PHONE ? w(`<button id="cl-share" class="cl-b ${c.sharing ? "on" : ""}" onclick="toggleShare()" aria-label="Screen share">${CALL_IC.share}</button>`, "Screen Share") : "") +
     (c.kind === "video" ? w(`<button class="cl-b" onclick="flipCam()" aria-label="Switch camera">${CALL_IC.flip}</button>`, "Switch") : "") +
     (c.kind === "video" ? w(`<button class="cl-b vq" onclick="cycleVq()" aria-label="Video quality">${VQ[vq].label}</button>`, "Quality") : "") +
-    w(`<button class="cl-b red" onclick="hangUp()" aria-label="End call">${CALL_IC.end}</button>`, "End");
+    w(`<button class="cl-b red" onclick="hangUp()" aria-label="End call">${CALL_IC.end}</button>`, "End Call");
 }
 
 function setSt(t){
