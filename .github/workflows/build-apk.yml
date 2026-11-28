@@ -254,6 +254,26 @@ jobs:
                   });
                 }
 
+                /* caller details from the push, so the web page can build the call without waiting for a "ring" signal */
+                @JavascriptInterface
+                public String getPendingInfo() {
+                  try {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("callId", CallHelper.getPendingAccept());
+                    o.put("callerId", CallHelper.pendingCallerId);
+                    o.put("name", CallHelper.pendingName);
+                    o.put("avatar", CallHelper.pendingAvatar);
+                    o.put("kind", CallHelper.pendingKind);
+                    return o.toString();
+                  } catch (Exception e) { return "{}"; }
+                }
+
+                /* after a call that was answered from outside the app ends, go back to where the user was */
+                @JavascriptInterface
+                public void toBackground() {
+                  runOnUiThread(() -> moveTaskToBack(true));
+                }
+
                 @JavascriptInterface
                 public void openCallSetting(final String which) {
                   runOnUiThread(() -> CallHelper.openSetting(MainActivity.this, which));
@@ -391,6 +411,8 @@ jobs:
             public static volatile long pendingAt = 0;
             public static volatile String pendingName = "";
             public static volatile String pendingKind = "audio";
+            public static volatile String pendingCallerId = "";
+            public static volatile String pendingAvatar = "";
             public static volatile android.graphics.Bitmap callerBitmap = null;
 
             private static MediaPlayer player;
@@ -1018,6 +1040,8 @@ jobs:
                   CallHelper.pendingAt = System.currentTimeMillis();
                   CallHelper.pendingName = callerName;
                   CallHelper.pendingKind = callKind;
+                  CallHelper.pendingCallerId = callerId;
+                  CallHelper.pendingAvatar = avatar;
                   Intent i = new Intent(IncomingCallActivity.this, MainActivity.class);
                   i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                   startActivity(i);
