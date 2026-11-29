@@ -1,7 +1,17 @@
 const SUPABASE_URL = "https://swmokmlkpkojbjevxunj.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ZPXOX4-iPM2xRCwt--xx1g_LB0kjXZG";
 let recovering = /type=recovery/.test(location.hash);
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const REM_KEY = "circle_remember";
+/* "Remember me" ticked = stay logged in on this phone; unticked = log out when the app is closed */
+const authStore = {
+  getItem: k => { try { return localStorage.getItem(k) ?? sessionStorage.getItem(k); } catch (e) { return null; } },
+  setItem: (k, v) => { try { (localStorage.getItem(REM_KEY) === "0" ? sessionStorage : localStorage).setItem(k, v); } catch (e) {} },
+  removeItem: k => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) {} }
+};
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
+const RECENT_KEY = "circle_recent";
+function recentMap(){ try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "{}") || {}; } catch (e) { return {}; } }
+function touchRecent(id){ try { const r = recentMap(); r[id] = Date.now(); localStorage.setItem(RECENT_KEY, JSON.stringify(r)); } catch (e) {} }
 const BUCKET = "post-images";
 
 let me = null, tab = "home", signup = false;
@@ -56,6 +66,11 @@ async function submitAuth(){
   const email = $("a-email").value.trim(), password = $("a-pass").value, name = $("a-name").value.trim();
   if (!email || !password) return say("Enter your email and password.");
   if (signup && !name) return say("Enter your name.");
+  try {
+    const rem = $("a-rem") ? $("a-rem").checked : true;
+    localStorage.setItem(REM_KEY, rem ? "1" : "0");
+    if (rem) localStorage.setItem("circle_email", email); else localStorage.removeItem("circle_email");
+  } catch (e) {}
   say("Please wait…", true);
   if (signup){
     const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name } } });
@@ -80,7 +95,7 @@ let otpEmail = "";
 function otpSay(t, ok){ const m = $("otp-msg"); m.textContent = t; m.style.cssText = "min-height:20px;font-size:14px;margin:6px 0;color:" + (ok ? "#067647" : "#B42318"); }
 function showOtp(email, text){
   otpEmail = email;
-  ["a-name","a-email","a-pass","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.add("hidden"));
+  ["a-name","a-email","a-pass","a-remrow","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.add("hidden"));
   $("auth-title").classList.add("hidden"); $("auth-sub").classList.add("hidden");
   $("otp-box").classList.remove("hidden");
   $("otp-sub").textContent = text;
@@ -90,7 +105,7 @@ function showOtp(email, text){
 function cancelOtp(){
   otpEmail = "";
   $("otp-box").classList.add("hidden");
-  ["a-email","a-pass","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.remove("hidden"));
+  ["a-email","a-pass","a-remrow","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.remove("hidden"));
   $("auth-title").classList.remove("hidden"); $("auth-sub").classList.remove("hidden");
   setAuthMode(signup);
 }
@@ -129,7 +144,7 @@ async function saveNewPass(){
   history.replaceState(null, "", location.pathname);
   location.reload();
 }
-async function logout(){ try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
+async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
 
 /* ---------- boot ---------- */
 async function boot(user){
@@ -152,9 +167,13 @@ async function boot(user){
   startPresence();
   blocksP = loadBlocks(); beat();
   let st = history.state && history.state.t ? history.state : null;
+  let restore = null;
+  if (!st){ try { const sv = JSON.parse(sessionStorage.getItem("circle_view") || "null"); if (sv && sv.t && sv.t !== "home") restore = sv; } catch (e) {} }
   if (!st){ /* fresh start: bottom "guard" entry + home entry above it, so Back on Home never exits by accident */
     st = { t: "home", n: 0 };
     try { history.replaceState({ t: "home", n: 0, guard: 1 }, ""); history.pushState(st, ""); } catch (e) {}
+    /* the page was reloaded (pull to refresh) and the browser lost its place: go back to the page we were on */
+    if (restore){ restore.n = 1; st = restore; try { history.pushState(st, ""); } catch (e) {} }
   } else if (st.guard){
     st = { t: "home", n: 0 };
     try { history.pushState(st, ""); } catch (e) {}
@@ -180,6 +199,7 @@ let cur = null;
 const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
 function show(v, keep){
   cur = v; tab = v.t;
+  try { sessionStorage.setItem("circle_view", JSON.stringify(v)); } catch (e) {}
   lbRaw();
   if (typeof stopReels === "function") stopReels();
   if (v.t !== "chat") stopChatPoll();
@@ -243,6 +263,15 @@ function openPost(id){ navTo({ t: "post", id }); }
 function openChat(id){ navTo({ t: "chat", id }, !!(cur && cur.t === "chat" && cur.id === id)); }
 function goBack(){ if (history.state && history.state.n > 0) history.back(); else navTo({ t: "home" }, true); }
 function rerender(){ if (cur) show(cur, true); }
+/* pull-to-refresh from the APK: refresh the page you are on instead of reloading the whole app */
+window.__softRefresh = function(){
+  try {
+    if (!me || !cur) return false;
+    if (typeof call !== "undefined" && call) return true;
+    show(cur, true);
+    return true;
+  } catch (e) { return false; }
+};
 /* Back on the Home feed: 1) close the keyboard / stop typing, 2) scroll the feed back to the top, 3) then really go back */
 function backHold(){
   if (!cur || cur.t !== "home") return false;
@@ -512,15 +541,20 @@ function renderSoon(t){
 /* ---------- friends ---------- */
 async function renderFriends(){
   $("main").innerHTML = `<div class="empty">Loading…</div>`;
-  const [{ data: people }, { data: fr }] = await Promise.all([
+  const [{ data: people }, { data: fr }, { data: rmsgs }] = await Promise.all([
     sb.from("profiles").select("id,name,bio,avatar_url").neq("id", me.id).order("name"),
     sb.from("friendships").select("id,requester,addressee,status")
-      .or(`requester.eq.${me.id},addressee.eq.${me.id}`)
+      .or(`requester.eq.${me.id},addressee.eq.${me.id}`),
+    sb.from("messages").select("sender,receiver,created_at").or(`sender.eq.${me.id},receiver.eq.${me.id}`).order("created_at", { ascending: false }).limit(300)
   ]);
   const byId = {}; (people || []).forEach(p => { byId[p.id] = p; nameCache[p.id] = p.name; });
   const rel = {}; (fr || []).forEach(f => rel[f.requester === me.id ? f.addressee : f.requester] = f);
   const incoming = (fr || []).filter(f => f.addressee === me.id && f.status === "pending");
   const friends = (fr || []).filter(f => f.status === "accepted");
+  const lastAt = {};
+  (rmsgs || []).forEach(m => { const o = m.sender === me.id ? m.receiver : m.sender; const t = Date.parse(m.created_at) || 0; if (!lastAt[o] || t > lastAt[o]) lastAt[o] = t; });
+  const rcm = recentMap(); Object.keys(rcm).forEach(k => { if (!lastAt[k] || rcm[k] > lastAt[k]) lastAt[k] = rcm[k]; });
+  friends.sort((a, b) => (lastAt[b.requester === me.id ? b.addressee : b.requester] || 0) - (lastAt[a.requester === me.id ? a.addressee : a.requester] || 0));
   const others = (people || []).filter(p => !rel[p.id]);
   const person = (p, extra) => `<div class="card row">${avatar(p.name, true, p.avatar_url, p.id)}<div style="flex:1"><div class="name lnk" onclick="openProfile('${p.id}')">${esc(p.name)}</div>${p.bio ? `<div class="meta">${esc(p.bio)}</div>` : ""}${extra}</div></div>`;
   let h = "";
@@ -923,14 +957,16 @@ async function renderInbox(){
     if (m.receiver === me.id && !m.read_at) c.unread++;
   });
   pins.forEach(pid => { if (!conv.has(pid)) conv.set(pid, { id: pid, last: null, unread: 0 }); });
-  const fids = (fa || []).map(f => f.requester === me.id ? f.addressee : f.requester).filter(i => !conv.has(i));
+  const rc0 = recentMap();
+  const fids = (fa || []).map(f => f.requester === me.id ? f.addressee : f.requester).filter(i => !conv.has(i)).sort((a, b) => (rc0[b] || 0) - (rc0[a] || 0));
   const ids = [...new Set([...conv.keys(), ...fids])];
   let ppl = {};
   if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); (pp || []).forEach(p => ppl[p.id] = p); }
   if (!(cur && cur.t === "inbox")) return;
   let h = "";
   if (conv.size){
-    const list = [...conv.values()].sort((a, b) => { const x = pins.indexOf(a.id), y = pins.indexOf(b.id); return x > -1 && y > -1 ? x - y : x > -1 ? -1 : y > -1 ? 1 : 0; });
+    const rc = recentMap(), ts = c => Math.max(c.last ? Date.parse(c.last.created_at) || 0 : 0, rc[c.id] || 0);
+    const list = [...conv.values()].sort((a, b) => { const x = pins.indexOf(a.id), y = pins.indexOf(b.id); return x > -1 && y > -1 ? x - y : x > -1 ? -1 : y > -1 ? 1 : ts(b) - ts(a); });
     h += list.map(c => {
       const p = ppl[c.id]; if (!p) return "";
       const pinned = pins.includes(c.id), L = c.last, mine = L && L.sender === me.id;
@@ -1280,6 +1316,7 @@ function paintPushSt(){
 async function pushNotify(to, payload){
   try {
     if (!me || !to) return;
+    if (payload && (payload.kind === "message" || payload.kind === "call")) touchRecent(to);
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return;
     /* login token goes in its own header; the Authorization header carries only the public key */
@@ -1361,3 +1398,10 @@ async function checkNotices(){
     d.remove(); noticeOpen = false; setTimeout(checkNotices, 300);
   };
 }
+
+/* login form: fill in the saved email and the "Remember me" tick */
+try {
+  const se = localStorage.getItem("circle_email"), sr = localStorage.getItem(REM_KEY);
+  if (se && $("a-email") && !$("a-email").value) $("a-email").value = se;
+  if ($("a-rem")) $("a-rem").checked = sr !== "0";
+} catch (e) {}
