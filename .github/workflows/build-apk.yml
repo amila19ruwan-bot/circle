@@ -268,6 +268,12 @@ jobs:
                   } catch (Exception e) { return "{}"; }
                 }
 
+                @JavascriptInterface
+                public boolean isForeground() { return CallHelper.foreground; }
+
+                @JavascriptInterface
+                public boolean isRinging() { return CallHelper.isRinging(); }
+
                 /* after a call that was answered from outside the app ends, go back to where the user was */
                 @JavascriptInterface
                 public void toBackground() {
@@ -307,7 +313,10 @@ jobs:
               /* true = the content can still scroll up, so do NOT start a refresh */
               swipe.setOnChildScrollUpCallback((p, c) -> !atTop || webView.getScrollY() > 0);
               swipe.setOnRefreshListener(() -> {
-                webView.reload();
+                /* refresh the page you are on; reload the whole app only if the page cannot do it */
+                webView.evaluateJavascript("(function(){try{return !!(window.__softRefresh&&window.__softRefresh())}catch(e){return false}})()", v -> {
+                  if (!"true".equals(v)) webView.reload();
+                });
                 swipe.postDelayed(() -> swipe.setRefreshing(false), 1000);
               });
             }
@@ -474,7 +483,12 @@ jobs:
             }
 
             /* tell the caller "declined" through the Supabase Realtime broadcast REST endpoint */
-            public static void sendDecline(Context ctx, final String callerId, final String callId) {
+            public static void sendDecline(Context ctx, String callerId, String callId) { sendSignal(ctx, callerId, callId, "decline"); }
+
+            /* tell the caller "ringing" so their screen shows Ringing... even when this phone is locked */
+            public static void sendRinging(Context ctx, String callerId, String callId) { sendSignal(ctx, callerId, callId, "ringing"); }
+
+            public static void sendSignal(Context ctx, final String callerId, final String callId, final String type) {
               if (callerId == null || callId == null) return;
               SharedPreferences sp = ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE);
               final String url = sp.getString("url", "");
@@ -485,7 +499,7 @@ jobs:
                 public void run() {
                   try {
                     String body = "{\"messages\":[{\"topic\":\"call-" + callerId + "\",\"event\":\"sig\",\"private\":false,"
-                        + "\"payload\":{\"type\":\"decline\",\"callId\":\"" + callId + "\",\"from\":\"" + uid + "\"}}]}";
+                        + "\"payload\":{\"type\":\"" + type + "\",\"callId\":\"" + callId + "\",\"from\":\"" + uid + "\"}}]}";
                     HttpURLConnection c = (HttpURLConnection) new URL(url + "/realtime/v1/api/broadcast").openConnection();
                     c.setRequestMethod("POST");
                     c.setConnectTimeout(8000);
@@ -625,6 +639,7 @@ jobs:
               String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
 
               CallHelper.startRing(getApplicationContext());
+              CallHelper.sendRinging(getApplicationContext(), callerId, callId);
 
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
