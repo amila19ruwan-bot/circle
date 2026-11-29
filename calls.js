@@ -8,6 +8,7 @@ const seenCalls = new Set(); /* ring ids already handled, so repeated rings do n
 const CALL_TURN = [];
 const CALL_ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }, ...CALL_TURN] };
 
+const endedCalls = new Set();
 let callCh = null, callPeerCh = {}, call = null, callStarting = false;
 
 const CL_CSS = `
@@ -127,15 +128,27 @@ async function onSig(p){
         .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle()
     ]);
     if (!u || !f || call) return;
+    if (endedCalls.has(p.callId)) return; /* the caller already hung up */
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
     drawCall();
     ringLoop("in");
     sendSig(p.from, { type: "ringing", callId: p.callId });
+    /* backup for a lost cancel signal: look for the caller's cancel row while ringing */
+    const c1 = call, cid1 = p.callId;
+    c1.cancelI = setInterval(async () => {
+      if (call !== c1 || c1.state !== "incoming") return clearInterval(c1.cancelI);
+      try {
+        const { data } = await sb.from("call_cancels").select("call_id").eq("call_id", cid1).maybeSingle();
+        if (data && call === c1 && c1.state === "incoming") endCall("remote", true);
+      } catch (e) {}
+    }, 1500);
     call.ringT = setTimeout(() => { if (call && call.state === "incoming") endCall("missed", true); }, (CALL_RING_SEC + 3) * 1000);
     return;
   }
+  /* remember cancelled calls: the cancel can arrive while the ring is still being set up */
+  if ((p.type === "cancel" || p.type === "end") && p.callId) endedCalls.add(p.callId);
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
@@ -236,8 +249,8 @@ async function endCall(why, fromRemote){
       /* tell the other side to stop ringing: realtime (sent 3 times so one lost message does not matter) ... */
       const cancel = () => sendSig(c.peer, { type: "cancel", callId: c.id });
       cancel(); setTimeout(cancel, 800); setTimeout(cancel, 2500);
-      /* ... and a push, for a phone that is closed or in the background */
-      pushNotify(c.peer, { kind: "call_cancel", callId: c.id, callerId: me.id });
+      /* ... and a row in the database, which a closed / background phone checks while it is ringing */
+      try { sb.from("call_cancels").insert({ call_id: c.id }).then(() => {}, () => {}); } catch (e) {}
     }
     else sendSig(c.peer, { type: "end", callId: c.id });
   }
@@ -251,7 +264,7 @@ async function endCall(why, fromRemote){
   if (why === "failed") soon("Call failed. Check your internet and try again");
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick);
+  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI);
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
