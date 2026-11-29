@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="style.css?v=22">
 <link rel="stylesheet" href="style-v34.css?v=53">
 <link rel="stylesheet" href="reels.css?v=28">
+<style>.remrow{display:flex;align-items:center;gap:8px;margin:2px 2px 10px;font-size:15px;cursor:pointer}.remrow input{width:18px;height:18px;margin:0}.remrow.hidden{display:none}</style>
 </head>
 <body>
 
@@ -36,6 +37,7 @@
     <input id="a-name" class="hidden" placeholder="Your name" autocomplete="name" aria-label="Your name">
     <input id="a-email" type="email" placeholder="Email" autocomplete="email" aria-label="Email">
     <input id="a-pass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" aria-label="Password">
+    <label id="a-remrow" class="remrow"><input type="checkbox" id="a-rem" checked> Remember me</label>
     <div id="msg" role="alert"></div>
     <button class="btn" id="a-go" onclick="submitAuth()">Log in</button>
     <button class="link" id="a-switch" onclick="toggleAuth()">New here? Create an account</button>
@@ -110,9 +112,9 @@ function showErr(t){ document.body.insertAdjacentHTML("afterbegin", '<pre style=
 window.onerror = (m, s, l) => showErr("Error: " + m + " (line " + l + ")");
 window.addEventListener("load", () => { if (typeof boot === "undefined") showErr("app.js did not load fully. Upload app.js again."); });
 </script>
-<script src="app.js?v=58"></script>
+<script src="app.js?v=59"></script>
 <script src="reels.js?v=31"></script>
-<script src="calls.js?v=56"></script>
-<script src="native-push.js?v=7"></script>
+<script src="calls.js?v=57"></script>
+<script src="native-push.js?v=8"></script>
 </body>
 </html>
