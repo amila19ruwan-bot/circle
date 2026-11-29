@@ -66,14 +66,21 @@ async function startCall(kind){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return soon("Calls are not supported in this browser");
   callStarting = true;
   const peer = chatId;
+  /* show the call screen at once; camera/mic and the profile load behind it */
+  const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
+  c0.state = "starting";
+  call = c0;
+  drawCall();
+  setSt("Starting…");
+  const dropStart = () => { callStarting = false; if (call === c0){ const ui0 = document.getElementById("call-ui"); if (ui0) ui0.remove(); call = null; } };
   try {
     const [{ data: u }, stream] = await Promise.all([
       sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle(),
       getMedia(kind)
     ]);
-    if (!u){ stopStream(stream); callStarting = false; return soon("Person not found"); }
-    call = newCall(peer, u, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
-    call.stream = stream;
+    if (call !== c0){ stopStream(stream); callStarting = false; return; } /* hung up while starting */
+    if (!u){ stopStream(stream); dropStart(); return soon("Person not found"); }
+    c0.u = u; c0.stream = stream; c0.state = "calling";
     callStarting = false;
     drawCall();
     setSt(isOn(peer) ? "Calling…" : "Calling… (they look offline)");
@@ -89,7 +96,7 @@ async function startCall(kind){
     }, 1000);
     wakeOn();
   } catch (e) {
-    callStarting = false;
+    dropStart();
     soon(kind === "video" ? "Allow camera and microphone to call" : "Allow microphone to call");
   }
 }
@@ -215,8 +222,10 @@ async function endCall(why, fromRemote){
   const c = call; if (!c || c.ended) return;
   c.ended = true;
   const was = c.state;
+  callStarting = false;
   if (!fromRemote){
-    if (was === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
+    if (was === "starting"){ /* never rang: nothing to tell the other side */ }
+    else if (was === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
     else if (was === "calling") sendSig(c.peer, { type: "cancel", callId: c.id });
     else sendSig(c.peer, { type: "end", callId: c.id });
   }
@@ -301,8 +310,8 @@ function drawCall(){
   ui.id = "call-ui"; ui.className = c.kind === "video" ? "cl-vid" : "";
   const incoming = c.state === "incoming";
   ui.innerHTML =
-    `<video id="cl-rv" class="cl-rv ${c.kind === "video" ? "hidden" : ""}" ${c.kind === "video" ? "" : 'style="opacity:0;pointer-events:none"'} autoplay playsinline></video>` +
-    (c.kind === "video" ? `<video id="cl-lv" class="cl-lv ${incoming ? "hidden" : ""}" autoplay playsinline muted></video>` : "") +
+    `<video id="cl-rv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-rv ${c.kind === "video" ? "hidden" : ""}" ${c.kind === "video" ? "" : 'style="opacity:0;pointer-events:none"'} autoplay playsinline></video>` +
+    (c.kind === "video" ? `<video id="cl-lv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-lv ${incoming || !c.stream ? "hidden" : ""}" autoplay playsinline muted></video>` : "") +
     `<div class="cl-mid">${avatar(c.u.name, "xl", c.u.avatar_url)}<div class="cl-name">${esc(c.u.name)}</div><div class="cl-st" id="cl-st">${incoming ? (c.kind === "video" ? "Incoming video call…" : "Incoming voice call…") : ""}</div></div>` +
     `<div class="cl-btns" id="cl-btns"></div>`;
   document.body.appendChild(ui);
