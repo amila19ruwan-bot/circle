@@ -961,7 +961,7 @@ async function renderInbox(){
   const fids = (fa || []).map(f => f.requester === me.id ? f.addressee : f.requester).filter(i => !conv.has(i)).sort((a, b) => (rc0[b] || 0) - (rc0[a] || 0));
   const ids = [...new Set([...conv.keys(), ...fids])];
   let ppl = {};
-  if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); (pp || []).forEach(p => ppl[p.id] = p); }
+  if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); (pp || []).forEach(p => ppl[p.id] = p); window.profCache = Object.assign(window.profCache || {}, ppl); }
   if (!(cur && cur.t === "inbox")) return;
   let h = "";
   if (conv.size){
