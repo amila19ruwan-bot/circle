@@ -318,12 +318,19 @@ jobs:
                 getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
                   @Override
                   public void handleOnBackPressed() {
-                    if (webView.canGoBack()) {
-                      webView.goBack();
-                    } else {
-                      setEnabled(false);
-                      getOnBackPressedDispatcher().onBackPressed();
-                    }
+                    /* ask the page first: it can go up one level inside the app instead of closing it */
+                    webView.evaluateJavascript("(function(){try{return !!(window.__appBack && window.__appBack());}catch(e){return false;}})()", new android.webkit.ValueCallback<String>() {
+                      @Override
+                      public void onReceiveValue(String v) {
+                        if ("true".equals(v)) return;
+                        if (webView.canGoBack()) {
+                          webView.goBack();
+                        } else {
+                          setEnabled(false);
+                          getOnBackPressedDispatcher().onBackPressed();
+                        }
+                      }
+                    });
                   }
                 });
               }
@@ -454,6 +461,9 @@ jobs:
             private static MediaPlayer player;
             private static Vibrator vib;
             private static boolean ringing = false;
+            private static long ringAt = 0;
+            private static Context volCtx;
+            private static android.content.BroadcastReceiver volRx;
             private static final Handler main = new Handler(Looper.getMainLooper());
             private static Runnable stopper;
 
@@ -462,6 +472,8 @@ jobs:
             public static synchronized void startRing(Context ctx) {
               stopRing();
               ringing = true;
+              ringAt = System.currentTimeMillis();
+              watchVolume(ctx);
               try {
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
                 int mode = am.getRingerMode();
@@ -489,7 +501,77 @@ jobs:
               main.postDelayed(stopper, 45000);
             }
 
+            /* volume key while ringing = silence the ringtone and vibration (the call keeps ringing on screen) */
+            public static synchronized void silenceRing() {
+              try { if (player != null) { player.stop(); player.release(); } } catch (Exception e) {}
+              player = null;
+              try { if (vib != null) vib.cancel(); } catch (Exception e) {}
+              vib = null;
+            }
+
+            private static void watchVolume(Context ctx) {
+              try {
+                volCtx = ctx.getApplicationContext();
+                volRx = new android.content.BroadcastReceiver() {
+                  @Override
+                  public void onReceive(Context c, android.content.Intent i) {
+                    if (System.currentTimeMillis() - ringAt < 800) return;
+                    silenceRing();
+                  }
+                };
+                android.content.IntentFilter f = new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+                if (Build.VERSION.SDK_INT >= 33) volCtx.registerReceiver(volRx, f, Context.RECEIVER_EXPORTED);
+                else volCtx.registerReceiver(volRx, f);
+              } catch (Exception e) {}
+            }
+
+            private static void unwatchVolume() {
+              try { if (volRx != null && volCtx != null) volCtx.unregisterReceiver(volRx); } catch (Exception e) {}
+              volRx = null;
+            }
+
+            /* while ringing, ask the database whether the caller already hung up (works when the phone is closed) */
+            public static void watchCancel(final Context ctx, final String callId) {
+              if (callId == null || callId.isEmpty()) return;
+              SharedPreferences sp = ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE);
+              final String url = sp.getString("url", "");
+              final String key = sp.getString("key", "");
+              if (url.isEmpty() || key.isEmpty()) return;
+              final Context app = ctx.getApplicationContext();
+              new Thread(new Runnable() {
+                public void run() {
+                  long end = System.currentTimeMillis() + 50000;
+                  while (System.currentTimeMillis() < end && isRinging()) {
+                    try {
+                      HttpURLConnection c = (HttpURLConnection) new URL(url + "/rest/v1/call_cancels?select=call_id&call_id=eq." + java.net.URLEncoder.encode(callId, "UTF-8")).openConnection();
+                      c.setConnectTimeout(5000);
+                      c.setReadTimeout(5000);
+                      c.setRequestProperty("apikey", key);
+                      c.setRequestProperty("Authorization", "Bearer " + key);
+                      String res = "";
+                      if (c.getResponseCode() == 200) {
+                        java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "UTF-8"));
+                        String ln = r.readLine();
+                        if (ln != null) res = ln;
+                        r.close();
+                      }
+                      c.disconnect();
+                      if (res.contains(callId)) {
+                        stopRing();
+                        android.app.NotificationManager nm = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                        nm.cancel(NOTIF_ID);
+                        IncomingCallActivity.dismiss(callId);
+                        return;
+                      }
+                    } catch (Exception e) {}
+                    try { Thread.sleep(1500); } catch (Exception e) {}
+                  }
+                }
+              }).start();
+            }
+
             public static synchronized void stopRing() {
+              unwatchVolume();
               ringing = false;
               try { if (stopper != null) main.removeCallbacks(stopper); } catch (Exception e) {}
               try { if (player != null) { player.stop(); player.release(); } } catch (Exception e) {}
@@ -666,6 +748,7 @@ jobs:
               String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
 
               CallHelper.startRing(getApplicationContext());
+              CallHelper.watchCancel(getApplicationContext(), callId);
               CallHelper.sendRinging(getApplicationContext(), callerId, callId);
 
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
