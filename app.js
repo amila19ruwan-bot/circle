@@ -910,6 +910,7 @@ function emojiOnly(s){
 }
 const ICON_SMILE = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/><path d="M8 14.5c1 1.5 2.2 2.2 4 2.2s3-.7 4-2.2"/></svg>`;
 const ICON_CLIP = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8 8a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.700 3.700 0 0 1 5.200 5.200l-8.500 8.500a1.900 1.900 0 0 1-2.600-2.600l7.800-7.800"/></svg>`;
+const ICON_MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
 const ICON_PHONE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z" fill="currentColor"/></svg>`;
 const ICON_VIDEO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="3" fill="currentColor"/><path d="M16 10.500l5-3v9l-5-3z" fill="currentColor"/></svg>`;
 const ICON_INFO = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v6" stroke-width="2.800"/><circle cx="12" cy="7.200" r="1" fill="currentColor"/></svg>`;
@@ -985,6 +986,7 @@ async function renderInbox(){
 }
 async function renderChat(id){
   stopChatPoll();
+  if (vr) cancelVoice();
   chatId = id; chatKey = ""; chatServer = []; chatPending = [];
   $("main").innerHTML = `<div class="chat"><div class="chat-top"><button class="bk" onclick="goBack()" aria-label="Back">${ICON_BACK}</button><div id="chat-who" class="chat-who"></div><div class="chat-act"><button class="hb" onclick="startCall('audio')" aria-label="Voice call">${ICON_PHONE}</button><button class="hb" onclick="startCall('video')" aria-label="Video call">${ICON_VIDEO}</button><button class="hb" onclick="chatMenu()" aria-label="More">${ICON_MORE}</button></div></div><div id="chat-list" class="chat-list"><div class="empty">Loading…</div></div><div id="chat-foot"></div></div>`;
   const [{ data: u }, { data: f }] = await Promise.all([
@@ -998,7 +1000,7 @@ async function renderChat(id){
   $("chat-who").onclick = () => openProfile(id);
   paintChatStatus(); refreshSeen();
   $("chat-foot").innerHTML = f
-    ? `<div id="emo" class="emo-tray hidden">${EMOJIS.map(e => `<button onmousedown="event.preventDefault()" onclick="addEmo('${e}')" aria-label="${e}">${e}</button>`).join("")}</div><div class="chat-bar"><div class="cb-field"><button class="cb-ico" onmousedown="event.preventDefault()" onclick="toggleEmo()" aria-label="Emoji">${ICON_SMILE}</button><textarea id="chat-in" rows="1" maxlength="1000" placeholder="Message…" aria-label="Message" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(46,this.scrollHeight))+'px'" onfocus="setTimeout(chatBottom,350)"></textarea><button class="cb-ico" onclick="$('chat-file').click()" aria-label="Attach">${ICON_CLIP}</button><input id="chat-file" type="file" accept="image/*" class="hidden" onchange="sendChatPhoto(this)"></div><button class="btn send" id="chat-send" onclick="sendChat()" aria-label="Send">${ICON_SEND}</button></div>`
+    ? `<div id="emo" class="emo-tray hidden">${EMOJIS.map(e => `<button onmousedown="event.preventDefault()" onclick="addEmo('${e}')" aria-label="${e}">${e}</button>`).join("")}</div><div class="chat-bar"><div class="cb-field"><button class="cb-ico" onmousedown="event.preventDefault()" onclick="toggleEmo()" aria-label="Emoji">${ICON_SMILE}</button><textarea id="chat-in" rows="1" maxlength="1000" placeholder="Message…" aria-label="Message" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(46,this.scrollHeight))+'px'" onfocus="setTimeout(chatBottom,350)"></textarea><button class="cb-ico" id="chat-mic" onclick="startVoice()" aria-label="Voice message">${ICON_MIC}</button><button class="cb-ico" onclick="$('chat-file').click()" aria-label="Attach">${ICON_CLIP}</button><input id="chat-file" type="file" accept="image/*" class="hidden" onchange="sendChatPhoto(this)"></div><button class="btn send" id="chat-send" onclick="sendChat()" aria-label="Send">${ICON_SEND}</button></div>`
     : `<div class="chat-note">You can only message people who are your friends.</div>`;
   await blocksP;
   if (f && blockSet.has(id)) $("chat-foot").innerHTML = `<div class="chat-note">You blocked this person. <button class="lnk" onclick="unblockUser('${id}')">Unblock</button></div>`;
@@ -1020,8 +1022,9 @@ function drawChat(first){
     const d = dayLabel(m.created_at);
     if (d !== lastDay){ html += `<div class="dsep">${esc(d)}</div>`; lastDay = d; }
     const mine = m.sender === me.id, st = mine && cfg.ticks ? msgState(m) : "";
-    const cap = m.image_url && m.body === "📷 Photo" ? "" : esc(m.body);
-    html += `<div class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? " img" : ""}">${m.image_url ? `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">` : ""}${cap}<i>${clock(m.created_at)}</i></div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
+    const voice = !!(m.image_url && m.body === "🎤 Voice message");
+    const cap = m.image_url && (voice || m.body === "📷 Photo") ? "" : esc(m.body);
+    html += `<div class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? (voice ? " voice" : " img") : ""}">${m.image_url ? (voice ? `<audio controls preload="metadata" src="${esc(m.image_url)}"></audio>` : `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">`) : ""}${cap}<i>${clock(m.created_at)}</i></div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
   });
   const last = msgs[msgs.length - 1];
   if (cfg.ticks && last && last.sender === me.id){
@@ -1213,6 +1216,76 @@ async function sendChatPhoto(input){
   pushNotify(chatId, { kind: "message", text: cap });
 }
 
+/* ---------- voice messages ---------- */
+let vr = null; /* the recording in progress */
+const VOICE_MAX = 300; /* seconds */
+function voiceMime(){
+  try { for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m; } catch (e) {}
+  return "";
+}
+function vrPaint(){
+  const t = $("vrec-t"); if (!t || !vr) return;
+  const s = Math.floor((Date.now() - vr.t0) / 1000);
+  t.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  if (s >= VOICE_MAX) sendVoice();
+}
+async function startVoice(){
+  if (vr || !chatId || blockSet.has(chatId)) return;
+  if (typeof call !== "undefined" && call) return soon("Finish the call first");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return alert("Voice messages are not supported on this device");
+  unlockAudio();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { return alert("Allow the microphone to record a voice message"); }
+  const mime = voiceMime();
+  let rec;
+  try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+  catch (e) { stream.getTracks().forEach(t => t.stop()); return alert("Voice recording is not supported on this device"); }
+  const v = vr = { rec, stream, chunks: [], mime: rec.mimeType || mime || "audio/webm", t0: Date.now(), cancelled: false, to: chatId };
+  rec.ondataavailable = e => { if (e.data && e.data.size) v.chunks.push(e.data); };
+  rec.onstop = () => {
+    try { v.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    clearInterval(v.tick);
+    const f = $("chat-foot"); if (f) f.classList.remove("rec");
+    const bar = $("vrec"); if (bar) bar.remove();
+    if (vr === v) vr = null;
+    if (!v.cancelled) uploadVoice(v);
+  };
+  const foot = $("chat-foot");
+  if (foot){
+    foot.classList.add("rec");
+    foot.insertAdjacentHTML("beforeend", `<div id="vrec" class="vrec"><button class="vx" onclick="cancelVoice()" aria-label="Cancel">✕</button><div class="vbox"><i class="vdot"></i><span id="vrec-t">0:00</span><small>Recording…</small></div><button class="btn send" onclick="sendVoice()" aria-label="Send voice message">${ICON_SEND}</button></div>`);
+  }
+  rec.start(1000);
+  v.tick = setInterval(vrPaint, 500);
+}
+function cancelVoice(){ if (!vr) return; vr.cancelled = true; try { vr.rec.stop(); } catch (e) {} }
+function sendVoice(){
+  if (!vr) return;
+  if (Date.now() - vr.t0 < 800) return cancelVoice(); /* too short: a tap by mistake */
+  try { vr.rec.stop(); } catch (e) {}
+}
+async function uploadVoice(v){
+  const blob = new Blob(v.chunks, { type: v.mime });
+  if (blob.size < 500) return;
+  const to = v.to, label = "🎤 Voice message";
+  const ext = /mp4/.test(v.mime) ? "m4a" : /ogg/.test(v.mime) ? "ogg" : "webm";
+  const tmp = { id: "t" + Date.now(), sender: me.id, receiver: to, body: label, image_url: URL.createObjectURL(blob), created_at: new Date().toISOString(), pending: true };
+  const here = () => cur && cur.t === "chat" && cur.id === to;
+  if (here()){ chatPending.push(tmp); drawChat(true); }
+  const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); if (here()) drawChat(true); alert(msg); };
+  const path = `${me.id}/voice-${Date.now()}.${ext}`;
+  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: v.mime.split(";")[0] });
+  if (ue) return fail("Voice upload failed: " + ue.message);
+  const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  const { data, error } = await sb.from("messages").insert({ sender: me.id, receiver: to, body: label, image_url: url }).select("*").single();
+  chatPending = chatPending.filter(m => m !== tmp);
+  if (error) return fail(msgErr(error.message));
+  if (here()){ chatServer.push(data); drawChat(true); }
+  tone("out");
+  pushNotify(to, { kind: "message", text: label });
+}
+
 /* ---------- new post page (opens from the Photo icon) ---------- */
 let composeFile = null, composeDraft = "";
 function openCompose(){ const b = $("p-body"); composeDraft = b ? b.value : ""; navTo({ t: "compose" }); }
@@ -1315,10 +1388,10 @@ function paintPushSt(){
 /* Tell the server about a new message or call so it can send a push to the other person. Best effort. */
 async function pushNotify(to, payload){
   try {
-    if (!me || !to) return;
+    if (!me || !to) return false;
     if (payload && (payload.kind === "message" || payload.kind === "call")) touchRecent(to);
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) return;
+    if (!session) return false;
     /* login token goes in its own header; the Authorization header carries only the public key */
     const r = await fetch(PUSH_URL, {
       method: "POST",
@@ -1326,8 +1399,9 @@ async function pushNotify(to, payload){
       body: JSON.stringify({ to, ...payload })
     });
     const t = await r.text();
-    if (!r.ok) console.warn("push " + r.status, t.slice(0, 120));
-  } catch (e) { console.warn("push error", e); }
+    if (!r.ok){ console.warn("push " + r.status, t.slice(0, 120)); return false; }
+    return true;
+  } catch (e) { console.warn("push error", e); return false; }
 }
 
 /* list call buttons: set the chat, then reuse the normal call flow */
