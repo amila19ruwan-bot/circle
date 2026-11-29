@@ -253,7 +253,8 @@
       }
       if (pending) {
         const up = typeof call !== "undefined" && call && call.id === pending && call.state !== "incoming";
-        if (up || Date.now() - coverAt > 25000) { try { N.callUp(); } catch (e) {} pending = ""; coverAt = 0; }
+        if (up) { setTimeout(function () { try { N.callUp(); } catch (e) {} }, 450); pending = ""; coverAt = 0; }   /* let the call screen paint first */
+        else if (Date.now() - coverAt > 25000) { try { N.callUp(); } catch (e) {} pending = ""; coverAt = 0; }
       }
     } catch (e) {}
   }, 150);
