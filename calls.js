@@ -392,8 +392,17 @@ function setSt(t){
 /* ---------- ring sound + screen lock ---------- */
 function ringLoop(dir){
   stopRing();
-  const go = () => { try { tone(dir === "in" ? "in" : "out"); } catch (e) {} };
-  go(); call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
+  const nat = window.CircleNative;
+  /* app is in the background: the phone's own ringtone is already playing, so do not add a second tone */
+  const bg = dir === "in" && nat && nat.isForeground && !nat.isForeground();
+  const go = () => {
+    try {
+      if (bg && nat.isRinging && nat.isRinging()) return;
+      tone(dir === "in" ? "in" : "out");
+    } catch (e) {}
+  };
+  if (bg) setTimeout(() => { if (call && call.ringI) go(); }, 1500); else go();
+  call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
 }
 function stopRing(){ if (call && call.ringI){ clearInterval(call.ringI); call.ringI = null; } }
 let wl = null;
