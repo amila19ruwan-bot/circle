@@ -83,11 +83,14 @@ async function startCall(kind){
     c0.u = u; c0.stream = stream; c0.state = "calling";
     callStarting = false;
     drawCall();
-    setSt(isOn(peer) ? "Calling…" : "Calling… (they look offline)");
+    setSt("Calling…");
     ringLoop("out");
     call.ringT = setTimeout(() => { if (call && call.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
     sendSig(peer, { type: "ring", callId: call.id, kind });
-    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" });
+    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).then(ok => {
+      /* the call push went out, so the other phone is being rung: say so instead of "offline" */
+      if (ok && call && call.id === c0.id && call.state === "calling") setSt("Ringing…");
+    });
     /* keep ringing while the other phone wakes up and opens the app from the notification */
     const cid = call.id;
     const reI = setInterval(() => {
@@ -124,6 +127,7 @@ async function onSig(p){
         .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle()
     ]);
     if (!u || !f || call) return;
+    try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
     drawCall();
@@ -133,7 +137,7 @@ async function onSig(p){
     return;
   }
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
-  if (p.type === "ringing" && call.state === "calling") setSt("Ringing…");
+  if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
   else if (p.type === "offer" && !call.caller) await gotOffer(p.sdp);
   else if (p.type === "answer" && call.caller && call.pc) { await call.pc.setRemoteDescription(p.sdp); flushIce(); }
@@ -209,6 +213,8 @@ function connected(){
   c.state = "connected"; c.t0 = Date.now();
   const ui = document.getElementById("call-ui"); if (ui) ui.classList.add("cl-on");
   paintTime(); c.tick = setInterval(paintTime, 1000);
+  /* the browser engine resets the audio route when the call audio starts, so set the chosen output again */
+  applySpk(); setTimeout(applySpk, 400); setTimeout(applySpk, 1500);
   try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
 }
 function paintTime(){
@@ -226,7 +232,13 @@ async function endCall(why, fromRemote){
   if (!fromRemote){
     if (was === "starting"){ /* never rang: nothing to tell the other side */ }
     else if (was === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
-    else if (was === "calling") sendSig(c.peer, { type: "cancel", callId: c.id });
+    else if (was === "calling"){
+      /* tell the other side to stop ringing: realtime (sent 3 times so one lost message does not matter) ... */
+      const cancel = () => sendSig(c.peer, { type: "cancel", callId: c.id });
+      cancel(); setTimeout(cancel, 800); setTimeout(cancel, 2500);
+      /* ... and a push, for a phone that is closed or in the background */
+      pushNotify(c.peer, { kind: "call_cancel", callId: c.id, callerId: me.id });
+    }
     else sendSig(c.peer, { type: "end", callId: c.id });
   }
   if (c.caller && was === "calling" && (why === "noanswer" || why === "hang")){
@@ -245,6 +257,8 @@ async function endCall(why, fromRemote){
   wakeOff();
   const ui = document.getElementById("call-ui"); if (ui) ui.remove();
   call = null;
+  /* calls made or received both move that chat to the top of the Messages list */
+  try { touchRecent(c.peer); if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
 }
 function hangUp(){ endCall(call && call.state === "calling" ? "hang" : "end"); }
 
@@ -365,10 +379,14 @@ function cycleVq(){
   try { localStorage.setItem("cl-vq", vq); } catch (e) {}
   applyVq(); paintBtns();
 }
+function applySpk(){
+  const N = window.CircleNative;
+  if (call && N && N.setSpeaker && call.spk !== undefined){ try { N.setSpeaker(call.spk); } catch (e) {} }
+}
 function toggleSpeaker(){
   if (!call || !window.CircleNative || !window.CircleNative.setSpeaker) return;
   call.spk = !call.spk;
-  try { window.CircleNative.setSpeaker(call.spk); } catch (e) {}
+  applySpk(); setTimeout(applySpk, 300);
   paintBtns();
 }
 function paintBtns(){
@@ -404,6 +422,10 @@ function ringLoop(dir){
   const nat = window.CircleNative;
   /* app is in the background: the phone's own ringtone is already playing, so do not add a second tone */
   const bg = dir === "in" && nat && nat.isForeground && !nat.isForeground();
+  /* app is open: ring with the phone's own ringtone + vibration, not the in-app beep */
+  if (dir === "in" && !bg && nat && nat.startRingtone){
+    try { if (!(nat.isRinging && nat.isRinging())) nat.startRingtone(); call.natRing = true; return; } catch (e) {}
+  }
   const go = () => {
     try {
       if (bg && nat.isRinging && nat.isRinging()) return;
@@ -413,7 +435,11 @@ function ringLoop(dir){
   if (bg) setTimeout(() => { if (call && call.ringI) go(); }, 1500); else go();
   call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
 }
-function stopRing(){ if (call && call.ringI){ clearInterval(call.ringI); call.ringI = null; } }
+function stopRing(){
+  if (!call) return;
+  if (call.ringI){ clearInterval(call.ringI); call.ringI = null; }
+  if (call.natRing){ call.natRing = false; try { window.CircleNative.stopRingtone(); } catch (e) {} }
+}
 let wl = null;
 async function wakeOn(){ try { if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen"); } catch (e) {} }
 function wakeOff(){ try { wl && wl.release(); } catch (e) {} wl = null; }
