@@ -77,11 +77,20 @@
       try { c = (typeof call !== "undefined") ? call : null; } catch (e) {}
       const wasCalling = !!(c && !c.ended && c.caller && c.state === "calling" && !fromRemote);
       const wasNat = !!(c && c.nat);
+      /* answered from outside the app: cover the home page, finish the call, then leave straight away */
+      let cov = null;
+      if (wasNat) {
+        try {
+          cov = document.createElement("div");
+          cov.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:linear-gradient(180deg,#0e3fd6,#2c2bc9 40%,#140f6b)";
+          document.body.appendChild(cov);
+        } catch (e) {}
+      }
       const r = origEnd.apply(this, arguments);
       try { if (window.CircleNative && window.CircleNative.resetAudio) window.CircleNative.resetAudio(); } catch (e) {}
-      if (wasNat) { try { setTimeout(function () { if (window.CircleNative && window.CircleNative.toBackground) window.CircleNative.toBackground(); }, 400); } catch (e) {} }
-      if (wasCalling) {
-        try { if (typeof pushNotify === "function") pushNotify(c.peer, { kind: "cancel", callId: c.id }); } catch (e) {}
+      if (wasNat) {
+        try { if (window.CircleNative && window.CircleNative.toBackground) window.CircleNative.toBackground(); } catch (e) {}
+        setTimeout(function () { try { if (cov) cov.remove(); } catch (e) {} }, 1500);
       }
       return r;
     };
@@ -231,6 +240,7 @@
         const k = me.id + "|" + sb.supabaseKey;
         if (k !== cfg) { cfg = k; N.saveConfig(sb.supabaseUrl, sb.supabaseKey, me.id); }
       }
+      if (typeof me !== "undefined" && me && typeof callCh !== "undefined" && !callCh && typeof callsInit === "function") callsInit();
       if (!N.getPendingAccept) return;
       const pid = N.getPendingAccept();
       /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
