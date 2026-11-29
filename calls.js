@@ -97,6 +97,7 @@ async function startCall(kind){
     const reI = setInterval(() => {
       if (!call || call.id !== cid || call.state !== "calling") return clearInterval(reI);
       sendSig(peer, { type: "ring", callId: cid, kind });
+      if (call.pre && call.offerSdp) sendSig(peer, { type: "offer", callId: cid, sdp: call.offerSdp });
     }, 1000);
     wakeOn();
   } catch (e) {
@@ -134,7 +135,7 @@ async function onSig(p){
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
     drawCall();
     ringLoop("in");
-    sendSig(p.from, { type: "ringing", callId: p.callId });
+    sendSig(p.from, { type: "ringing", callId: p.callId, pre: true });
     /* backup for a lost cancel signal: look for the caller's cancel row while ringing */
     const c1 = call, cid1 = p.callId;
     c1.cancelI = setInterval(async () => {
@@ -150,9 +151,9 @@ async function onSig(p){
   /* remember cancelled calls: the cancel can arrive while the ring is still being set up */
   if ((p.type === "cancel" || p.type === "end") && p.callId) endedCalls.add(p.callId);
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
-  if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); }
+  if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
-  else if (p.type === "offer" && !call.caller) await gotOffer(p.sdp);
+  else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
   else if (p.type === "answer" && call.caller && call.pc) { await call.pc.setRemoteDescription(p.sdp); flushIce(); }
   else if (p.type === "ice") { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(p.cand).catch(() => {}) : call.q.push(p.cand); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
@@ -180,11 +181,28 @@ function makePc(){
   };
   return pc;
 }
+/* new-style phones: the offer is made while the other phone is still ringing, so answering connects faster */
+async function prepOffer(){
+  const c = call; if (!c || c.pc) return;
+  try {
+    const pc = makePc();
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (call !== c) return;
+    c.offerSdp = pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
+    sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
+  } catch (e) {
+    c.pre = false;
+    if (call === c && c.state === "connecting") beginCaller();
+  }
+}
 async function beginCaller(){
   const c = call;
   stopRing(); clearTimeout(c.ringT);
   c.state = "connecting"; setSt("Connecting…");
+  if (c.pre){ if (c.offerSdp) sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp }); return; }
   try {
+    if (c.pc){ try { c.pc.close(); } catch (e) {} c.pc = null; }
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -192,20 +210,26 @@ async function beginCaller(){
   } catch (e) { endCall("failed"); }
 }
 async function acceptCall(){
-  const c = call; if (!c || c.state !== "incoming") return;
+  const c = call; if (!c || c.state !== "incoming" || c.accepting) return;
+  c.accepting = true;
   stopRing(); clearTimeout(c.ringT);
+  setSt("Connecting…");
+  const mediaP = getMedia(c.kind); /* microphone / camera open while the caller is already being told */
+  sendSig(c.peer, { type: "accept", callId: c.id });
   try {
-    c.stream = await getMedia(c.kind);
+    c.stream = await mediaP;
   } catch (e) {
     soon(c.kind === "video" ? "Allow camera and microphone to answer" : "Allow microphone to answer");
     return endCall("decline");
   }
   if (call !== c){ stopStream(c.stream); return; }
   c.state = "connecting"; drawCall(); setSt("Connecting…"); wakeOn();
-  sendSig(c.peer, { type: "accept", callId: c.id });
+  if (c.pendingOffer){ const o = c.pendingOffer; c.pendingOffer = null; gotOffer(o); }
 }
 async function gotOffer(sdp){
   const c = call;
+  if (!c || c.gotOff || (c.pc && c.pc.remoteDescription)) return; /* already answering */
+  c.gotOff = true;
   try {
     const pc = c.pc || makePc();
     await pc.setRemoteDescription(sdp);
