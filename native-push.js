@@ -103,7 +103,7 @@
   if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
 
   /* Back button: every go(...) call adds a browser-history entry */
-  if (typeof window.go === "function") {
+  if (false) { /* switched off: app.js keeps its own history now (navTo); this old copy sent every Back to Home */
     const origGo = window.go;
     let last = JSON.stringify(["home"]);
     let popping = false;
