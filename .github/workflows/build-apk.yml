@@ -1116,6 +1116,12 @@ jobs:
       - name: Copy APK
         run: cp app/android/app/build/outputs/apk/debug/app-debug.apk Circle.apk
 
+      - name: Keep APK as a build artifact (backup if the release upload fails)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Circle-apk
+          path: Circle.apk
+
       - name: Publish APK to Releases
         uses: softprops/action-gh-release@v2
         with:
