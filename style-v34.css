@@ -118,3 +118,15 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 .card.setrow { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
 .card.setrow .sh { margin: 0; flex: 1; }
 .card.setrow .chev { font-size: 34px; line-height: 1; color: var(--cw-blue-2); padding: 0 6px; }
+
+/* voice messages */
+.msg.voice{padding:8px 10px 6px}
+.msg.voice audio{display:block;width:240px;max-width:100%;height:40px}
+#chat-foot.rec .chat-bar,#chat-foot.rec .emo-tray{display:none}
+.vrec{display:flex;align-items:center;gap:10px;padding:8px 12px calc(12px + env(safe-area-inset-bottom))}
+.vrec .vx{width:46px;height:46px;border-radius:50%;border:0;background:#fff;color:#ef4444;font-size:20px;box-shadow:var(--shadow);flex:none}
+.vrec .vbox{flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:56px;padding:0 18px;border-radius:30px;background:rgba(255,255,255,.96);box-shadow:var(--shadow);font-weight:700;color:#1B2A6B}
+.vrec .vbox small{font-weight:500;opacity:.6}
+.vrec .vdot{width:12px;height:12px;border-radius:50%;background:#ef4444;animation:vpulse 1s ease-in-out infinite}
+@keyframes vpulse{50%{opacity:.25}}
+.vrec .send{width:58px;height:58px;border-radius:50%;padding:0;flex:none;display:flex;align-items:center;justify-content:center}
