@@ -214,6 +214,7 @@
   async function bootFromPush(pid) {
     booted = pid;
     const N = window.CircleNative;
+    try { soon("boot " + Math.round(performance.now()) + "ms"); } catch (x) {}   /* debug: page load + login time, remove later */
     let info = {};
     try { info = JSON.parse(N.getPendingInfo()); } catch (e) { return; }
     if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
@@ -222,10 +223,9 @@
     call = newCall(info.callerId, { id: info.callerId, name: info.name || "Circle", avatar_url: info.avatar || "" },
       info.kind === "video" ? "video" : "audio", false, pid);
     call.nat = true;
+    ensureIce();
     peerChannel(info.callerId);
     drawCall();
-    const t0 = Date.now();
-    while (Date.now() - t0 < 6000 && !(callCh && callCh.state === "joined")) await new Promise(function (r) { setTimeout(r, 100); });
     if (!call || call.id !== pid) return;                        /* caller cancelled meanwhile */
     try { N.clearPendingAccept(); } catch (e) {}
     acceptCall();
