@@ -207,7 +207,13 @@ async function onSig(p){
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
   else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
-  else if (p.type === "answer" && call.caller && call.pc && !call.pc.remoteDescription) { try { await call.pc.setRemoteDescription(p.sdp); flushIce(); } catch (e) { console.warn("answer", e); call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); } }
+  else if (p.type === "answer" && call.caller && call.pc){
+    /* v72: the answer can arrive twice at almost the same moment; the flag is set before the await so the second copy is ignored */
+    if (call.gotAns) return;
+    call.gotAns = true;
+    try { await call.pc.setRemoteDescription(p.sdp); flushIce(); }
+    catch (e) { console.warn("answer", e); if (call && call.pc && call.pc.signalingState === "stable") return; call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); }
+  }
   else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
   else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
@@ -736,6 +742,6 @@ setInterval(() => {
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
 }, 1000);
 
-/* ---------- v71: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
+/* ---------- v72: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
