@@ -215,7 +215,6 @@
   async function bootFromPush(pid) {
     booted = pid;
     const N = window.CircleNative;
-    try { soon("boot " + Math.round(performance.now()) + "ms"); } catch (x) {}   /* debug: page load + login time, remove later */
     let info = {};
     try { info = JSON.parse(N.getPendingInfo()); } catch (e) { return; }
     if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
@@ -290,11 +289,11 @@
       }
       if (pending) {
         const up = typeof call !== "undefined" && call && call.id === pending && call.state !== "incoming";
-        if (up) { setTimeout(function () { try { N.callUp(); } catch (e) {} }, 450); pending = ""; coverAt = 0; }   /* let the call screen paint first */
+        if (up) { setTimeout(function () { try { N.callUp(); } catch (e) {} }, 120); pending = ""; coverAt = 0; }   /* let the call screen paint first */
         else if (Date.now() - coverAt > 25000) { try { N.callUp(); } catch (e) {} pending = ""; coverAt = 0; }
       }
     } catch (e) {}
-  }, 150);
+  }, 100);
 })();
 
 /* ---------- 5: one-time "allow the call screen" setup (Redmi / Xiaomi and Android 14+ block it by default) ---------- */
