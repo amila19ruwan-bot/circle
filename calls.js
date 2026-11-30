@@ -11,6 +11,9 @@ let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 2 };
    Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
 const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
 let turnExp = 0, turnP = null, turnOkFlag = false;
+/* v68: reuse the TURN credentials saved on the phone, so a cold start does not have to fetch them again */
+try{const t=JSON.parse(localStorage.getItem("circle-turn")||"null");
+if(t&&t.exp>Date.now()){CALL_ICE={iceServers:[CALL_STUN,...t.s],iceCandidatePoolSize:2};turnExp=t.exp;turnOkFlag=true;}}catch(e){}
 function cleanIce(list){
   const out = [];
   (list || []).forEach(sv => {
@@ -39,12 +42,13 @@ async function fetchTurn(){
   turnOkFlag = true;
   const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
   turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
+  try{localStorage.setItem("circle-turn",JSON.stringify({exp:turnExp,s:servers}));}catch(e){}
 }
-/* wait (max 4s) for TURN so the first offer already has it; if it fails, calls still try STUN only */
+/* wait (max 1.5s) for TURN so the first offer already has it; if it fails, calls still try STUN only */
 function ensureIce(){
   if (Date.now() < turnExp) return Promise.resolve();
   if (!turnP){
-    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4000))])
+    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500))])
       .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 30000; })
       .then(() => { turnP = null; });
   }
@@ -261,11 +265,13 @@ async function beginCaller(){
   stopRing(); clearTimeout(c.ringT);
   c.state = "connecting"; setSt("Connecting…"); connTimer(c);
   if (c.pre){
-    /* resend the offer every second until the answer arrives, so one lost message cannot hang the call */
+    /* send the offer at once, then resend every 0.4s until the answer arrives, so one lost message cannot hang the call */
+    const send = () => c.offerSdp && sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
+    send();
     const re = setInterval(() => {
       if (call !== c || (c.pc && c.pc.remoteDescription)) return clearInterval(re);
-      if (c.offerSdp) sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
-    }, 1000);
+      send();
+    }, 400);
     return;
   }
   try {
