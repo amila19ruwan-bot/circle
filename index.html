@@ -1,741 +1,120 @@
-/* Circle v28: voice + video calls (WebRTC). No SQL needed.
-   Signals travel over Supabase Realtime broadcast: each user listens on channel "call-<their id>".
-   Works while both people have the app open. */
-const CALL_RING_SEC = 40;
-const seenCalls = new Set(); /* ring ids already handled, so repeated rings do not bring back a declined call */
-/* Add a TURN server here if calls do not connect on mobile data, e.g.
-   { urls: "turn:YOUR_HOST:443", username: "USER", credential: "PASS" } */
-const CALL_STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
-let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 2 };
-/* v29: TURN credentials come from the "turn-credentials" Edge Function (the Cloudflare token stays in Supabase secrets).
-   Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
-const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
-let turnExp = 0, turnP = null, turnOkFlag = false;
-/* v68: reuse the TURN credentials saved on the phone, so a cold start does not have to fetch them again */
-try{const t=JSON.parse(localStorage.getItem("circle-turn")||"null");
-if(t&&t.exp>Date.now()){CALL_ICE={iceServers:[CALL_STUN,...t.s],iceCandidatePoolSize:2};turnExp=t.exp;turnOkFlag=true;}}catch(e){}
-function cleanIce(list){
-  const out = [];
-  (list || []).forEach(sv => {
-    if (!sv || !sv.urls) return;
-    const urls = (Array.isArray(sv.urls) ? sv.urls : [sv.urls]).filter(u => typeof u === "string" && !/:53(\?|$)/.test(u));
-    if (urls.length) out.push({ ...sv, urls });
-  });
-  return out;
-}
-async function fetchTurn(){
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) throw new Error("no session");
-  const r = await fetch(TURN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "apikey": SUPABASE_KEY, "Authorization": "Bearer " + session.access_token },
-    body: "{}"
-  });
-  if (!r.ok) throw new Error("turn " + r.status);
-  const j = await r.json();
-  let list = j.iceServers || j.ice_servers || j;
-  if (list && !Array.isArray(list)) list = [list];
-  const servers = cleanIce(list);
-  if (!servers.length) throw new Error("no servers");
-  CALL_ICE = { iceServers: [CALL_STUN, ...servers], iceCandidatePoolSize: 2 };
-  console.log("TURN ok", servers.length, "servers");
-  turnOkFlag = true;
-  const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
-  turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
-  try{localStorage.setItem("circle-turn",JSON.stringify({exp:turnExp,s:servers}));}catch(e){}
-}
-/* wait (max 1.5s) for TURN so the first offer already has it; if it fails, calls still try STUN only */
-function ensureIce(){
-  if (Date.now() < turnExp) return Promise.resolve();
-  if (!turnP){
-    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500))])
-      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 30000; })
-      .then(() => { turnP = null; });
-  }
-  return turnP;
-}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0B3DD8">
+<meta name="color-scheme" content="light">
+<title>Circle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style-v34.css?v=54">
+<link rel="stylesheet" href="reels.css?v=28">
+<style>.remrow{display:flex;align-items:center;gap:8px;margin:2px 2px 10px;font-size:15px;cursor:pointer}.remrow input{width:18px;height:18px;margin:0}.remrow.hidden{display:none}</style>
+</head>
+<body>
 
-const endedCalls = new Set();
-let callCh = null, callPeerCh = {}, call = null, callStarting = false;
+<section id="auth" class="hidden">
+  <div class="hero">
+    <img class="hero-girl" alt="" src="data:image/webp;base64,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" onerror="this.style.display='none'">
+    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="80 20.5" transform="rotate(120 20 20)"/><circle cx="20" cy="20" r="5" fill="#fff"/></svg>Circle</div>
+    <div class="tagline">Connect · Share · Be Happy</div>
+    <div class="hero-copy"><h2>Join Circle Today!</h2><p>Share your moments, make new friends and be part of our community.</p></div>
+  </div>
+  <div id="auth-welcome" class="auth-btns">
+    <button class="pill big" onclick="openAuth(true)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500"/><path d="M19 8v6M16 11h6"/></svg>Create Account</button>
+    <button class="pill small" onclick="openAuth(false)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M4 12h11M11 8l4 4-4 4"/></svg>Sign In</button>
+  </div>
+  <div id="auth-form" class="authcard hidden">
+    <button class="back2" onclick="closeAuth()">‹ Back</button>
+    <h3 id="auth-title">Welcome back</h3>
+    <p id="auth-sub">Log in to see what your friends are up to.</p>
+    <input id="a-name" class="hidden" placeholder="Your name" autocomplete="name" aria-label="Your name">
+    <input id="a-email" type="email" placeholder="Email" autocomplete="email" aria-label="Email">
+    <input id="a-pass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" aria-label="Password">
+    <label id="a-remrow" class="remrow"><input type="checkbox" id="a-rem" checked> Remember me</label>
+    <div id="msg" role="alert"></div>
+    <button class="btn" id="a-go" onclick="submitAuth()">Log in</button>
+    <button class="link" id="a-switch" onclick="toggleAuth()">New here? Create an account</button>
+    <button class="link" id="a-forgot" onclick="forgotPass()">Forgot password?</button>
+    <div id="otp-box" class="hidden">
+      <h3>Enter your code</h3>
+      <p id="otp-sub">We emailed you a code. Enter it below.</p>
+      <input id="a-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code from email" aria-label="Email code" style="text-align:center;letter-spacing:6px;font-size:22px">
+      <div id="otp-msg" role="alert"></div>
+      <button class="btn" id="otp-go" onclick="verifyOtp()">Verify</button>
+      <button class="link" id="otp-resend" onclick="resendOtp()">Resend code</button>
+      <button class="link" onclick="cancelOtp()">Use a different email</button>
+    </div>
 
-const CL_CSS = `
-#call-ui{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;color:#fff;
-  background:linear-gradient(160deg,#1747D9,#4A35D8 60%,#2a1a7a);padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);overflow:hidden}
-#call-ui video{background:#000}
-#call-ui .cl-rv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#call-ui .cl-lv{position:absolute;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);width:96px;height:136px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3;transform:scaleX(-1)}
-#call-ui .cl-mid{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px;text-shadow:0 1px 8px rgba(0,0,0,.35)}
-#call-ui .cl-mid .av{width:128px;height:128px;border-radius:50%;object-fit:cover;font-size:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;box-shadow:0 0 0 6px rgba(255,255,255,.18)}
-#call-ui .cl-name{font-size:26px;font-weight:700}
-#call-ui .cl-st{font-size:16px;opacity:.9}
-#call-ui.cl-vid.cl-on .cl-mid{justify-content:flex-start;flex:0;padding-top:calc(env(safe-area-inset-top,0px) + 20px);align-self:flex-start;align-items:flex-start;text-align:left}
-#call-ui.cl-vid.cl-on .cl-mid .av{display:none}
-#call-ui .cl-btns{position:relative;z-index:3;display:flex;gap:18px;justify-content:center;padding:18px 16px 34px;width:100%}
-#call-ui .cl-b{width:62px;height:62px;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
-#call-ui .cl-b.off{background:#fff;color:#1747D9}
-#call-ui .cl-b.red{background:#E5334B}
-#call-ui .cl-b.grn{background:#1FB45A}
-#call-ui .hidden{display:none !important}
-`;
-function clStyle(){
-  if (document.getElementById("cl-style")) return;
-  const s = document.createElement("style"); s.id = "cl-style"; s.textContent = CL_CSS; document.head.appendChild(s);
-}
+  </div>
+</section>
 
-/* ---------- signalling ---------- */
-function callsInit(){
-  if (callCh || !me) return;
-  clStyle();
-  ensureIce(); /* TURN credentials ready before any call */
-  try {
-    callCh = sb.channel("call-" + me.id)
-      .on("broadcast", { event: "sig" }, m => { try { onSig(m.payload); } catch (e) {} })
-      .subscribe();
-  } catch (e) {}
-}
-function peerChannel(id){
-  if (callPeerCh[id]) return callPeerCh[id];
-  const ch = sb.channel("call-" + id);
-  callPeerCh[id] = new Promise(res => ch.subscribe(st => { if (st === "SUBSCRIBED") res(ch); }));
-  return callPeerCh[id];
-}
-async function sendSig(to, payload){
-  try {
-    const ch = await Promise.race([peerChannel(to), new Promise((_, rej) => setTimeout(rej, 8000))]);
-    ch.send({ type: "broadcast", event: "sig", payload: { ...payload, from: me.id } });
-  } catch (e) {}
-}
+<section id="reset" class="hidden">
+  <h1 style="margin:0;font-size:30px;color:var(--blue)">New password</h1>
+  <p style="margin:0 0 8px;color:var(--mute)">Choose a new password for your account.</p>
+  <input id="r-pass" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" aria-label="New password">
+  <div id="rmsg" role="alert" style="min-height:20px;font-size:14px;color:#B42318"></div>
+  <button class="btn" onclick="saveNewPass()">Save password</button>
+</section>
 
-/* ---------- start / receive ---------- */
-async function startCall(kind){
-  if (!me || !chatId) return;
-  enablePush(true).catch(() => {}); /* ask for notification permission on the first call */
-  if (call || callStarting) return soon("You are already in a call");
-  if (typeof blockSet !== "undefined" && (blockSet.has(chatId) || (typeof blockedBy !== "undefined" && blockedBy.has(chatId)))) return soon("You cannot call this person");
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return soon("Calls are not supported in this browser");
-  callStarting = true;
-  ensureIce();
-  const peer = chatId;
-  /* show the call screen at once; camera/mic and the profile load behind it */
-  const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
-  c0.state = "starting";
-  call = c0;
-  drawCall();
-  setSt("Starting…");
-  const dropStart = () => { callStarting = false; if (call === c0){ const ui0 = document.getElementById("call-ui"); if (ui0) ui0.remove(); call = null; } };
-  try {
-    const [{ data: u }, stream] = await Promise.all([
-      sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle(),
-      getMedia(kind)
-    ]);
-    if (call !== c0){ stopStream(stream); callStarting = false; return; } /* hung up while starting */
-    if (!u){ stopStream(stream); dropStart(); return soon("Person not found"); }
-    c0.u = u; c0.stream = stream; c0.state = "calling";
-    callStarting = false;
-    drawCall();
-    setSt("Calling…");
-    ringLoop("out");
-    call.ringT = setTimeout(() => { if (call && call.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
-    sendSig(peer, { type: "ring", callId: call.id, kind });
-    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).then(ok => {
-      /* the call push went out, so the other phone is being rung: say so instead of "offline" */
-      if (ok && call && call.id === c0.id && call.state === "calling") setSt("Ringing…");
-    });
-    /* keep ringing while the other phone wakes up and opens the app from the notification */
-    const cid = call.id;
-    const reI = setInterval(() => {
-      if (!call || call.id !== cid || call.state !== "calling") return clearInterval(reI);
-      sendSig(peer, { type: "ring", callId: cid, kind });
-      if (call.pre && call.offerSdp) sendSig(peer, { type: "offer", callId: cid, sdp: call.offerSdp });
-    }, 1000);
-    wakeOn();
-  } catch (e) {
-    dropStart();
-    soon(kind === "video" ? "Allow camera and microphone to call" : "Allow microphone to call");
-  }
-}
-function newCall(peer, u, kind, caller, id){
-  return { id, peer, u, kind, caller, state: caller ? "calling" : "incoming", stream: null, pc: null, q: [], t0: 0, tick: null, ringI: null, ringT: null, muted: false, camOff: false, front: true, ended: false };
-}
-async function getMedia(kind, facing){
-  return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
-    video: kind === "video" ? { facingMode: facing || "user", width: { ideal: 640 }, height: { ideal: 480 } } : false
-  });
-}
-function stopStream(s){ try { s && s.getTracks().forEach(t => t.stop()); } catch (e) {} }
+<div id="app" class="hidden" data-view="home">
+  <svg class="bgwave" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="bw1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#CFEBFF"/><stop offset=".6" stop-color="#B8D8FF"/><stop offset="1" stop-color="#D3C4FF"/></linearGradient>
+      <linearGradient id="bw2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7CC4FF"/><stop offset=".55" stop-color="#5E9BFF"/><stop offset="1" stop-color="#9B8CFF"/></linearGradient>
+      <linearGradient id="bw3" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2E8BFF"/><stop offset=".55" stop-color="#2468FF"/><stop offset="1" stop-color="#7A5CFF"/></linearGradient>
+      <linearGradient id="bw4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1457F5"/><stop offset=".6" stop-color="#4B63FF"/><stop offset="1" stop-color="#B866FF"/></linearGradient>
+      <linearGradient id="bwr" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C77DFF" stop-opacity=".85"/><stop offset="1" stop-color="#5CB8FF" stop-opacity=".1"/></linearGradient>
+    </defs>
+    <path d="M400 20C396 100 350 170 262 214L400 300z" fill="url(#bwr)"/>
+    <path d="M0 120C80 66 175 58 262 100S372 160 400 112V300H0z" fill="url(#bw1)" opacity=".75"/>
+    <path d="M0 170C70 118 152 124 236 158S356 196 400 146V300H0z" fill="url(#bw2)" opacity=".85"/>
+    <path d="M0 214C84 178 170 186 252 214S368 240 400 204V300H0z" fill="url(#bw3)"/>
+    <path d="M0 256C90 232 180 240 262 258S364 272 400 248V300H0z" fill="url(#bw4)"/>
+    <path d="M0 214C84 178 170 186 252 214S368 240 400 204" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/>
+  </svg>
+  <header>
+    <svg class="hwave" viewBox="0 0 400 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H190C205 62 305 96 400 52V0z" fill="rgba(110,175,255,.36)"/><path d="M0 128C90 96 170 150 260 114S362 94 400 106V150H0z" fill="rgba(255,255,255,.10)"/><path d="M245 0C260 42 330 72 400 66V0z" fill="rgba(185,120,255,.42)"/></svg>
+    <h1 id="title" onclick="go('home')">Circle</h1>
+    <div class="hbtns">
+      <button class="hb" id="hb-search" onclick="go('search')" aria-label="Search people"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <button class="hb" id="hb-chat" onclick="go('inbox')" aria-label="Messages"><svg viewBox="0 0 24 24"><path class="solid" d="M12 3C6.8 3 3 6.6 3 11c0 2.300 1.100 4.400 2.900 5.800L5 21l4.100-2.100c.9.200 1.900.3 2.900.3 5.200 0 9-3.600 9-8.100S17.200 3 12 3z"/><circle cx="8.300" cy="11.200" r="1.200" class="dotc"/><circle cx="12" cy="11.200" r="1.200" class="dotc"/><circle cx="15.700" cy="11.200" r="1.200" class="dotc"/></svg><span id="mbadge" class="badge hidden"></span></button>
+      <button class="hb" id="hb-new" onclick="newChat()" aria-label="New message"><svg viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.500 2.500a2.100 2.100 0 0 1 3 3L12 15l-4 1 1-4z"/></svg></button>
+      <span class="hav" id="h-av"></span>
+    </div>
+  </header>
+  <main id="main"></main>
+  <div class="fab" aria-label="Notifications and settings">
+    <button class="fab-bell" onclick="go('friends')" aria-label="Friend requests"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span class="badge frb hidden"></span></button>
+    <i></i>
+    <button class="fab-set" onclick="openSettings()" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.100a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.100a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.100a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.100a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg></button>
+  </div>
+  <nav>
+    <button id="t-home" onclick="go('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+    <button id="t-friends" onclick="go('friends')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17" cy="9" r="2.5"/><path d="M18 14c2.5.4 4 2.2 4 5"/></svg>Friends<span class="badge frb hidden"></span></button>
+    <button id="t-reels" onclick="go('reels')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="11" rx="2.500" fill="currentColor"/><path d="M3.500 9L5 4.500l4.500 1L8 9M10.500 9L12 5.500l4.500 1L15 9M17 9l1.500-3.500L21 6" fill="currentColor"/><path d="M10.300 12.500v4.200l3.800-2.100z" fill="#fff" stroke="none"/></svg>Reels</button>
+    <button id="t-market" onclick="go('market')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9"/><path d="M4 9c0 1.7 1.3 3 2.7 3S9.3 10.7 9.3 9c0 1.7 1.3 3 2.7 3s2.7-1.3 2.7-3c0 1.7 1.3 3 2.7 3S20 10.7 20 9"/><path d="M5 12v8h14v-8"/><path d="M10 20v-4h4v4"/></svg>Marketplace</button>
+    <button id="t-me" onclick="go('me')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>Me</button>
+  </nav>
+</div>
 
-async function onSig(p){
-  if (!p || !me || !p.from || p.from === me.id) return;
-  if (p.type === "ring"){
-    if (seenCalls.has(p.callId)) return;
-    seenCalls.add(p.callId);
-    /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
-    if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
-    if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
-    const [{ data: u }, { data: f }] = await Promise.all([
-      sb.from("profiles").select("id,name,avatar_url").eq("id", p.from).maybeSingle(),
-      sb.from("friendships").select("id").eq("status", "accepted")
-        .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle()
-    ]);
-    if (!u || !f || call) return;
-    if (endedCalls.has(p.callId)) return; /* the caller already hung up */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
-    try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
-    call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
-    ensureIce();
-    peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
-    drawCall();
-    ringLoop("in");
-    sendSig(p.from, { type: "ringing", callId: p.callId, pre: true });
-    /* backup for a lost cancel signal: look for the caller's cancel row while ringing */
-    const c1 = call, cid1 = p.callId;
-    c1.cancelI = setInterval(async () => {
-      if (call !== c1 || c1.state !== "incoming") return clearInterval(c1.cancelI);
-      try {
-        const { data } = await sb.from("call_cancels").select("call_id").eq("call_id", cid1).maybeSingle();
-        if (data && call === c1 && c1.state === "incoming") endCall("remote", true);
-      } catch (e) {}
-    }, 1500);
-    call.ringT = setTimeout(() => { if (call && call.state === "incoming") endCall("missed", true); }, (CALL_RING_SEC + 3) * 1000);
-    return;
-  }
-  /* remember cancelled calls: the cancel can arrive while the ring is still being set up */
-  if ((p.type === "cancel" || p.type === "end") && p.callId) endedCalls.add(p.callId);
-  if (!call || call.id !== p.callId || call.peer !== p.from) return;
-  if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
-  else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
-  else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
-  else if (p.type === "answer" && call.caller && call.pc && !call.pc.remoteDescription) { try { await call.pc.setRemoteDescription(p.sdp); flushIce(); } catch (e) { console.warn("answer", e); call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); } }
-  else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
-  else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
-  else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
-  else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
-  else if (p.type === "end"){ endCall("remote", true); }
-}
+<div id="lb" class="hidden" onclick="closeLb()"><img id="lb-img" alt=""></div>
 
-/* ---------- WebRTC ---------- */
-function makePc(){
-  const c = call, pc = new RTCPeerConnection(CALL_ICE);
-  c.pc = pc;
-  c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
-  c.cands = { host: 0, srflx: 0, relay: 0 };
-  c.myCands = []; c.candBuf = []; c.candT = null;
-  /* v71: send candidates in small batches (one message per ~150ms) instead of one message each: 16 TURN candidates in a burst were flooding the realtime channel */
-  const flushCands = () => {
-    c.candT = null;
-    if (!c.candBuf.length || call !== c) return;
-    const list = c.candBuf; c.candBuf = [];
-    sendSig(c.peer, { type: "ice", callId: c.id, cands: list });
-  };
-  pc.onicecandidate = e => {
-    if (e.candidate){
-      const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++;
-      try { dbgSt(); } catch (x) {}
-      const cj = e.candidate.toJSON(); c.myCands.push(cj); c.candBuf.push(cj);
-      if (!c.candT) c.candT = setTimeout(flushCands, 150);
-    }
-  };
-  /* one batched resend at 3s and 7s (if still not connected), in case the other phone was not ready the first time */
-  const resendCands = () => {
-    const st = pc.iceConnectionState;
-    if (call !== c || st === "connected" || st === "completed" || st === "closed" || !c.myCands.length) return;
-    sendSig(c.peer, { type: "ice", callId: c.id, cands: c.myCands });
-  };
-  setTimeout(resendCands, 3000); setTimeout(resendCands, 7000);
-  pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
-  /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
-  const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay + " " + Math.round((Date.now() - (c.tConn || Date.now())) / 1000) + "s"); };
-  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt(); };
-  pc.onicegatheringstatechange = dbgSt;
-  c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
-  pc.ontrack = e => {
-    const v = document.getElementById("cl-rv");
-    if (v && v.srcObject !== e.streams[0]){ v.srcObject = e.streams[0]; if (c.kind === "video") v.classList.remove("hidden"); v.play().catch(() => {}); }
-  };
-  pc.onconnectionstatechange = () => {
-    if (!call || call !== c) return;
-    const s = pc.connectionState;
-    if (s === "connected") connected();
-    else if (s === "disconnected"){ setSt("Reconnecting…"); clearTimeout(c.dcT); c.dcT = setTimeout(() => { if (call === c && c.pc && c.pc.connectionState !== "connected") endCall("lost"); }, 9000); }
-    else if (s === "failed"){ c.failWhy = "ice failed " + JSON.stringify(c.cands) + (c.iceErr ? " err:" + c.iceErr : ""); endCall("failed"); }
-  };
-  return pc;
-}
-/* new-style phones: the offer is made while the other phone is still ringing, so answering connects faster */
-async function prepOffer(){
-  const c = call; if (!c || c.pc) return;
-  try {
-    await ensureIce();
-    if (call !== c || c.pc) return;
-    const pc = makePc();
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    if (call !== c) return;
-    c.offerSdp = pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
-    sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
-  } catch (e) {
-    c.pre = false; console.warn("prepOffer", e);
-    if (call === c && c.state === "connecting") beginCaller();
-  }
-}
-async function beginCaller(){
-  const c = call;
-  stopRing(); clearTimeout(c.ringT);
-  c.state = "connecting"; setSt("Connecting…"); connTimer(c);
-  if (c.pre){
-    /* send the offer at once, then resend every 0.4s until the answer arrives, so one lost message cannot hang the call */
-    const send = () => c.offerSdp && sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
-    send();
-    const re = setInterval(() => {
-      if (call !== c || (c.pc && c.pc.remoteDescription)) return clearInterval(re);
-      send();
-    }, 400);
-    return;
-  }
-  try {
-    if (c.pc){ try { c.pc.close(); } catch (e) {} c.pc = null; }
-    await ensureIce();
-    if (call !== c) return;
-    const pc = makePc();
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    sendSig(c.peer, { type: "offer", callId: c.id, sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp } });
-  } catch (e) { console.warn("beginCaller", e); c.failWhy = "offer: " + (e && e.message); endCall("failed"); }
-}
-async function acceptCall(){
-  const c = call; if (!c || c.state !== "incoming" || c.accepting) return;
-  c.accepting = true;
-  stopRing(); clearTimeout(c.ringT);
-  setSt("Connecting…");
-  const mediaP = getMedia(c.kind); /* microphone / camera open while the caller is already being told */
-  sendSig(c.peer, { type: "accept", callId: c.id });
-  try {
-    c.stream = await mediaP;
-  } catch (e) {
-    soon(c.kind === "video" ? "Allow camera and microphone to answer" : "Allow microphone to answer");
-    return endCall("decline");
-  }
-  if (call !== c){ stopStream(c.stream); return; }
-  c.state = "connecting"; drawCall(); setSt("Connecting…"); wakeOn(); connTimer(c);
-  if (c.pendingOffer){ const o = c.pendingOffer; c.pendingOffer = null; gotOffer(o); }
-}
-async function gotOffer(sdp){
-  const c = call;
-  if (c && c.gotOff && c.ansSdp){ sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp }); return; } /* caller sent the offer again: our answer was lost, resend it */
-  if (!c || c.gotOff || (c.pc && c.pc.remoteDescription)) return; /* already answering */
-  c.gotOff = true;
-  try {
-    if (!c.pc) await ensureIce();
-    if (call !== c) return;
-    const pc = c.pc || makePc();
-    await pc.setRemoteDescription(sdp);
-    flushIce();
-    const ans = await pc.createAnswer();
-    await pc.setLocalDescription(ans);
-    c.ansSdp = { type: ans.type, sdp: ans.sdp };
-    sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
-  } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
-}
-/* if the call is still "connecting" after 20s, end it and show WHY (ice state, candidates, TURN, offer/answer) */
-function connTimer(c){
-  clearTimeout(c.connT); c.tConn = Date.now();
-  c.connT = setTimeout(() => {
-    if (call !== c || c.state !== "connecting") return;
-    const pc = c.pc;
-    c.failWhy = "timeout; ice=" + (pc ? pc.iceConnectionState : "nopc") + " conn=" + (pc ? pc.connectionState : "-") +
-      " remoteDesc=" + (pc && pc.remoteDescription ? "yes" : "no") + " cands=" + JSON.stringify(c.cands || {}) +
-      " turn=" + (turnOkFlag ? "ok" : "FAILED") + (c.iceErr ? " err:" + c.iceErr : "");
-    endCall("failed");
-  }, 20000);
-}
-function flushIce(){
-  if (!call || !call.pc) return;
-  const q = call.q; call.q = [];
-  q.forEach(cd => call.pc.addIceCandidate(cd).catch(() => {}));
-}
-function connected(){
-  const c = call; if (!c || c.state === "connected") return;
-  clearTimeout(c.dcT); clearTimeout(c.connT);
-  c.state = "connected"; c.t0 = Date.now();
-  const ui = document.getElementById("call-ui"); if (ui) ui.classList.add("cl-on");
-  paintTime(); c.tick = setInterval(paintTime, 1000);
-  c.statsI = setInterval(clStats, 3000); setTimeout(clStats, 1200);
-  /* the browser engine resets the audio route when the call audio starts, so set the chosen output again */
-  applySpk(); setTimeout(applySpk, 400); setTimeout(applySpk, 1500);
-  try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
-  if (c.tConn) soon("Connected in " + Math.round((Date.now() - c.tConn) / 1000) + "s · cands " + (c.cands ? c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay : "?") + " · turn " + (turnOkFlag ? "ok" : "FAILED"));
-}
-function paintTime(){
-  if (!call || !call.t0) return;
-  const s = Math.floor((Date.now() - call.t0) / 1000);
-  setSt(String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"));
-}
-
-/* ---------- ending ---------- */
-async function endCall(why, fromRemote){
-  const c = call; if (!c || c.ended) return;
-  c.ended = true;
-  const was = c.state;
-  callStarting = false;
-  if (!fromRemote){
-    if (was === "starting"){ /* never rang: nothing to tell the other side */ }
-    else if (was === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
-    else if (was === "calling"){
-      /* tell the other side to stop ringing: realtime (sent 3 times so one lost message does not matter) ... */
-      const cancel = () => sendSig(c.peer, { type: "cancel", callId: c.id });
-      cancel(); setTimeout(cancel, 800); setTimeout(cancel, 2500);
-      /* ... and a row in the database, which a closed / background phone checks while it is ringing */
-      try { sb.from("call_cancels").insert({ call_id: c.id }).then(() => {}, () => {}); } catch (e) {}
-    }
-    else sendSig(c.peer, { type: "end", callId: c.id });
-  }
-  if (c.caller && was === "calling" && (why === "noanswer" || why === "hang")){
-    /* leave a note in the chat so they see it when they open the app */
-    sb.from("messages").insert({ sender: me.id, receiver: c.peer, body: c.kind === "video" ? "📹 Missed video call" : "📞 Missed voice call" }).then(() => {
-      if (cur && cur.t === "chat" && cur.id === c.peer && typeof loadChat === "function") loadChat(false);
-    }, () => {});
-  }
-  if (why === "noanswer") soon("No answer");
-  if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
-  if (why === "lost") soon("Call lost");
-  if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI); clearInterval(c.candI);
-  try { c.pc && c.pc.close(); } catch (e) {}
-  stopStream(c.stream);
-  wakeOff();
-  const ui = document.getElementById("call-ui"); if (ui) ui.remove();
-  call = null;
-  /* calls made or received both move that chat to the top of the Messages list */
-  try { touchRecent(c.peer); if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
-}
-function hangUp(){ endCall(call && call.state === "calling" ? "hang" : "end"); }
-
-/* ---------- controls ---------- */
-function toggleMute(){
-  if (!call || !call.stream) return;
-  call.muted = !call.muted;
-  call.stream.getAudioTracks().forEach(t => t.enabled = !call.muted);
-  const b = document.getElementById("cl-mute"); if (b){ b.classList.toggle("off", call.muted); b.innerHTML = call.muted ? CALL_IC.micOff : CALL_IC.mic; }
-}
-function toggleCam(){
-  if (!call || !call.stream) return;
-  call.camOff = !call.camOff;
-  call.stream.getVideoTracks().forEach(t => t.enabled = !call.camOff);
-  const b = document.getElementById("cl-cam"); if (b){ b.classList.toggle("off", call.camOff); b.innerHTML = call.camOff ? CALL_IC.camOff : CALL_IC.cam; }
-}
-async function flipCam(){
-  const c = call; if (!c || c.kind !== "video" || !c.stream) return;
-  try {
-    const ns = await getMedia("video", c.front ? "environment" : "user");
-    const nt = ns.getVideoTracks()[0];
-    const old = c.stream.getVideoTracks()[0];
-    const sender = c.pc && c.pc.getSenders().find(s => s.track && s.track.kind === "video");
-    if (sender) await sender.replaceTrack(nt);
-    if (old){ c.stream.removeTrack(old); old.stop(); }
-    c.stream.addTrack(nt);
-    nt.enabled = !c.camOff;
-    c.front = !c.front;
-    const lv = document.getElementById("cl-lv");
-    if (lv){ lv.srcObject = c.stream; lv.style.transform = c.front ? "scaleX(-1)" : "none"; }
-    ns.getAudioTracks().forEach(t => t.stop());
-  } catch (e) { soon("Could not switch camera"); }
-}
-
-
-async function toggleShare(){
-  const c = call; if (!c || c.kind !== "video" || !c.pc) return;
-  const sender = c.pc.getSenders().find(x => x.track && x.track.kind === "video");
-  if (!sender) return;
-  try {
-    if (c.sharing){
-      if (c.camTrack) await sender.replaceTrack(c.camTrack);
-      if (c.shareTrack) c.shareTrack.stop();
-      c.sharing = false; c.shareTrack = null;
-    } else {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return soon("Screen share is not supported here");
-      const ds = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      const dt = ds.getVideoTracks()[0];
-      c.camTrack = sender.track;
-      await sender.replaceTrack(dt);
-      c.shareTrack = dt; c.sharing = true;
-      dt.onended = () => { if (call === c && c.sharing) toggleShare(); };
-    }
-  } catch (e) { soon("Screen share cancelled"); }
-  const sb = document.getElementById("cl-share"); if (sb) sb.classList.toggle("on", !!c.sharing);
-}
-
-/* ---------- screen ---------- */
-function drawCall(){
-  clStyle();
-  const c = call, old = document.getElementById("call-ui"); if (old) old.remove();
-  const ui = document.createElement("div");
-  ui.id = "call-ui"; ui.className = c.kind === "video" ? "cl-vid" : "";
-  const incoming = c.state === "incoming";
-  ui.innerHTML =
-    `<video id="cl-rv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-rv ${c.kind === "video" ? "hidden" : ""}" ${c.kind === "video" ? "" : 'style="opacity:0;pointer-events:none"'} autoplay playsinline></video>` +
-    (c.kind === "video" ? `<video id="cl-lv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-lv ${incoming || !c.stream ? "hidden" : ""}" autoplay playsinline muted></video>` : "") +
-    `<div class="cl-mid">${avatar(c.u.name, "xl", c.u.avatar_url)}<div class="cl-name">${esc(c.u.name)}</div><div class="cl-st" id="cl-st">${incoming ? (c.kind === "video" ? "Incoming video call…" : "Incoming voice call…") : ""}</div></div>` +
-    `<div class="cl-btns" id="cl-btns"></div>`;
-  document.body.appendChild(ui);
-  paintBtns();
-  const lv = document.getElementById("cl-lv"); if (lv && c.stream){ lv.srcObject = c.stream; lv.play().catch(() => {}); }
-}
-const CALL_IC = {
-  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  micOff: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  cam: '<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3" fill="currentColor"/><path d="M16 10.5l5-3v9l-5-3z" fill="currentColor"/></svg>',
-  camOff: '<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3" fill="currentColor"/><path d="M16 10.5l5-3v9l-5-3zM3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  share: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 13V7M9 10l3-3 3 3M8 20h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  flip: '<svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3M20 15a8 8 0 0 1-14 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 3v4h-4M6 21v-4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  msg: '<svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="currentColor"/></svg>',
-  spk: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  end: '<svg viewBox="0 0 24 24"><path d="M3 13c4-4 14-4 18 0l-2.5 3-3.5-2v-2c-2-.7-4-.7-6 0v2l-3.5 2L3 13z" fill="currentColor"/></svg>'
-};
-/* ---------- video quality: Low / Medium / High (saved per viewer) ---------- */
-const VQ = { auto: { bps: 900000, scale: 1, label: "Auto" }, low: { bps: 120000, scale: 4, fps: 10, label: "Low" }, medium: { bps: 900000, scale: 1, label: "Med" }, high: { bps: 2500000, scale: 1, label: "High" } };
-let vq = "auto";
-try { vq = localStorage.getItem("cl-vq") || "auto"; if (!VQ[vq]) vq = "auto"; } catch (e) {}
-/* the tier really used: in Auto it follows the network (call.autoTier), otherwise the chosen one */
-function vqEff(){ return vq === "auto" ? ((call && call.autoTier) || "medium") : vq; }
-function applyVq(){
-  const eff = vqEff();
-  if (!call || !call.pc || call.vqSet === eff) return;
-  let done = false;
-  call.pc.getSenders().forEach(s => {
-    if (!s.track || s.track.kind !== "video") return;
-    const p = s.getParameters();
-    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-    p.encodings[0].maxBitrate = VQ[eff].bps;
-    p.encodings[0].scaleResolutionDownBy = VQ[eff].scale;
-    p.encodings[0].maxFramerate = VQ[eff].fps || 30;
-    s.setParameters(p).then(() => { done = true; }).catch(() => {});
-  });
-  call.vqSet = eff;
-}
-function setVq(k){
-  if (!VQ[k]) return;
-  vq = k;
-  try { localStorage.setItem("cl-vq", vq); } catch (e) {}
-  if (call) call.vqSet = null;
-  applyVq(); paintBtns();
-  soon("Video quality: " + k);
-  if (typeof cur !== "undefined" && cur && cur.t === "settings" && typeof drawSettings === "function") drawSettings();
-}
-function vqChips(){
-  const names = { auto: "Auto", low: "Low", medium: "Medium", high: "High" };
-  return ["auto", "low", "medium", "high"].map(k => `<button class="btn ${k === vq ? "vqs" : "vqb"}" style="margin:4px 4px 0 0" onclick="setVq('${k}')">${k === vq ? "✓ " : ""}${names[k]}</button>`).join("") +
-    `<div class="meta" style="margin-top:10px">Auto lowers or raises quality by itself to match your network.</div>`;
-}
-function cycleVq(){
-  const order = ["auto", "low", "medium", "high"];
-  vq = order[(order.indexOf(vq) + 1) % order.length];
-  try { localStorage.setItem("cl-vq", vq); } catch (e) {}
-  if (call) call.vqSet = null;
-  applyVq(); paintBtns();
-}
-
-/* ---------- v29: network stats -> adaptive video quality + data usage ---------- */
-const VQ_ORDER = ["low", "medium", "high"];
-async function clStats(){
-  const c = call;
-  if (!c || !c.pc || c.state !== "connected") return;
-  let rep;
-  try { rep = await c.pc.getStats(); } catch (e) { return; }
-  let rtt = null, loss = 0, avail = null;
-  rep.forEach(r => {
-    if (r.type === "remote-inbound-rtp"){
-      if (r.fractionLost != null) loss = Math.max(loss, r.fractionLost);
-      if (r.roundTripTime != null) rtt = Math.max(rtt || 0, r.roundTripTime * 1000);
-    }
-    else if (r.type === "candidate-pair" && r.nominated){
-      if (rtt == null && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime * 1000;
-      if (r.availableOutgoingBitrate) avail = r.availableOutgoingBitrate;
-    }
-  });
-  /* adaptive quality: video calls in Auto mode only */
-  if (c.kind !== "video" || vq !== "auto") return;
-  c.autoTier = c.autoTier || "medium";
-  let i = VQ_ORDER.indexOf(c.autoTier);
-  const veryBad = loss > 0.2 || (rtt != null && rtt > 1000);
-  const bad = loss > 0.08 || (rtt != null && rtt > 600);
-  const good = loss < 0.02 && (rtt == null || rtt < 300);
-  if (veryBad){ c.badN = 0; c.goodN = 0; i = Math.max(0, i - 1); }
-  else if (bad){ c.goodN = 0; c.badN = (c.badN || 0) + 1; if (c.badN >= 2){ c.badN = 0; i = Math.max(0, i - 1); } }
-  else if (good){
-    c.badN = 0; c.goodN = (c.goodN || 0) + 1;
-    const next = VQ_ORDER[i + 1];
-    /* go up only after ~15s of a clean network, and only if the estimate can carry the next tier */
-    if (c.goodN >= 5 && next && (avail == null || avail > VQ[next].bps * 1.2)){ c.goodN = 0; i++; }
-  } else { c.badN = 0; c.goodN = 0; }
-  const nt = VQ_ORDER[i];
-  if (nt !== c.autoTier){ c.autoTier = nt; c.vqSet = null; applyVq(); }
-}
-function applySpk(){
-  const N = window.CircleNative;
-  if (call && N && N.setSpeaker && call.spk !== undefined){ try { N.setSpeaker(call.spk); } catch (e) {} }
-}
-function toggleSpeaker(){
-  if (!call || !window.CircleNative || !window.CircleNative.setSpeaker) return;
-  call.spk = !call.spk;
-  applySpk(); setTimeout(applySpk, 300);
-  paintBtns();
-}
-function paintBtns(){
-  const c = call, b = document.getElementById("cl-btns"); if (!c || !b) return;
-  const w = (btn, label) => `<div class="cl-w">${btn}<span>${label}</span></div>`;
-  if (c.state === "incoming"){
-    b.innerHTML =
-      w(`<button class="cl-b red" onclick="endCall('decline')" aria-label="Decline">${CALL_IC.end}</button>`, "Decline") +
-      w(`<button class="cl-b msg" onclick="msgFromCall()" aria-label="Message">${CALL_IC.msg}</button>`, "Message") +
-      w(`<button class="cl-b grn" onclick="acceptCall()" aria-label="Answer">${c.kind === "video" ? CALL_IC.cam : CALL_IC.mic}</button>`, "Answer");
-    return;
-  }
-  const nat = window.CircleNative && window.CircleNative.setSpeaker;
-  if (nat && c.spk === undefined){ c.spk = c.kind === "video"; try { window.CircleNative.setSpeaker(c.spk); } catch (e) {} }
-  b.innerHTML =
-    w(`<button id="cl-mute" class="cl-b ${c.muted ? "off" : ""}" onclick="toggleMute()" aria-label="Mute">${c.muted ? CALL_IC.micOff : CALL_IC.mic}</button>`, "Mute") +
-    (nat ? w(`<button id="cl-spk" class="cl-b ${c.spk ? "on" : ""}" onclick="toggleSpeaker()" aria-label="Speaker">${CALL_IC.spk}</button>`, "Speaker") : "") +
-    (c.kind === "video" ? w(`<button id="cl-cam" class="cl-b ${c.camOff ? "off" : ""}" onclick="toggleCam()" aria-label="Video">${c.camOff ? CALL_IC.camOff : CALL_IC.cam}</button>`, "Video") : "") +
-    (c.kind === "video" && !CALL_IS_PHONE ? w(`<button id="cl-share" class="cl-b ${c.sharing ? "on" : ""}" onclick="toggleShare()" aria-label="Screen share">${CALL_IC.share}</button>`, "Screen Share") : "") +
-    (c.kind === "video" ? w(`<button class="cl-b" onclick="flipCam()" aria-label="Switch camera">${CALL_IC.flip}</button>`, "Switch") : "") +
-    (c.kind === "video" ? w(`<button class="cl-b vq" onclick="cycleVq()" aria-label="Video quality">${VQ[vq].label}</button>`, "Quality") : "") +
-    w(`<button class="cl-b red" onclick="hangUp()" aria-label="End call">${CALL_IC.end}</button>`, "End Call");
-}
-
-function setSt(t){
-  const el = document.getElementById("cl-st"); if (el) el.textContent = t;
-  if (call && call.state === "connecting"){ const b = document.getElementById("cl-btns"); if (b && !document.getElementById("cl-mute")) paintBtns(); const lv = document.getElementById("cl-lv"); if (lv){ lv.classList.remove("hidden"); if (call.stream && lv.srcObject !== call.stream){ lv.srcObject = call.stream; lv.play().catch(() => {}); } } }
-}
-
-/* ---------- ring sound + screen lock ---------- */
-function ringLoop(dir){
-  stopRing();
-  const nat = window.CircleNative;
-  /* app is in the background: the phone's own ringtone is already playing, so do not add a second tone */
-  const bg = dir === "in" && nat && nat.isForeground && !nat.isForeground();
-  /* app is open: ring with the phone's own ringtone + vibration, not the in-app beep */
-  if (dir === "in" && !bg && nat && nat.startRingtone){
-    try { if (!(nat.isRinging && nat.isRinging())) nat.startRingtone(); call.natRing = true; return; } catch (e) {}
-  }
-  const go = () => {
-    try {
-      if (bg && nat.isRinging && nat.isRinging()) return;
-      tone(dir === "in" ? "in" : "out");
-    } catch (e) {}
-  };
-  if (bg) setTimeout(() => { if (call && call.ringI) go(); }, 1500); else go();
-  call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
-}
-function stopRing(){
-  if (!call) return;
-  if (call.ringI){ clearInterval(call.ringI); call.ringI = null; }
-  if (call.natRing){ call.natRing = false; try { window.CircleNative.stopRingtone(); } catch (e) {} }
-}
-let wl = null;
-async function wakeOn(){ try { if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen"); } catch (e) {} }
-function wakeOff(){ try { wl && wl.release(); } catch (e) {} wl = null; }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && call && call.state !== "incoming") wakeOn(); });
-
-/* start listening as soon as the user is logged in */
-setInterval(() => { try { if (typeof me !== "undefined" && me && !callCh) callsInit(); } catch (e) {} }, 250);
-
-/* ---------- call screen: auto-hide buttons, swap big/small video ---------- */
-let clIdleT = null;
-function clWake(){
-  const ui = document.getElementById("call-ui"); if (!ui) return;
-  ui.classList.remove("cl-idle");
-  clearTimeout(clIdleT);
-  if (call && call.state === "connected") clIdleT = setTimeout(() => { const u = document.getElementById("call-ui"); if (u) u.classList.add("cl-idle"); }, 4000);
-}
-document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest("#call-ui")) clWake(); }, true);
-setInterval(() => {
-  const ui = document.getElementById("call-ui");
-  if (ui && call && call.state === "connected" && !ui.dataset.armed){ ui.dataset.armed = "1"; clWake(); }
-}, 1000);
-document.addEventListener("click", e => {
-  const ui = document.getElementById("call-ui");
-  if (!ui || !call || call.kind !== "video" || call.state !== "connected") return;
-  const small = ui.classList.contains("cl-swap") ? "#cl-rv" : "#cl-lv";
-  if (e.target.closest && e.target.closest(small)) ui.classList.toggle("cl-swap");
-});
-
-/* phones (Android Chrome) do not support screen capture, so hide that button there */
-const CALL_IS_PHONE = /Android|iPhone|iPad/i.test(navigator.userAgent);
-function msgFromCall(){
-  const id = call && (call.peer || call.caller);
-  endCall("decline");
-  if (id) openChat(id);
-}
-
-/* ---------- back button during a call: keep the call alive as a top bar ---------- */
-let callMini = false;
-function callMinimize(){
-  const ui = document.getElementById("call-ui");
-  if (!call || !ui) return;
-  ui.classList.add("cl-min");
-  callMini = true;
-  let m = document.getElementById("call-mini");
-  if (!m){
-    m = document.createElement("div");
-    m.id = "call-mini";
-    m.innerHTML = `<div class="cm-info"><div class="cm-name"></div><div class="cm-st"></div></div><button class="cm-end" aria-label="End call">${CALL_IC.end}</button>`;
-    m.addEventListener("click", e => {
-      if (e.target.closest && e.target.closest(".cm-end")) { if (call && call.state === "incoming") endCall("decline"); else hangUp(); return; }
-      callExpand();
-    });
-    document.body.appendChild(m);
-  }
-  m.querySelector(".cm-name").textContent = call.u ? call.u.name : "";
-}
-function callExpand(){
-  const ui = document.getElementById("call-ui"); if (ui) ui.classList.remove("cl-min");
-  callMini = false; backStage = 0;
-  const m = document.getElementById("call-mini"); if (m) m.remove();
-}
-/* back order while a call is in the top bar: 1st back = top bar, 2nd back = Messages list, 3rd back = home feed */
-let backStage = 0;
-window.addEventListener("popstate", () => {
-  if (!call) return;
-  if (!callMini){ backStage = 0; callMinimize(); return; } /* first back: call becomes a top bar */
-  backStage++;
-  if (backStage === 1){
-    if (cur && cur.t !== "inbox") navTo({ t: "inbox" }, true); /* 2nd back: Messages list */
-    return;
-  }
-  /* 3rd back: home feed. Stay on home while a call is running, so back never leaves the app (that would drop the call). */
-  navTo({ t: "home" }, false);
-});
-setInterval(() => {
-  document.documentElement.classList.toggle("in-call", !!call);
-  if (!call){ if (document.getElementById("call-mini")) callExpand(); return; }
-  if (!call.guarded){
-    call.guarded = true;
-    history.pushState(Object.assign({}, history.state, { callguard: true }), "");
-  }
-  applyVq();
-  const m = document.getElementById("call-mini");
-  if (m){ const st = document.getElementById("cl-st"); m.querySelector(".cm-st").textContent = st ? st.textContent : ""; }
-}, 1000);
-
-/* ---------- video call: floating picture-in-picture window over other apps ---------- */
-function callPip(){
-  const v = document.getElementById("cl-rv");
-  if (!call || call.kind !== "video" || !v || !document.pictureInPictureEnabled) return soon("Floating window is not supported here");
-  if (document.pictureInPictureElement) return document.exitPictureInPicture().catch(() => {});
-  v.play().catch(() => {});
-  v.requestPictureInPicture().catch(() => soon("Could not open the floating window"));
-}
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && call && call.kind === "video" && call.state === "connected") callPip();
-});
-/* let Chrome open the floating window on its own when the user leaves the app (no button) */
-setInterval(() => {
-  const v = document.getElementById("cl-rv");
-  if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
-}, 1000);
-
-/* ---------- v71: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
-setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+function showErr(t){ document.body.insertAdjacentHTML("afterbegin", '<pre style="position:fixed;z-index:99;top:0;left:0;right:0;margin:0;padding:12px;background:#fff;color:#B42318;white-space:pre-wrap;font:13px monospace">'+t+'</pre>'); }
+window.onerror = (m, s, l) => showErr("Error: " + m + " (line " + l + ")");
+window.addEventListener("load", () => { if (typeof boot === "undefined") showErr("app.js did not load fully. Upload app.js again."); });
+</script>
+<script src="app.js?v=63"></script>
+<script src="reels.js?v=31"></script>
+<script src="calls.js?v=70"></script>
+<script src="native-push.js?v=12"></script>
+</body>
+</html>
