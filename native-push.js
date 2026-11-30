@@ -208,6 +208,7 @@
   const cap = window.Capacitor;
   if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
   let cfg = "", pending = "", coverAt = 0, booted = "";
+  let tickN = 0, lastContacts = "", lastTok = "";
 
   /* Build the incoming call straight from the push data (caller id, name, photo) instead of waiting for the
      caller's next "ring" signal, wait until our own channel is joined, then accept. */
@@ -220,12 +221,28 @@
     if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
     if (typeof call !== "undefined" && call) return;             /* the ring signal already built it */
     seenCalls.add(pid);
-    call = newCall(info.callerId, { id: info.callerId, name: info.name || "Circle", avatar_url: info.avatar || "" },
+    let nm = info.name, av = info.avatar || "";
+    if (!nm || nm === "Circle") {                                /* the push had no name: use the saved profile */
+      const pc = (window.profCache || {})[info.callerId];
+      if (pc && pc.name) { nm = pc.name; av = av || pc.avatar_url || ""; }
+    }
+    call = newCall(info.callerId, { id: info.callerId, name: nm || "Circle", avatar_url: av },
       info.kind === "video" ? "video" : "audio", false, pid);
     call.nat = true;
     ensureIce();
     peerChannel(info.callerId);
     drawCall();
+    if (!nm || nm === "Circle") {
+      try {
+        sb.from("profiles").select("id,name,avatar_url").eq("id", info.callerId).maybeSingle().then(function (r) {
+          if (r && r.data && call && call.id === pid) {
+            call.u = r.data;
+            const el = document.querySelector("#call-ui .cl-name");
+            if (el) el.textContent = r.data.name;
+          }
+        }, function () {});
+      } catch (x) {}
+    }
     if (!call || call.id !== pid) return;                        /* caller cancelled meanwhile */
     try { N.clearPendingAccept(); } catch (e) {}
     acceptCall();
@@ -241,6 +258,25 @@
         if (k !== cfg) { cfg = k; N.saveConfig(sb.supabaseUrl, sb.supabaseKey, me.id); }
       }
       if (typeof me !== "undefined" && me && typeof callCh !== "undefined" && !callCh && typeof callsInit === "function") callsInit();
+      /* every ~3s: hand the phone the names/photos it needs and a fresh login token (so it can show the caller's name) */
+      if (tickN++ % 20 === 0 && typeof me !== "undefined" && me) {
+        if (N.saveContacts && window.profCache) {
+          const pc = window.profCache, m = {};
+          Object.keys(pc).forEach(function (id) { const p = pc[id]; if (p && p.name && p.name !== "…") m[id] = { n: p.name, a: p.avatar_url || "" }; });
+          const js = JSON.stringify(m);
+          if (js !== lastContacts) { lastContacts = js; N.saveContacts(js); }
+        }
+        if (N.saveToken && typeof sb !== "undefined" && sb) {
+          sb.auth.getSession().then(function (r) {
+            const t = r && r.data && r.data.session && r.data.session.access_token;
+            if (t && t !== lastTok) { lastTok = t; N.saveToken(t); }
+          }, function () {});
+        }
+      }
+      /* declined / cancelled on the native ringing screen while the page was asleep: drop the leftover in-app call */
+      if (typeof call !== "undefined" && call && !call.caller && !call.nat && call.state === "incoming" && N.isCallDone && N.isCallDone(call.id)) {
+        endCall("remote", true);
+      }
       if (!N.getPendingAccept) return;
       const pid = N.getPendingAccept();
       /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
@@ -334,4 +370,21 @@
       render();
     } catch (e) {}
   }, 2500);
+})();
+
+/* ---------- 6: cold start: tell the APK the page is up, so it can remove its launch cover ---------- */
+(function () {
+  const cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  let done = false;
+  function ready() {
+    if (done) return;
+    done = true;
+    try { window.CircleNative && window.CircleNative.appReady && window.CircleNative.appReady(); } catch (e) {}
+  }
+  const t = setInterval(function () {
+    const a = document.getElementById("app"), l = document.getElementById("auth");
+    if ((a && !a.classList.contains("hidden")) || (l && !l.classList.contains("hidden"))) { clearInterval(t); setTimeout(ready, 80); }
+  }, 60);
+  setTimeout(function () { clearInterval(t); ready(); }, 5000);
 })();
