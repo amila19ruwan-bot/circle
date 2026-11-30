@@ -213,10 +213,13 @@ function makePc(){
   c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
   c.cands = { host: 0, srflx: 0, relay: 0 };
   pc.onicecandidate = e => {
-    if (e.candidate){ const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++; sendSig(c.peer, { type: "ice", callId: c.id, cand: e.candidate.toJSON() }); }
+    if (e.candidate){ const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++; try { dbgSt(); } catch (x) {} sendSig(c.peer, { type: "ice", callId: c.id, cand: e.candidate.toJSON() }); }
   };
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
-  pc.oniceconnectionstatechange = () => console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands));
+  /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
+  const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay); };
+  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt(); };
+  pc.onicegatheringstatechange = dbgSt;
   pc.ontrack = e => {
     const v = document.getElementById("cl-rv");
     if (v && v.srcObject !== e.streams[0]){ v.srcObject = e.streams[0]; if (c.kind === "video") v.classList.remove("hidden"); v.play().catch(() => {}); }
