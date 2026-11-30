@@ -231,6 +231,7 @@
     call.nat = true;
     ensureIce();
     peerChannel(info.callerId);
+    sendSig(info.callerId, { type: "ringing", callId: pid, pre: true });   /* tell the caller now, so it builds its offer while we open mic/camera */
     drawCall();
     if (!nm || nm === "Circle") {
       try {
