@@ -1,6 +1,14 @@
-const CACHE = "circle-v66";
+const CACHE = "circle-v67";
+const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
+/* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+  "style.css?v=22", "style-v34.css?v=54", "reels.css?v=28",
+  "app.js?v=63", "reels.js?v=31", "calls.js?v=67", "native-push.js?v=11"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "reels.js", "reels.css", "calls.js"])));
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(
+    SHELL.map(u => fetch(u, { cache: "reload" }).then(r => r.ok && c.put(u, r)).catch(() => {}))
+      .concat(fetch(new Request(CDN, { mode: "no-cors" })).then(r => c.put(CDN, r)).catch(() => {}))
+  )));
   self.skipWaiting();
 });
 self.addEventListener("activate", e => {
@@ -9,12 +17,27 @@ self.addEventListener("activate", e => {
 });
 self.addEventListener("fetch", e => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(fetch(req).then(res => {
-    const copy = res.clone();
-    caches.open(CACHE).then(c => c.put(req, copy));
-    return res;
-  }).catch(() => caches.match(req)));
+  if (req.method !== "GET" || req.headers.has("range")) return;
+  const u = new URL(req.url);
+  const same = u.origin === location.origin;
+  const cdn = u.hostname === "cdn.jsdelivr.net" || u.hostname === "fonts.googleapis.com" || u.hostname === "fonts.gstatic.com";
+  if (!same && !cdn) return;
+  const page = req.mode === "navigate" || (same && (u.pathname === "/" || u.pathname.endsWith("/index.html")));
+  if (page) {
+    /* the page itself: fresh from the network when it answers fast, otherwise the saved copy (so a slow network never blocks opening) */
+    const net = fetch(req).then(res => { if (res && res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return res; });
+    const wait = new Promise(r => setTimeout(() => r(null), 1200));
+    e.respondWith(Promise.race([net.catch(() => null), wait]).then(res => res || caches.match(req, { ignoreSearch: true }).then(hit => hit || net)));
+    return;
+  }
+  /* scripts, styles, fonts, icons: saved copy at once, refreshed quietly in the background */
+  e.respondWith(caches.match(req).then(hit => {
+    const net = fetch(req).then(res => {
+      if (res && (res.ok || res.type === "opaque")) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); }
+      return res;
+    }).catch(() => null);
+    return hit || net.then(r => r || Response.error());
+  }));
 });
 
 /* v30: Web Push. Shows a notification when a message or call arrives and the app is not open. */
