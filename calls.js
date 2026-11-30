@@ -10,7 +10,7 @@ let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 2 };
 /* v29: TURN credentials come from the "turn-credentials" Edge Function (the Cloudflare token stays in Supabase secrets).
    Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
 const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
-let turnExp = 0, turnP = null;
+let turnExp = 0, turnP = null, turnOkFlag = false;
 function cleanIce(list){
   const out = [];
   (list || []).forEach(sv => {
@@ -36,6 +36,7 @@ async function fetchTurn(){
   if (!servers.length) throw new Error("no servers");
   CALL_ICE = { iceServers: [CALL_STUN, ...servers], iceCandidatePoolSize: 2 };
   console.log("TURN ok", servers.length, "servers");
+  turnOkFlag = true;
   const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
   turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
 }
@@ -253,7 +254,7 @@ async function prepOffer(){
 async function beginCaller(){
   const c = call;
   stopRing(); clearTimeout(c.ringT);
-  c.state = "connecting"; setSt("Connecting…");
+  c.state = "connecting"; setSt("Connecting…"); connTimer(c);
   if (c.pre){
     /* resend the offer every second until the answer arrives, so one lost message cannot hang the call */
     const re = setInterval(() => {
@@ -286,7 +287,7 @@ async function acceptCall(){
     return endCall("decline");
   }
   if (call !== c){ stopStream(c.stream); return; }
-  c.state = "connecting"; drawCall(); setSt("Connecting…"); wakeOn();
+  c.state = "connecting"; drawCall(); setSt("Connecting…"); wakeOn(); connTimer(c);
   if (c.pendingOffer){ const o = c.pendingOffer; c.pendingOffer = null; gotOffer(o); }
 }
 async function gotOffer(sdp){
@@ -304,6 +305,18 @@ async function gotOffer(sdp){
     sendSig(c.peer, { type: "answer", callId: c.id, sdp: { type: ans.type, sdp: ans.sdp } });
   } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
 }
+/* if the call is still "connecting" after 20s, end it and show WHY (ice state, candidates, TURN, offer/answer) */
+function connTimer(c){
+  clearTimeout(c.connT);
+  c.connT = setTimeout(() => {
+    if (call !== c || c.state !== "connecting") return;
+    const pc = c.pc;
+    c.failWhy = "timeout; ice=" + (pc ? pc.iceConnectionState : "nopc") + " conn=" + (pc ? pc.connectionState : "-") +
+      " remoteDesc=" + (pc && pc.remoteDescription ? "yes" : "no") + " cands=" + JSON.stringify(c.cands || {}) +
+      " turn=" + (turnOkFlag ? "ok" : "FAILED") + (c.iceErr ? " err:" + c.iceErr : "");
+    endCall("failed");
+  }, 20000);
+}
 function flushIce(){
   if (!call || !call.pc) return;
   const q = call.q; call.q = [];
@@ -311,7 +324,7 @@ function flushIce(){
 }
 function connected(){
   const c = call; if (!c || c.state === "connected") return;
-  clearTimeout(c.dcT);
+  clearTimeout(c.dcT); clearTimeout(c.connT);
   c.state = "connected"; c.t0 = Date.now();
   const ui = document.getElementById("call-ui"); if (ui) ui.classList.add("cl-on");
   paintTime(); c.tick = setInterval(paintTime, 1000);
@@ -354,7 +367,7 @@ async function endCall(why, fromRemote){
   if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI);
+  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI);
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
