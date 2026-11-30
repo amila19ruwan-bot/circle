@@ -119,6 +119,8 @@ jobs:
             private volatile boolean atTop = true;
 
             private FrameLayout cover;
+            private FrameLayout launchCover;
+            private boolean launchDone = false;
 
             private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
@@ -194,6 +196,31 @@ jobs:
               f.postDelayed(() -> hideCover(), 25000);
             }
 
+            /* cold start: show the Circle colours at once instead of a white screen while the page loads */
+            private void showLaunchCover() {
+              if (launchCover != null) return;
+              FrameLayout f = new FrameLayout(this);
+              f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                  new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050}));
+              f.setClickable(true);
+              TextView t = new TextView(this);
+              t.setText("Circle");
+              t.setTextColor(Color.WHITE);
+              t.setTextSize(40);
+              t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+              t.setGravity(Gravity.CENTER);
+              f.addView(t, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+              addContentView(f, new ViewGroup.LayoutParams(-1, -1));
+              launchCover = f;
+              f.postDelayed(() -> hideLaunchCover(), 6000);
+            }
+
+            private void hideLaunchCover() {
+              if (launchCover == null) return;
+              try { ((ViewGroup) launchCover.getParent()).removeView(launchCover); } catch (Exception e) {}
+              launchCover = null;
+            }
+
             private void hideCover() {
               if (cover == null) return;
               try { ((ViewGroup) cover.getParent()).removeView(cover); } catch (Exception e) {}
@@ -205,6 +232,8 @@ jobs:
               super.onStart();
               CallHelper.foreground = true;
               if (!CallHelper.getPendingAccept().isEmpty()) showCover();
+              else if (!launchDone) showLaunchCover();
+              launchDone = true;
               final WebView webView = getBridge().getWebView();
 
               /* bridge between the web page (native-push.js) and the app */
@@ -297,6 +326,20 @@ jobs:
 
                 @JavascriptInterface
                 public boolean isForeground() { return CallHelper.foreground; }
+
+                @JavascriptInterface
+                public void appReady() { runOnUiThread(() -> hideLaunchCover()); }
+
+                /* names + photos of people the user knows, so an incoming call can show the real name even when the push has none */
+                @JavascriptInterface
+                public void saveContacts(String json) { CallHelper.saveContacts(MainActivity.this, json); }
+
+                @JavascriptInterface
+                public void saveToken(String t) { CallHelper.saveToken(MainActivity.this, t); }
+
+                /* a call already declined / cancelled / timed out on the native ringing screen: the page must not ring it again */
+                @JavascriptInterface
+                public boolean isCallDone(String id) { return CallHelper.isDone(id); }
 
                 @JavascriptInterface
                 public boolean isRinging() { return CallHelper.isRinging(); }
@@ -458,6 +501,57 @@ jobs:
             public static volatile String pendingAvatar = "";
             public static volatile android.graphics.Bitmap callerBitmap = null;
 
+            private static final java.util.Set<String> doneCalls = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+            public static void markDone(String id) { if (id != null && !id.isEmpty()) doneCalls.add(id); }
+            public static boolean isDone(String id) { return id != null && !id.isEmpty() && doneCalls.contains(id); }
+
+            public static void saveContacts(Context ctx, String json) {
+              if (json == null) return;
+              ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE).edit().putString("contacts", json).apply();
+            }
+
+            public static void saveToken(Context ctx, String t) {
+              if (t == null) return;
+              ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE).edit().putString("tok", t).apply();
+            }
+
+            /* find the caller's name + photo: saved contacts first, then the profiles table. Call from a background thread. */
+            public static String[] resolveCaller(Context ctx, String callerId) {
+              String[] out = new String[]{"", ""};
+              if (callerId == null || callerId.isEmpty()) return out;
+              SharedPreferences sp = ctx.getSharedPreferences("circle_native", Context.MODE_PRIVATE);
+              try {
+                org.json.JSONObject all = new org.json.JSONObject(sp.getString("contacts", "{}"));
+                org.json.JSONObject o = all.optJSONObject(callerId);
+                if (o != null) { out[0] = o.optString("n", ""); out[1] = o.optString("a", ""); }
+              } catch (Exception e) {}
+              if (!out[0].isEmpty()) return out;
+              String url = sp.getString("url", ""), key = sp.getString("key", ""), tok = sp.getString("tok", "");
+              if (url.isEmpty() || key.isEmpty()) return out;
+              try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url + "/rest/v1/profiles?select=name,avatar_url&id=eq." + java.net.URLEncoder.encode(callerId, "UTF-8")).openConnection();
+                c.setConnectTimeout(2500);
+                c.setReadTimeout(2500);
+                c.setRequestProperty("apikey", key);
+                c.setRequestProperty("Authorization", "Bearer " + (tok.isEmpty() ? key : tok));
+                if (c.getResponseCode() == 200) {
+                  java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "UTF-8"));
+                  StringBuilder sbd = new StringBuilder();
+                  String ln;
+                  while ((ln = r.readLine()) != null) sbd.append(ln);
+                  r.close();
+                  org.json.JSONArray arr = new org.json.JSONArray(sbd.toString());
+                  if (arr.length() > 0) {
+                    org.json.JSONObject o = arr.getJSONObject(0);
+                    out[0] = o.optString("name", "");
+                    out[1] = o.isNull("avatar_url") ? "" : o.optString("avatar_url", "");
+                  }
+                }
+                c.disconnect();
+              } catch (Exception e) {}
+              return out;
+            }
+
             private static MediaPlayer player;
             private static Vibrator vib;
             private static boolean ringing = false;
@@ -557,6 +651,7 @@ jobs:
                       }
                       c.disconnect();
                       if (res.contains(callId)) {
+                      markDone(callId);
                         stopRing();
                         android.app.NotificationManager nm = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
                         nm.cancel(NOTIF_ID);
@@ -697,6 +792,7 @@ jobs:
           public class CallActionReceiver extends BroadcastReceiver {
             @Override
             public void onReceive(Context c, Intent i) {
+            CallHelper.markDone(i.getStringExtra("callId"));
               CallHelper.stopRing();
               NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
               nm.cancel(CallHelper.NOTIF_ID);
@@ -731,6 +827,7 @@ jobs:
               }
               if ("call_cancel".equals(type)) {
                 String id = d.get("callId");
+                CallHelper.markDone(id);
                 CallHelper.stopRing();
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 nm.cancel(CallHelper.NOTIF_ID);
@@ -743,13 +840,25 @@ jobs:
             private void showCall(Map<String, String> d) {
               String callId = d.get("callId") == null ? "" : d.get("callId");
               String callerId = d.get("callerId") == null ? "" : d.get("callerId");
-              String name = d.get("callerName") == null ? "Circle" : d.get("callerName");
+              String name = d.get("callerName");
+              if (name == null || name.trim().isEmpty()) name = d.get("name");
+              if (name == null || name.trim().isEmpty()) name = d.get("callerDisplayName");
+              if (name == null) name = "";
               String avatar = d.get("avatar") == null ? "" : d.get("avatar");
               String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
+              if (CallHelper.isDone(callId)) return;
 
               CallHelper.startRing(getApplicationContext());
               CallHelper.watchCancel(getApplicationContext(), callId);
               CallHelper.sendRinging(getApplicationContext(), callerId, callId);
+
+              /* the push had no name (shows "Circle"): look the caller up */
+              if (name.trim().isEmpty() || "Circle".equals(name)) {
+                String[] who = CallHelper.resolveCaller(getApplicationContext(), callerId);
+                if (!who[0].isEmpty()) name = who[0];
+                if (avatar.isEmpty() && !who[1].isEmpty()) avatar = who[1];
+              }
+              if (name.trim().isEmpty()) name = "Circle";
 
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
@@ -1088,7 +1197,7 @@ jobs:
           loadPhoto(photo, initial);
 
               h.postDelayed(new Runnable() {
-                public void run() { CallHelper.stopRing(); cancelNotif(); finish(); }
+                public void run() { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); }
               }, 43000);
 
               if (in.getBooleanExtra("autoAccept", false)) doAccept();
@@ -1150,6 +1259,7 @@ jobs:
             }
 
             private void doDecline() {
+            CallHelper.markDone(callId);
               CallHelper.stopRing();
               cancelNotif();
               CallHelper.sendDecline(getApplicationContext(), callerId, callId);
