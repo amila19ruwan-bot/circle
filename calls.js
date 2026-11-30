@@ -221,9 +221,21 @@ function makePc(){
   c.pc = pc;
   c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
   c.cands = { host: 0, srflx: 0, relay: 0 };
+  c.myCands = [];
   pc.onicecandidate = e => {
-    if (e.candidate){ const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++; try { dbgSt(); } catch (x) {} sendSig(c.peer, { type: "ice", callId: c.id, cand: e.candidate.toJSON() }); }
+    if (e.candidate){
+      const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++;
+      try { dbgSt(); } catch (x) {}
+      const cj = e.candidate.toJSON(); c.myCands.push(cj);
+      sendSig(c.peer, { type: "ice", callId: c.id, cand: cj });
+    }
   };
+  /* v69: until connected, resend our candidates every second, so one lost realtime message cannot leave the other side without a relay candidate */
+  c.candI = setInterval(() => {
+    const s = pc.iceConnectionState;
+    if (call !== c || s === "connected" || s === "completed" || s === "closed") return clearInterval(c.candI);
+    c.myCands.forEach(cd => sendSig(c.peer, { type: "ice", callId: c.id, cand: cd }));
+  }, 1000);
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
   const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay + " " + Math.round((Date.now() - (c.tConn || Date.now())) / 1000) + "s"); };
@@ -379,7 +391,7 @@ async function endCall(why, fromRemote){
   if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI);
+  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI); clearInterval(c.candI);
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
@@ -713,3 +725,7 @@ setInterval(() => {
   const v = document.getElementById("cl-rv");
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
 }, 1000);
+
+/* ---------- v69: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
+setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
