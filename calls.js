@@ -214,7 +214,7 @@ async function onSig(p){
     try { await call.pc.setRemoteDescription(p.sdp); flushIce(); }
     catch (e) { console.warn("answer", e); if (call && call.pc && call.pc.signalingState === "stable") return; call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); }
   }
-  else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
+  else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.rc = (call.rc || 0) + 1; call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
   else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
   else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
@@ -269,6 +269,18 @@ function makePc(){
   };
   return pc;
 }
+/* v73: wait (up to ms) until the phone has finished collecting its candidates, so the offer/answer carries them inside the SDP.
+   Then a lost separate "ice" message can no longer leave the other side without any candidate. */
+function waitGather(pc, ms){
+  return new Promise(res => {
+    if (pc.iceGatheringState === "complete") return res();
+    const t = setTimeout(done, ms);
+    function done(){ clearTimeout(t); try { pc.removeEventListener("icegatheringstatechange", chk); } catch (e) {} res(); }
+    function chk(){ if (pc.iceGatheringState === "complete") done(); }
+    pc.addEventListener("icegatheringstatechange", chk);
+  });
+}
+const sdpOf = (pc, offer) => pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
 /* new-style phones: the offer is made while the other phone is still ringing, so answering connects faster */
 async function prepOffer(){
   const c = call; if (!c || c.pc) return;
@@ -278,8 +290,9 @@ async function prepOffer(){
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    await waitGather(pc, 2500); /* the other phone is still ringing, so this wait costs nothing */
     if (call !== c) return;
-    c.offerSdp = pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
+    c.offerSdp = sdpOf(pc, offer);
     sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
   } catch (e) {
     c.pre = false; console.warn("prepOffer", e);
@@ -307,7 +320,9 @@ async function beginCaller(){
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    sendSig(c.peer, { type: "offer", callId: c.id, sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp } });
+    await waitGather(pc, 1500);
+    if (call !== c) return;
+    sendSig(c.peer, { type: "offer", callId: c.id, sdp: sdpOf(pc, offer) });
   } catch (e) { console.warn("beginCaller", e); c.failWhy = "offer: " + (e && e.message); endCall("failed"); }
 }
 async function acceptCall(){
@@ -340,7 +355,9 @@ async function gotOffer(sdp){
     flushIce();
     const ans = await pc.createAnswer();
     await pc.setLocalDescription(ans);
-    c.ansSdp = { type: ans.type, sdp: ans.sdp };
+    await waitGather(pc, 1500); /* answer carries our candidates inside the SDP */
+    if (call !== c) return;
+    c.ansSdp = sdpOf(pc, ans);
     sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
   } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
 }
@@ -352,7 +369,7 @@ function connTimer(c){
     const pc = c.pc;
     c.failWhy = "timeout; ice=" + (pc ? pc.iceConnectionState : "nopc") + " conn=" + (pc ? pc.connectionState : "-") +
       " remoteDesc=" + (pc && pc.remoteDescription ? "yes" : "no") + " cands=" + JSON.stringify(c.cands || {}) +
-      " turn=" + (turnOkFlag ? "ok" : "FAILED") + (c.iceErr ? " err:" + c.iceErr : "");
+      " gotRemoteCands=" + (c.rc || 0) + " turn=" + (turnOkFlag ? "ok" : "FAILED") + (c.iceErr ? " err:" + c.iceErr : "");
     endCall("failed");
   }, 20000);
 }
@@ -742,6 +759,6 @@ setInterval(() => {
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
 }, 1000);
 
-/* ---------- v72: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
+/* ---------- v73: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
