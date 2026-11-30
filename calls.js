@@ -341,7 +341,7 @@ async function endCall(why, fromRemote){
     }, () => {});
   }
   if (why === "noanswer") soon("No answer");
-  if (why === "failed") soon("Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : "") + ". Check your internet and try again");
+  if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
   stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI);
