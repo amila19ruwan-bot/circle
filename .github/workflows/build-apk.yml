@@ -998,6 +998,21 @@ jobs:
             private static IncomingCallActivity current;
             private String callId = "", callerId = "", callerName = "Circle", avatar = "", callKind = "audio";
             private final Handler h = new Handler(Looper.getMainLooper());
+            private android.webkit.WebView warm;
+
+            /* while the phone rings, start Chromium (renderer process, DNS, TLS) in the background, so Accept does not pay for a cold start.
+               JavaScript is OFF here, so this page never runs the app and never rings or answers anything itself. */
+            private void warmUp() {
+              h.postDelayed(new Runnable() {
+                public void run() {
+                  try {
+                    warm = new android.webkit.WebView(getApplicationContext());
+                    warm.getSettings().setJavaScriptEnabled(false);
+                    warm.loadUrl("__SITE_URL__/icon.svg");
+                  } catch (Throwable t) { warm = null; }
+                }
+              }, 600);
+            }
 
             static void dismiss(final String id) {
               final IncomingCallActivity a = current;
@@ -1200,6 +1215,7 @@ jobs:
                 public void run() { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); }
               }, 43000);
 
+              warmUp();
               if (in.getBooleanExtra("autoAccept", false)) doAccept();
             }
 
@@ -1298,9 +1314,15 @@ jobs:
               super.onDestroy();
               if (current == this) current = null;
               h.removeCallbacksAndMessages(null);
+              /* keep the warm WebView alive a few seconds after Accept, so the app's own WebView can reuse the running Chromium */
+              final android.webkit.WebView w = warm; warm = null;
+              if (w != null) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                public void run() { try { w.destroy(); } catch (Throwable t) {} }
+              }, 6000);
             }
           }
           JAVA
+          sed -i "s#__SITE_URL__#$SITE_URL#g" "$GITHUB_WORKSPACE/app/android/app/src/main/java/com/circle/test/IncomingCallActivity.java"
 
           cd "$GITHUB_WORKSPACE/app/android/app/src/main"
           python3 - <<'PY'
