@@ -230,12 +230,13 @@ function makePc(){
       sendSig(c.peer, { type: "ice", callId: c.id, cand: cj });
     }
   };
-  /* v69: until connected, resend our candidates every second, so one lost realtime message cannot leave the other side without a relay candidate */
-  c.candI = setInterval(() => {
-    const s = pc.iceConnectionState;
-    if (call !== c || s === "connected" || s === "completed" || s === "closed") return clearInterval(c.candI);
+  /* v70: resend our candidates only twice (2.5s and 6s), so a lost message is covered without flooding the realtime channel */
+  const resendCands = () => {
+    const st = pc.iceConnectionState;
+    if (call !== c || st === "connected" || st === "completed" || st === "closed") return;
     c.myCands.forEach(cd => sendSig(c.peer, { type: "ice", callId: c.id, cand: cd }));
-  }, 1000);
+  };
+  setTimeout(resendCands, 2500); setTimeout(resendCands, 6000);
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
   const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay + " " + Math.round((Date.now() - (c.tConn || Date.now())) / 1000) + "s"); };
@@ -726,6 +727,6 @@ setInterval(() => {
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
 }, 1000);
 
-/* ---------- v69: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
+/* ---------- v70: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
