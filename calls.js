@@ -82,6 +82,7 @@ function clStyle(){
 function callsInit(){
   if (callCh || !me) return;
   clStyle();
+  ensureIce(); /* TURN credentials ready before any call */
   try {
     callCh = sb.channel("call-" + me.id)
       .on("broadcast", { event: "sig" }, m => { try { onSig(m.payload); } catch (e) {} })
@@ -607,7 +608,7 @@ function wakeOff(){ try { wl && wl.release(); } catch (e) {} wl = null; }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && call && call.state !== "incoming") wakeOn(); });
 
 /* start listening as soon as the user is logged in */
-setInterval(() => { try { if (typeof me !== "undefined" && me && !callCh) callsInit(); } catch (e) {} }, 1500);
+setInterval(() => { try { if (typeof me !== "undefined" && me && !callCh) callsInit(); } catch (e) {} }, 250);
 
 /* ---------- call screen: auto-hide buttons, swap big/small video ---------- */
 let clIdleT = null;
