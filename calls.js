@@ -251,7 +251,14 @@ async function beginCaller(){
   const c = call;
   stopRing(); clearTimeout(c.ringT);
   c.state = "connecting"; setSt("Connecting…");
-  if (c.pre){ if (c.offerSdp) sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp }); return; }
+  if (c.pre){
+    /* resend the offer every second until the answer arrives, so one lost message cannot hang the call */
+    const re = setInterval(() => {
+      if (call !== c || (c.pc && c.pc.remoteDescription)) return clearInterval(re);
+      if (c.offerSdp) sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
+    }, 1000);
+    return;
+  }
   try {
     if (c.pc){ try { c.pc.close(); } catch (e) {} c.pc = null; }
     await ensureIce();
