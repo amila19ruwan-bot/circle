@@ -5,8 +5,49 @@ const CALL_RING_SEC = 40;
 const seenCalls = new Set(); /* ring ids already handled, so repeated rings do not bring back a declined call */
 /* Add a TURN server here if calls do not connect on mobile data, e.g.
    { urls: "turn:YOUR_HOST:443", username: "USER", credential: "PASS" } */
-const CALL_TURN = [];
-const CALL_ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }, ...CALL_TURN] };
+const CALL_STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
+let CALL_ICE = { iceServers: [CALL_STUN] };
+/* v29: TURN credentials come from the "turn-credentials" Edge Function (the Cloudflare token stays in Supabase secrets).
+   Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
+const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
+let turnExp = 0, turnP = null;
+function cleanIce(list){
+  const out = [];
+  (list || []).forEach(sv => {
+    if (!sv || !sv.urls) return;
+    const urls = (Array.isArray(sv.urls) ? sv.urls : [sv.urls]).filter(u => typeof u === "string" && !/:53(\?|$)/.test(u));
+    if (urls.length) out.push({ ...sv, urls });
+  });
+  return out;
+}
+async function fetchTurn(){
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) throw new Error("no session");
+  const r = await fetch(TURN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "apikey": SUPABASE_KEY, "Authorization": "Bearer " + session.access_token },
+    body: "{}"
+  });
+  if (!r.ok) throw new Error("turn " + r.status);
+  const j = await r.json();
+  let list = j.iceServers || j.ice_servers || j;
+  if (list && !Array.isArray(list)) list = [list];
+  const servers = cleanIce(list);
+  if (!servers.length) throw new Error("no servers");
+  CALL_ICE = { iceServers: [CALL_STUN, ...servers] };
+  const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
+  turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
+}
+/* wait (max 4s) for TURN so the first offer already has it; if it fails, calls still try STUN only */
+function ensureIce(){
+  if (Date.now() < turnExp) return Promise.resolve();
+  if (!turnP){
+    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4000))])
+      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 30000; })
+      .then(() => { turnP = null; });
+  }
+  return turnP;
+}
 
 const endedCalls = new Set();
 let callCh = null, callPeerCh = {}, call = null, callStarting = false;
@@ -66,6 +107,7 @@ async function startCall(kind){
   if (typeof blockSet !== "undefined" && (blockSet.has(chatId) || (typeof blockedBy !== "undefined" && blockedBy.has(chatId)))) return soon("You cannot call this person");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return soon("Calls are not supported in this browser");
   callStarting = true;
+  ensureIce();
   const peer = chatId;
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
@@ -132,6 +174,7 @@ async function onSig(p){
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
+    ensureIce();
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
     drawCall();
     ringLoop("in");
@@ -185,6 +228,8 @@ function makePc(){
 async function prepOffer(){
   const c = call; if (!c || c.pc) return;
   try {
+    await ensureIce();
+    if (call !== c || c.pc) return;
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -203,6 +248,8 @@ async function beginCaller(){
   if (c.pre){ if (c.offerSdp) sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp }); return; }
   try {
     if (c.pc){ try { c.pc.close(); } catch (e) {} c.pc = null; }
+    await ensureIce();
+    if (call !== c) return;
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -231,6 +278,8 @@ async function gotOffer(sdp){
   if (!c || c.gotOff || (c.pc && c.pc.remoteDescription)) return; /* already answering */
   c.gotOff = true;
   try {
+    if (!c.pc) await ensureIce();
+    if (call !== c) return;
     const pc = c.pc || makePc();
     await pc.setRemoteDescription(sdp);
     flushIce();
@@ -250,6 +299,7 @@ function connected(){
   c.state = "connected"; c.t0 = Date.now();
   const ui = document.getElementById("call-ui"); if (ui) ui.classList.add("cl-on");
   paintTime(); c.tick = setInterval(paintTime, 1000);
+  c.statsI = setInterval(clStats, 3000); setTimeout(clStats, 1200);
   /* the browser engine resets the audio route when the call audio starts, so set the chosen output again */
   applySpk(); setTimeout(applySpk, 400); setTimeout(applySpk, 1500);
   try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
@@ -288,7 +338,7 @@ async function endCall(why, fromRemote){
   if (why === "failed") soon("Call failed. Check your internet and try again");
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI);
+  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI);
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
@@ -381,40 +431,83 @@ const CALL_IC = {
   end: '<svg viewBox="0 0 24 24"><path d="M3 13c4-4 14-4 18 0l-2.5 3-3.5-2v-2c-2-.7-4-.7-6 0v2l-3.5 2L3 13z" fill="currentColor"/></svg>'
 };
 /* ---------- video quality: Low / Medium / High (saved per viewer) ---------- */
-const VQ = { low: { bps: 120000, scale: 4, fps: 10, label: "Low" }, medium: { bps: 900000, scale: 1, label: "Med" }, high: { bps: 2500000, scale: 1, label: "High" } };
-let vq = "medium";
-try { vq = localStorage.getItem("cl-vq") || "medium"; if (!VQ[vq]) vq = "medium"; } catch (e) {}
+const VQ = { auto: { bps: 900000, scale: 1, label: "Auto" }, low: { bps: 120000, scale: 4, fps: 10, label: "Low" }, medium: { bps: 900000, scale: 1, label: "Med" }, high: { bps: 2500000, scale: 1, label: "High" } };
+let vq = "auto";
+try { vq = localStorage.getItem("cl-vq") || "auto"; if (!VQ[vq]) vq = "auto"; } catch (e) {}
+/* the tier really used: in Auto it follows the network (call.autoTier), otherwise the chosen one */
+function vqEff(){ return vq === "auto" ? ((call && call.autoTier) || "medium") : vq; }
 function applyVq(){
-  if (!call || !call.pc || call.vqSet === vq) return;
+  const eff = vqEff();
+  if (!call || !call.pc || call.vqSet === eff) return;
   let done = false;
   call.pc.getSenders().forEach(s => {
     if (!s.track || s.track.kind !== "video") return;
     const p = s.getParameters();
     if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-    p.encodings[0].maxBitrate = VQ[vq].bps;
-    p.encodings[0].scaleResolutionDownBy = VQ[vq].scale;
-    p.encodings[0].maxFramerate = VQ[vq].fps || 30;
+    p.encodings[0].maxBitrate = VQ[eff].bps;
+    p.encodings[0].scaleResolutionDownBy = VQ[eff].scale;
+    p.encodings[0].maxFramerate = VQ[eff].fps || 30;
     s.setParameters(p).then(() => { done = true; }).catch(() => {});
   });
-  call.vqSet = vq;
+  call.vqSet = eff;
 }
 function setVq(k){
   if (!VQ[k]) return;
   vq = k;
   try { localStorage.setItem("cl-vq", vq); } catch (e) {}
+  if (call) call.vqSet = null;
   applyVq(); paintBtns();
   soon("Video quality: " + k);
   if (typeof cur !== "undefined" && cur && cur.t === "settings" && typeof drawSettings === "function") drawSettings();
 }
 function vqChips(){
-  const names = { low: "Low", medium: "Medium", high: "High" };
-  return ["low", "medium", "high"].map(k => `<button class="btn ${k === vq ? "vqs" : "vqb"}" style="margin:4px 4px 0 0" onclick="setVq('${k}')">${k === vq ? "✓ " : ""}${names[k]}</button>`).join("");
+  const names = { auto: "Auto", low: "Low", medium: "Medium", high: "High" };
+  return ["auto", "low", "medium", "high"].map(k => `<button class="btn ${k === vq ? "vqs" : "vqb"}" style="margin:4px 4px 0 0" onclick="setVq('${k}')">${k === vq ? "✓ " : ""}${names[k]}</button>`).join("") +
+    `<div class="meta" style="margin-top:10px">Auto lowers or raises quality by itself to match your network.</div>`;
 }
 function cycleVq(){
-  const order = ["low", "medium", "high"];
+  const order = ["auto", "low", "medium", "high"];
   vq = order[(order.indexOf(vq) + 1) % order.length];
   try { localStorage.setItem("cl-vq", vq); } catch (e) {}
+  if (call) call.vqSet = null;
   applyVq(); paintBtns();
+}
+
+/* ---------- v29: network stats -> adaptive video quality + data usage ---------- */
+const VQ_ORDER = ["low", "medium", "high"];
+async function clStats(){
+  const c = call;
+  if (!c || !c.pc || c.state !== "connected") return;
+  let rep;
+  try { rep = await c.pc.getStats(); } catch (e) { return; }
+  let rtt = null, loss = 0, avail = null;
+  rep.forEach(r => {
+    if (r.type === "remote-inbound-rtp"){
+      if (r.fractionLost != null) loss = Math.max(loss, r.fractionLost);
+      if (r.roundTripTime != null) rtt = Math.max(rtt || 0, r.roundTripTime * 1000);
+    }
+    else if (r.type === "candidate-pair" && r.nominated){
+      if (rtt == null && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime * 1000;
+      if (r.availableOutgoingBitrate) avail = r.availableOutgoingBitrate;
+    }
+  });
+  /* adaptive quality: video calls in Auto mode only */
+  if (c.kind !== "video" || vq !== "auto") return;
+  c.autoTier = c.autoTier || "medium";
+  let i = VQ_ORDER.indexOf(c.autoTier);
+  const veryBad = loss > 0.2 || (rtt != null && rtt > 1000);
+  const bad = loss > 0.08 || (rtt != null && rtt > 600);
+  const good = loss < 0.02 && (rtt == null || rtt < 300);
+  if (veryBad){ c.badN = 0; c.goodN = 0; i = Math.max(0, i - 1); }
+  else if (bad){ c.goodN = 0; c.badN = (c.badN || 0) + 1; if (c.badN >= 2){ c.badN = 0; i = Math.max(0, i - 1); } }
+  else if (good){
+    c.badN = 0; c.goodN = (c.goodN || 0) + 1;
+    const next = VQ_ORDER[i + 1];
+    /* go up only after ~15s of a clean network, and only if the estimate can carry the next tier */
+    if (c.goodN >= 5 && next && (avail == null || avail > VQ[next].bps * 1.2)){ c.goodN = 0; i++; }
+  } else { c.badN = 0; c.goodN = 0; }
+  const nt = VQ_ORDER[i];
+  if (nt !== c.autoTier){ c.autoTier = nt; c.vqSet = null; applyVq(); }
 }
 function applySpk(){
   const N = window.CircleNative;
