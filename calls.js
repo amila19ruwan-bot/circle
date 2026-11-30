@@ -35,6 +35,7 @@ async function fetchTurn(){
   const servers = cleanIce(list);
   if (!servers.length) throw new Error("no servers");
   CALL_ICE = { iceServers: [CALL_STUN, ...servers] };
+  console.log("TURN ok", servers.length, "servers");
   const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
   turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
 }
@@ -197,7 +198,7 @@ async function onSig(p){
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
   else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
-  else if (p.type === "answer" && call.caller && call.pc) { await call.pc.setRemoteDescription(p.sdp); flushIce(); }
+  else if (p.type === "answer" && call.caller && call.pc) { try { await call.pc.setRemoteDescription(p.sdp); flushIce(); } catch (e) { console.warn("answer", e); call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); } }
   else if (p.type === "ice") { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(p.cand).catch(() => {}) : call.q.push(p.cand); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
   else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
@@ -210,7 +211,12 @@ function makePc(){
   const c = call, pc = new RTCPeerConnection(CALL_ICE);
   c.pc = pc;
   c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
-  pc.onicecandidate = e => { if (e.candidate) sendSig(c.peer, { type: "ice", callId: c.id, cand: e.candidate.toJSON() }); };
+  c.cands = { host: 0, srflx: 0, relay: 0 };
+  pc.onicecandidate = e => {
+    if (e.candidate){ const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++; sendSig(c.peer, { type: "ice", callId: c.id, cand: e.candidate.toJSON() }); }
+  };
+  pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
+  pc.oniceconnectionstatechange = () => console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands));
   pc.ontrack = e => {
     const v = document.getElementById("cl-rv");
     if (v && v.srcObject !== e.streams[0]){ v.srcObject = e.streams[0]; if (c.kind === "video") v.classList.remove("hidden"); v.play().catch(() => {}); }
@@ -220,7 +226,7 @@ function makePc(){
     const s = pc.connectionState;
     if (s === "connected") connected();
     else if (s === "disconnected"){ setSt("Reconnecting…"); clearTimeout(c.dcT); c.dcT = setTimeout(() => { if (call === c && c.pc && c.pc.connectionState !== "connected") endCall("lost"); }, 9000); }
-    else if (s === "failed") endCall("failed");
+    else if (s === "failed"){ c.failWhy = "ice failed " + JSON.stringify(c.cands) + (c.iceErr ? " err:" + c.iceErr : ""); endCall("failed"); }
   };
   return pc;
 }
@@ -237,7 +243,7 @@ async function prepOffer(){
     c.offerSdp = pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
     sendSig(c.peer, { type: "offer", callId: c.id, sdp: c.offerSdp });
   } catch (e) {
-    c.pre = false;
+    c.pre = false; console.warn("prepOffer", e);
     if (call === c && c.state === "connecting") beginCaller();
   }
 }
@@ -254,7 +260,7 @@ async function beginCaller(){
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     sendSig(c.peer, { type: "offer", callId: c.id, sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp } });
-  } catch (e) { endCall("failed"); }
+  } catch (e) { console.warn("beginCaller", e); c.failWhy = "offer: " + (e && e.message); endCall("failed"); }
 }
 async function acceptCall(){
   const c = call; if (!c || c.state !== "incoming" || c.accepting) return;
@@ -286,7 +292,7 @@ async function gotOffer(sdp){
     const ans = await pc.createAnswer();
     await pc.setLocalDescription(ans);
     sendSig(c.peer, { type: "answer", callId: c.id, sdp: { type: ans.type, sdp: ans.sdp } });
-  } catch (e) { endCall("failed"); }
+  } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
 }
 function flushIce(){
   if (!call || !call.pc) return;
@@ -335,7 +341,7 @@ async function endCall(why, fromRemote){
     }, () => {});
   }
   if (why === "noanswer") soon("No answer");
-  if (why === "failed") soon("Call failed. Check your internet and try again");
+  if (why === "failed") soon("Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : "") + ". Check your internet and try again");
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
   stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI);
