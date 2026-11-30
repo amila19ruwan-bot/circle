@@ -6,7 +6,7 @@ const seenCalls = new Set(); /* ring ids already handled, so repeated rings do n
 /* Add a TURN server here if calls do not connect on mobile data, e.g.
    { urls: "turn:YOUR_HOST:443", username: "USER", credential: "PASS" } */
 const CALL_STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
-let CALL_ICE = { iceServers: [CALL_STUN] };
+let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 2 };
 /* v29: TURN credentials come from the "turn-credentials" Edge Function (the Cloudflare token stays in Supabase secrets).
    Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
 const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
@@ -34,7 +34,7 @@ async function fetchTurn(){
   if (list && !Array.isArray(list)) list = [list];
   const servers = cleanIce(list);
   if (!servers.length) throw new Error("no servers");
-  CALL_ICE = { iceServers: [CALL_STUN, ...servers] };
+  CALL_ICE = { iceServers: [CALL_STUN, ...servers], iceCandidatePoolSize: 2 };
   console.log("TURN ok", servers.length, "servers");
   const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
   turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
