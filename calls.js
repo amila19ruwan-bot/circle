@@ -6,19 +6,26 @@ const seenCalls = new Set(); /* ring ids already handled, so repeated rings do n
 /* Add a TURN server here if calls do not connect on mobile data, e.g.
    { urls: "turn:YOUR_HOST:443", username: "USER", credential: "PASS" } */
 const CALL_STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
-let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 2 };
+/* v74: iceCandidatePoolSize 0 (pool of 2 gathered every TURN candidate twice and slowed connecting) */
+let CALL_ICE = { iceServers: [CALL_STUN], iceCandidatePoolSize: 0 };
 /* v29: TURN credentials come from the "turn-credentials" Edge Function (the Cloudflare token stays in Supabase secrets).
    Only logged-in users get them; they last 2 hours, so we cache and refresh. Port 53 is removed (browsers block it). */
 const TURN_URL = SUPABASE_URL + "/functions/v1/turn-credentials";
 let turnExp = 0, turnP = null, turnOkFlag = false;
-/* v68: reuse the TURN credentials saved on the phone, so a cold start does not have to fetch them again */
-try{const t=JSON.parse(localStorage.getItem("circle-turn")||"null");
-if(t&&t.exp>Date.now()){CALL_ICE={iceServers:[CALL_STUN,...t.s],iceCandidatePoolSize:2};turnExp=t.exp;turnOkFlag=true;}}catch(e){}
+/* v68: reuse the TURN credentials saved on the phone, so a cold start does not have to fetch them again.
+   v74: key renamed to circle-turn2 so old (unfiltered, many-URL) servers saved by v73 are not reused */
+try{const t=JSON.parse(localStorage.getItem("circle-turn2")||"null");
+if(t&&t.exp>Date.now()){CALL_ICE={iceServers:[CALL_STUN,...t.s],iceCandidatePoolSize:0};turnExp=t.exp;turnOkFlag=true;}}catch(e){}
+try{localStorage.removeItem("circle-turn");}catch(e){}
+/* v74: keep only the URLs that matter: STUN, TURN udp 3478, TURNS 443 (fallback for blocked networks).
+   Cloudflare returns ~8 URLs; each one makes its own relay candidate, which made connecting slow (18 relay candidates). */
 function cleanIce(list){
   const out = [];
   (list || []).forEach(sv => {
     if (!sv || !sv.urls) return;
-    const urls = (Array.isArray(sv.urls) ? sv.urls : [sv.urls]).filter(u => typeof u === "string" && !/:53(\?|$)/.test(u));
+    let urls = (Array.isArray(sv.urls) ? sv.urls : [sv.urls]).filter(u => typeof u === "string" && !/:53(\?|$)/.test(u));
+    const keep = urls.filter(u => /^stun:/.test(u) || /^turn:.*:3478\?transport=udp/.test(u) || /^turns:.*:443/.test(u));
+    if (keep.length) urls = keep;
     if (urls.length) out.push({ ...sv, urls });
   });
   return out;
@@ -37,12 +44,12 @@ async function fetchTurn(){
   if (list && !Array.isArray(list)) list = [list];
   const servers = cleanIce(list);
   if (!servers.length) throw new Error("no servers");
-  CALL_ICE = { iceServers: [CALL_STUN, ...servers], iceCandidatePoolSize: 2 };
+  CALL_ICE = { iceServers: [CALL_STUN, ...servers], iceCandidatePoolSize: 0 };
   console.log("TURN ok", servers.length, "servers");
   turnOkFlag = true;
   const ttl = Number(j.ttl) > 0 ? Number(j.ttl) : 7200;
   turnExp = Date.now() + ttl * 750; /* refresh at 75% of the lifetime */
-  try{localStorage.setItem("circle-turn",JSON.stringify({exp:turnExp,s:servers}));}catch(e){}
+  try{localStorage.setItem("circle-turn2",JSON.stringify({exp:turnExp,s:servers}));}catch(e){}
 }
 /* wait (max 1.5s) for TURN so the first offer already has it; if it fails, calls still try STUN only */
 function ensureIce(){
@@ -269,15 +276,19 @@ function makePc(){
   };
   return pc;
 }
-/* v73: wait (up to ms) until the phone has finished collecting its candidates, so the offer/answer carries them inside the SDP.
-   Then a lost separate "ice" message can no longer leave the other side without any candidate. */
-function waitGather(pc, ms){
+/* v74: wait until the phone has collected enough candidates, then go on.
+   early=true: stop waiting as soon as at least one TURN (relay) candidate exists (after 300ms), instead of waiting for every candidate.
+   The remaining candidates still go out one by one through the "ice" messages (trickle), so nothing is lost.
+   Hard limit: ms. */
+function waitGather(pc, ms, early){
   return new Promise(res => {
-    if (pc.iceGatheringState === "complete") return res();
-    const t = setTimeout(done, ms);
-    function done(){ clearTimeout(t); try { pc.removeEventListener("icegatheringstatechange", chk); } catch (e) {} res(); }
-    function chk(){ if (pc.iceGatheringState === "complete") done(); }
-    pc.addEventListener("icegatheringstatechange", chk);
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      const hasRelay = call && call.cands && call.cands.relay > 0;
+      if (pc.iceGatheringState === "complete" || (early && hasRelay && Date.now() - t0 > 300) || Date.now() - t0 >= ms){
+        clearInterval(iv); res();
+      }
+    }, 50);
   });
 }
 const sdpOf = (pc, offer) => pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp };
@@ -320,7 +331,7 @@ async function beginCaller(){
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await waitGather(pc, 1500);
+    await waitGather(pc, 1500, true);
     if (call !== c) return;
     sendSig(c.peer, { type: "offer", callId: c.id, sdp: sdpOf(pc, offer) });
   } catch (e) { console.warn("beginCaller", e); c.failWhy = "offer: " + (e && e.message); endCall("failed"); }
@@ -355,7 +366,7 @@ async function gotOffer(sdp){
     flushIce();
     const ans = await pc.createAnswer();
     await pc.setLocalDescription(ans);
-    await waitGather(pc, 1500); /* answer carries our candidates inside the SDP */
+    await waitGather(pc, 1500, true); /* answer carries our first candidates inside the SDP, the rest trickle */
     if (call !== c) return;
     c.ansSdp = sdpOf(pc, ans);
     sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
