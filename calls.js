@@ -207,8 +207,8 @@ async function onSig(p){
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
   else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
-  else if (p.type === "answer" && call.caller && call.pc) { try { await call.pc.setRemoteDescription(p.sdp); flushIce(); } catch (e) { console.warn("answer", e); call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); } }
-  else if (p.type === "ice") { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(p.cand).catch(() => {}) : call.q.push(p.cand); }
+  else if (p.type === "answer" && call.caller && call.pc && !call.pc.remoteDescription) { try { await call.pc.setRemoteDescription(p.sdp); flushIce(); } catch (e) { console.warn("answer", e); call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); } }
+  else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
   else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
   else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
@@ -221,22 +221,29 @@ function makePc(){
   c.pc = pc;
   c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
   c.cands = { host: 0, srflx: 0, relay: 0 };
-  c.myCands = [];
+  c.myCands = []; c.candBuf = []; c.candT = null;
+  /* v71: send candidates in small batches (one message per ~150ms) instead of one message each: 16 TURN candidates in a burst were flooding the realtime channel */
+  const flushCands = () => {
+    c.candT = null;
+    if (!c.candBuf.length || call !== c) return;
+    const list = c.candBuf; c.candBuf = [];
+    sendSig(c.peer, { type: "ice", callId: c.id, cands: list });
+  };
   pc.onicecandidate = e => {
     if (e.candidate){
       const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++;
       try { dbgSt(); } catch (x) {}
-      const cj = e.candidate.toJSON(); c.myCands.push(cj);
-      sendSig(c.peer, { type: "ice", callId: c.id, cand: cj });
+      const cj = e.candidate.toJSON(); c.myCands.push(cj); c.candBuf.push(cj);
+      if (!c.candT) c.candT = setTimeout(flushCands, 150);
     }
   };
-  /* v70: resend our candidates only twice (2.5s and 6s), so a lost message is covered without flooding the realtime channel */
+  /* one batched resend at 3s and 7s (if still not connected), in case the other phone was not ready the first time */
   const resendCands = () => {
     const st = pc.iceConnectionState;
-    if (call !== c || st === "connected" || st === "completed" || st === "closed") return;
-    c.myCands.forEach(cd => sendSig(c.peer, { type: "ice", callId: c.id, cand: cd }));
+    if (call !== c || st === "connected" || st === "completed" || st === "closed" || !c.myCands.length) return;
+    sendSig(c.peer, { type: "ice", callId: c.id, cands: c.myCands });
   };
-  setTimeout(resendCands, 2500); setTimeout(resendCands, 6000);
+  setTimeout(resendCands, 3000); setTimeout(resendCands, 7000);
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
   const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay + " " + Math.round((Date.now() - (c.tConn || Date.now())) / 1000) + "s"); };
@@ -316,6 +323,7 @@ async function acceptCall(){
 }
 async function gotOffer(sdp){
   const c = call;
+  if (c && c.gotOff && c.ansSdp){ sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp }); return; } /* caller sent the offer again: our answer was lost, resend it */
   if (!c || c.gotOff || (c.pc && c.pc.remoteDescription)) return; /* already answering */
   c.gotOff = true;
   try {
@@ -326,7 +334,8 @@ async function gotOffer(sdp){
     flushIce();
     const ans = await pc.createAnswer();
     await pc.setLocalDescription(ans);
-    sendSig(c.peer, { type: "answer", callId: c.id, sdp: { type: ans.type, sdp: ans.sdp } });
+    c.ansSdp = { type: ans.type, sdp: ans.sdp };
+    sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
   } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
 }
 /* if the call is still "connecting" after 20s, end it and show WHY (ice state, candidates, TURN, offer/answer) */
@@ -727,6 +736,6 @@ setInterval(() => {
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
 }, 1000);
 
-/* ---------- v70: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
+/* ---------- v71: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
