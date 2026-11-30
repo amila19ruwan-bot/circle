@@ -166,6 +166,8 @@ async function onSig(p){
   if (p.type === "ring"){
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
+    /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
+    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
     if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
     const [{ data: u }, { data: f }] = await Promise.all([
@@ -175,6 +177,7 @@ async function onSig(p){
     ]);
     if (!u || !f || call) return;
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
+    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     ensureIce();
