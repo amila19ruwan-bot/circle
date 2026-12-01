@@ -84,10 +84,16 @@ const CL_CSS = `
 #call-ui .cl-b.red{background:#E5334B}
 #call-ui .cl-b.grn{background:#1FB45A}
 #call-ui .hidden{display:none !important}
-#call-ui.cl-min.cl-vid{inset:auto;left:auto;bottom:auto;right:12px;top:calc(env(safe-area-inset-top,0px) + 70px);width:110px;height:160px;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0;z-index:9998;touch-action:none}
+/* v77: floating window. !important so the app's own #call-ui.cl-min (top bar) styles cannot hide or stretch it */
+#call-ui.cl-min.cl-vid{display:block !important;visibility:visible !important;opacity:1 !important;pointer-events:auto !important;transform:none !important;
+  position:fixed !important;inset:auto;right:12px;bottom:auto;left:auto;top:calc(env(safe-area-inset-top,0px) + 70px);
+  width:110px !important;height:160px !important;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0 !important;z-index:2147483000 !important;touch-action:none}
+#call-ui.cl-min.cl-vid .cl-rv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover;opacity:1 !important;border:0;border-radius:0;transform:none}
 #call-ui.cl-min.cl-vid .cl-btns,
 #call-ui.cl-min.cl-vid .cl-mid,
 #call-ui.cl-min.cl-vid .cl-lv{display:none !important}
+/* not connected yet (no remote video): show your own camera in the window */
+#call-ui.cl-min.cl-vid:has(.cl-rv.hidden) .cl-lv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0;border-radius:0}
 `;
 function clStyle(){
   if (document.getElementById("cl-style")) return;
@@ -597,6 +603,8 @@ function drawCall(){
     `<div class="cl-mid">${avatar(c.u.name, "xl", c.u.avatar_url)}<div class="cl-name">${esc(c.u.name)}</div><div class="cl-st" id="cl-st">${incoming ? (c.kind === "video" ? "Incoming video call…" : "Incoming voice call…") : ""}</div></div>` +
     `<div class="cl-btns" id="cl-btns"></div>`;
   document.body.appendChild(ui);
+  if (callMini && c.kind === "video"){ ui.classList.add("cl-min"); clFloatDrag(ui); } /* v77: a redraw keeps the floating window */
+  else clGuard();
   paintBtns();
   const lv = document.getElementById("cl-lv"); if (lv && c.stream){ lv.srcObject = c.stream; lv.play().catch(() => {}); }
 }
@@ -871,6 +879,7 @@ function callMinimize(){
   ui.classList.add("cl-min");
   callMini = true;
   if (call.kind === "video"){ /* WhatsApp style floating window */
+    ui.classList.remove("cl-swap", "cl-idle");
     clFloatDrag(ui);
     const old = document.getElementById("call-mini"); if (old) old.remove();
     return;
@@ -893,7 +902,23 @@ function callExpand(){
   if (ui){ ui.classList.remove("cl-min"); ui.style.left = ui.style.top = ui.style.right = ""; }
   callMini = false; backStage = 0;
   const m = document.getElementById("call-mini"); if (m) m.remove();
+  clGuard(); /* v77: full screen again, so the next back must shrink it again */
 }
+/* v77: the extra history entry that catches the back button */
+function clGuard(){
+  if (!call || call.ended || (history.state && history.state.callguard)) return;
+  history.pushState(Object.assign({}, history.state, { callguard: true }), "");
+  call.guarded = true;
+}
+/* v77: Chrome skips history entries added without a tap, so add the guard on the first tap on the call screen too */
+document.addEventListener("click", e => {
+  if (!callMini && e.target.closest && e.target.closest("#call-ui")) clGuard();
+});
+/* v77: for the APK back button. Returns true when the call used this back press */
+window.circleBack = function(){
+  if (!call || callMini || !document.getElementById("call-ui")) return false;
+  backStage = 0; callMinimize(); return true;
+};
 /* back order while a call is in the floating window / top bar: 1st back = floating window / top bar, 2nd back = Messages list, 3rd back = home feed */
 let backStage = 0;
 window.addEventListener("popstate", () => {
@@ -911,12 +936,7 @@ window.addEventListener("popstate", () => {
 setInterval(() => {
   document.documentElement.classList.toggle("in-call", !!call);
   if (!call){ if (document.getElementById("call-mini")) callExpand(); return; }
-  if (!call.guarded){
-    call.guarded = true;
-    /* v75: add the guard entry only once; if one is already on top, reuse it instead of stacking another */
-    if (!(history.state && history.state.callguard)) history.pushState(Object.assign({}, history.state, { callguard: true }), "");
-    else call.guarded = false; /* nothing was added by this call, so nothing to remove at the end */
-  }
+  if (!call.guarded){ call.guarded = true; clGuard(); } /* added once per call here; taps and callExpand re-add it */
   applyVq();
   const m = document.getElementById("call-mini");
   if (m){ const st = document.getElementById("cl-st"); m.querySelector(".cm-st").textContent = st ? st.textContent : ""; }
@@ -949,3 +969,8 @@ setInterval(() => {
 /* ---------- v73: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
+/* v77: dragging the floating window down must not start the APK's pull-to-refresh */
+document.addEventListener("touchstart", e => {
+  if (!e.target.closest || !e.target.closest("#call-ui.cl-min")) return;
+  setTimeout(() => { try { window.CircleNative.setTop(false); } catch (x) {} }, 0);
+}, { passive: true, capture: true });
