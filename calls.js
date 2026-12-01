@@ -1,4 +1,4 @@
-ු/* Circle v28: voice + video calls (WebRTC). No SQL needed.
+/* Circle v28: voice + video calls (WebRTC). No SQL needed.
    Signals travel over Supabase Realtime broadcast: each user listens on channel "call-<their id>".
    Works while both people have the app open. */
 const CALL_RING_SEC = 40;
