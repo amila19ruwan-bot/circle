@@ -815,6 +815,7 @@ window.circleMuteRing = muteRingOnly;
 window.circlePip = function(on){
   document.documentElement.classList.toggle("cl-pipmode", !!on);
   if (!on && call && callMini){ const ui = document.getElementById("call-ui"); if (ui) floatOn(ui); }
+  if (!on && call && call.backOut){ call.backOut = false; setTimeout(() => { if (call && !call.ended) callExpand(); }, 150); }
 };
 let wl = null;
 async function wakeOn(){ try { if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -975,6 +976,7 @@ window.circleBack = function(){
   /* already floating and we are on the home feed: back would close the app.
      Send the app to the background / PiP instead, so the call and the popup stay alive */
   if (cur && cur.t === "home"){
+    call.backOut = true; /* when the user comes back (notification / popup tap) show the full call screen */
     try {
       const N = window.CircleNative;
       if (N && N.enterPip) N.enterPip();
@@ -984,6 +986,13 @@ window.circleBack = function(){
   }
   return false; /* app.js goes inbox -> home as before */
 };
+/* coming back to the app after a back-out: open the full call screen */
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !call || call.ended || !call.backOut) return;
+  if (document.documentElement.classList.contains("cl-pipmode")) return;
+  call.backOut = false;
+  setTimeout(() => { if (call && !call.ended) callExpand(); }, 150);
+});
 /* back order while a call is in the floating window / top bar: 1st back = floating window / top bar, 2nd back = Messages list, 3rd back = home feed */
 let backStage = 0;
 window.addEventListener("popstate", () => {
