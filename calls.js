@@ -496,7 +496,7 @@ async function endCall(why, fromRemote){
   if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
-  stopRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI); clearInterval(c.candI);
+  killRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI); clearInterval(c.candI);
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
@@ -731,22 +731,24 @@ function setSt(t){
 }
 
 /* ---------- ring sound + screen lock ---------- */
+/* FIX: inside the APK (window.CircleNative exists) an INCOMING call never plays the web / in-app tone.
+   Only the phone's own native ringtone is used (started here when the app is in the foreground,
+   or already started by the native push when the app is in the background / screen locked).
+   The web tone still plays for outgoing calls (caller's ringback) and in a normal browser / Web App. */
 function ringLoop(dir){
   stopRing();
   const nat = window.CircleNative;
-  /* app is in the background: the phone's own ringtone is already playing, so do not add a second tone */
-  const bg = dir === "in" && nat && nat.isForeground && !nat.isForeground();
-  /* app is open: ring with the phone's own ringtone + vibration, not the in-app beep */
-  if (dir === "in" && !bg && nat && nat.startRingtone){
-    try { if (!(nat.isRinging && nat.isRinging())) nat.startRingtone(); call.natRing = true; return; } catch (e) {}
+  if (dir === "in" && nat){
+    const bg = nat.isForeground && !nat.isForeground();
+    if (!bg && nat.startRingtone){
+      try { if (!(nat.isRinging && nat.isRinging())) nat.startRingtone(); call.natRing = true; } catch (e) {}
+    }
+    return; /* never start the web tone inside the APK */
   }
   const go = () => {
-    try {
-      if (bg && nat.isRinging && nat.isRinging()) return;
-      tone(dir === "in" ? "in" : "out");
-    } catch (e) {}
+    try { tone(dir === "in" ? "in" : "out"); } catch (e) {}
   };
-  if (bg) setTimeout(() => { if (call && call.ringI) go(); }, 1500); else go();
+  go();
   call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
 }
 function stopRing(){
