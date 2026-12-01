@@ -104,6 +104,14 @@ const CL_CSS = `
 #call-ui .cl-fbtns button{width:42px;height:42px;border-radius:50%;border:0;color:#fff;background:rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;padding:0}
 #call-ui .cl-fbtns button.red{background:#E5334B}
 #call-ui .cl-fbtns svg{width:22px;height:22px}
+/* APK native PiP: the whole app is a tiny window, so the call screen fills it */
+html.cl-pipmode #call-ui{display:flex !important;position:fixed !important;inset:0 !important;top:0 !important;left:0 !important;right:0 !important;width:100% !important;height:100% !important;border-radius:0 !important;box-shadow:none !important;z-index:2147483000 !important}
+html.cl-pipmode #call-ui .cl-btns,html.cl-pipmode #call-ui .cl-lv,html.cl-pipmode #call-ui .cl-fbtns{display:none !important}
+html.cl-pipmode #call-ui .cl-mid{display:flex !important;position:relative !important;inset:auto !important}
+html.cl-pipmode #call-ui.cl-vid .cl-mid{display:none !important}
+html.cl-pipmode #call-ui .cl-mid .av{width:64px !important;height:64px !important;font-size:22px !important}
+html.cl-pipmode #call-ui .cl-name{font-size:14px !important}
+html.cl-pipmode #call-ui .cl-st{font-size:12px !important}
 `;
 function clStyle(){
   if (document.getElementById("cl-style")) return;
@@ -803,6 +811,11 @@ document.addEventListener("keydown", e => {
 }, true);
 /* the native app can call this from its volume-key handler: window.circleMuteRing() */
 window.circleMuteRing = muteRingOnly;
+/* APK: MainActivity.onPictureInPictureModeChanged calls window.circlePip(true/false) */
+window.circlePip = function(on){
+  document.documentElement.classList.toggle("cl-pipmode", !!on);
+  if (!on && call && callMini){ const ui = document.getElementById("call-ui"); if (ui) floatOn(ui); }
+};
 let wl = null;
 async function wakeOn(){ try { if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen"); } catch (e) {} }
 function wakeOff(){ try { wl && wl.release(); } catch (e) {} wl = null; }
@@ -1000,7 +1013,7 @@ function callPip(){
   v.requestPictureInPicture().catch(() => soon("Could not open the floating window"));
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && call && call.kind === "video" && call.state === "connected" && !document.pictureInPictureElement) callPip();
+  if (!window.CircleNative && document.hidden && call && call.kind === "video" && call.state === "connected" && !document.pictureInPictureElement) callPip();
 });
 /* let Chrome open the floating window on its own when the user leaves the app (no button) */
 setInterval(() => {
