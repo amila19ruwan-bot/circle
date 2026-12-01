@@ -84,6 +84,10 @@ const CL_CSS = `
 #call-ui .cl-b.red{background:#E5334B}
 #call-ui .cl-b.grn{background:#1FB45A}
 #call-ui .hidden{display:none !important}
+#call-ui.cl-min.cl-vid{inset:auto;left:auto;bottom:auto;right:12px;top:calc(env(safe-area-inset-top,0px) + 70px);width:110px;height:160px;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0;z-index:9998;touch-action:none}
+#call-ui.cl-min.cl-vid .cl-btns,
+#call-ui.cl-min.cl-vid .cl-mid,
+#call-ui.cl-min.cl-vid .cl-lv{display:none !important}
 `;
 function clStyle(){
   if (document.getElementById("cl-style")) return;
@@ -502,6 +506,8 @@ async function endCall(why, fromRemote){
   wakeOff();
   ongoingOff();
   const ui = document.getElementById("call-ui"); if (ui) ui.remove();
+  const mini = document.getElementById("call-mini"); if (mini) mini.remove();
+  callMini = false;
   call = null;
   /* v75: remove the extra history entry this call added, so calls do not pile up back-button steps */
   try {
@@ -807,10 +813,11 @@ document.addEventListener("click", e => {
   if (e.target.closest && e.target.closest(small)) ui.classList.toggle("cl-swap");
 });
 /* v75: double tap on an empty part of the call screen switches the front / back camera.
-   Buttons, the small video box and the top bar are ignored, so they never trigger it. */
+   Buttons, the small video box and the top bar are ignored, so they never trigger it.
+   v76: ignored while the call is shrunk into the floating window (callMini). */
 let clLastTap = 0, clLastX = 0, clLastY = 0;
 document.addEventListener("pointerup", e => {
-  if (!call || call.kind !== "video" || call.state !== "connected") return;
+  if (!call || call.kind !== "video" || call.state !== "connected" || callMini) return;
   const t = e.target;
   if (!t || !t.closest || !t.closest("#call-ui")) return;
   if (t.closest("button, .cl-btns, .cl-w, #cl-lv, #call-mini")) { clLastTap = 0; return; }
@@ -829,13 +836,45 @@ function msgFromCall(){
   if (id) openChat(id);
 }
 
-/* ---------- back button during a call: keep the call alive as a top bar ---------- */
+/* ---------- back button during a call ----------
+   v76: video call  -> WhatsApp style small floating window (drag it anywhere, tap it to go full screen)
+        voice call  -> the top bar, as before */
 let callMini = false, popIgnore = false;
+function clFloatDrag(ui){
+  if (ui._drag) return; ui._drag = 1;
+  let sx = null, sy = 0, ox = 0, oy = 0, mv = false;
+  ui.addEventListener("pointerdown", e => {
+    if (!ui.classList.contains("cl-min")) return;
+    const r = ui.getBoundingClientRect();
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; mv = false;
+    try { ui.setPointerCapture(e.pointerId); } catch (x) {}
+  });
+  ui.addEventListener("pointermove", e => {
+    if (sx == null) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!mv && Math.abs(dx) + Math.abs(dy) < 8) return;
+    mv = true;
+    const w = ui.offsetWidth, h = ui.offsetHeight;
+    ui.style.right = "auto";
+    ui.style.left = Math.max(0, Math.min(innerWidth - w, ox + dx)) + "px";
+    ui.style.top = Math.max(0, Math.min(innerHeight - h, oy + dy)) + "px";
+  });
+  ui.addEventListener("pointerup", () => {
+    if (sx == null) return;
+    sx = null;
+    if (!mv && ui.classList.contains("cl-min")) callExpand();
+  });
+}
 function callMinimize(){
   const ui = document.getElementById("call-ui");
   if (!call || !ui) return;
   ui.classList.add("cl-min");
   callMini = true;
+  if (call.kind === "video"){ /* WhatsApp style floating window */
+    clFloatDrag(ui);
+    const old = document.getElementById("call-mini"); if (old) old.remove();
+    return;
+  }
   let m = document.getElementById("call-mini");
   if (!m){
     m = document.createElement("div");
@@ -850,16 +889,17 @@ function callMinimize(){
   m.querySelector(".cm-name").textContent = call.u ? call.u.name : "";
 }
 function callExpand(){
-  const ui = document.getElementById("call-ui"); if (ui) ui.classList.remove("cl-min");
+  const ui = document.getElementById("call-ui");
+  if (ui){ ui.classList.remove("cl-min"); ui.style.left = ui.style.top = ui.style.right = ""; }
   callMini = false; backStage = 0;
   const m = document.getElementById("call-mini"); if (m) m.remove();
 }
-/* back order while a call is in the top bar: 1st back = top bar, 2nd back = Messages list, 3rd back = home feed */
+/* back order while a call is in the floating window / top bar: 1st back = floating window / top bar, 2nd back = Messages list, 3rd back = home feed */
 let backStage = 0;
 window.addEventListener("popstate", () => {
   if (popIgnore){ popIgnore = false; return; } /* v75: this is our own cleanup step after a call ended */
   if (!call) return;
-  if (!callMini){ backStage = 0; callMinimize(); return; } /* first back: call becomes a top bar */
+  if (!callMini){ backStage = 0; callMinimize(); return; } /* first back: call becomes a floating window (video) or top bar (voice) */
   backStage++;
   if (backStage === 1){
     if (cur && cur.t !== "inbox") navTo({ t: "inbox" }, true); /* 2nd back: Messages list */
