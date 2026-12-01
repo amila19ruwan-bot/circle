@@ -373,10 +373,14 @@ async function acceptCall(){
   c.accepting = true;
   killRing(); clearTimeout(c.ringT); /* v75: ring stops the instant Answer is pressed */
   setSt("Connecting…");
+  /* v75: a call that was cut while the phone was locked must not be answered after unlocking */
+  if (await callCancelled(c)){
+    if (call === c){ soon("Call was cancelled"); endCall("remote", true); }
+    return;
+  }
+  if (call !== c) return;
   const mediaP = getMedia(c.kind); /* microphone / camera open while the caller is already being told */
   sendSig(c.peer, { type: "accept", callId: c.id });
-  /* v76: the "was it cancelled?" check runs IN PARALLEL now (it used to block the answer for up to 0.7s) */
-  callCancelled(c).then(x => { if (x && call === c && c.state !== "connected"){ soon("Call was cancelled"); endCall("remote", true); } });
   try {
     c.stream = await mediaP;
   } catch (e) {
@@ -507,17 +511,6 @@ async function endCall(why, fromRemote){
   try { touchRecent(c.peer); if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
 }
 function hangUp(){ endCall(call && call.state === "calling" ? "hang" : "end"); }
-/* v76: the app is being closed / swiped away during a call: tell the other side right now so it does not hang */
-function leaveCall(){
-  const c = call; if (!c || c.ended || c.state === "starting") return;
-  try {
-    if (c.state === "calling"){ sendSig(c.peer, { type: "cancel", callId: c.id }); sb.from("call_cancels").insert({ call_id: c.id }).then(() => {}, () => {}); }
-    else if (c.state === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
-    else sendSig(c.peer, { type: "end", callId: c.id });
-  } catch (e) {}
-}
-window.addEventListener("pagehide", leaveCall);
-window.addEventListener("beforeunload", leaveCall);
 
 /* ---------- controls ---------- */
 function toggleMute(){
@@ -680,7 +673,7 @@ async function clStats(){
   if (pk != null){
     if (c.lastPk != null && pk <= c.lastPk) c.noPk = (c.noPk || 0) + 1; else c.noPk = 0;
     c.lastPk = pk;
-    if (c.noPk >= 3){ c.failWhy = "no packets"; soon("The other person left the call"); return endCall("lost"); }
+    if (c.noPk >= 5){ c.failWhy = "no packets"; return endCall("lost"); }
   }
   /* adaptive quality: video calls in Auto mode only */
   if (c.kind !== "video" || vq !== "auto") return;
