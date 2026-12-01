@@ -483,6 +483,7 @@ function ongoingOn(c){
   try {
     const N = window.CircleNative;
     if (N && N.showOngoingCall){ N.showOngoingCall(c.u ? c.u.name : "Call", c.kind); return; }
+    if (N && N.callStart) return; /* APK: the native CallService shows the ongoing-call notification, so no second web one */
   } catch (e) {}
   try {
     if (!("Notification" in window) || Notification.permission !== "granted" || !navigator.serviceWorker) return;
