@@ -119,6 +119,46 @@ jobs:
             private volatile boolean atTop = true;
             private volatile boolean inCall = false;
 
+            /* the notification / PiP "End call" buttons reach the running page through this */
+            static volatile MainActivity cur;
+
+            static void endCallFromNative(android.content.Context c) {
+              final MainActivity a = cur;
+              if (a != null) {
+                a.runOnUiThread(() -> {
+                  try { a.getBridge().getWebView().evaluateJavascript("window.circleEndCall && window.circleEndCall()", null); } catch (Exception e) {}
+                });
+              }
+              try { c.stopService(new android.content.Intent(c, CallService.class)); } catch (Exception e) {}
+            }
+
+            /* PiP window: aspect ratio + a red "End call" button inside the floating window */
+            @android.annotation.TargetApi(26)
+            private android.app.PictureInPictureParams pipParams() {
+              android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                  .setAspectRatio(new android.util.Rational(9, 16));
+              try {
+                android.content.Intent in = new android.content.Intent(this, CallActionReceiver.class).setAction("com.circle.test.END_CALL");
+                android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 31, in,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+                android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel);
+                b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "End call", "End call", pi)));
+              } catch (Exception e) {}
+              return b.build();
+            }
+
+            @Override
+            public void onStart() {
+              super.onStart();
+              cur = this;
+            }
+
+            @Override
+            public void onDestroy() {
+              super.onDestroy();
+              if (cur == this) cur = null;
+            }
+
             private FrameLayout cover;
             private FrameLayout launchCover;
             private boolean launchDone = false;
@@ -359,8 +399,7 @@ jobs:
                   runOnUiThread(() -> {
                     try {
                       if (inCall && android.os.Build.VERSION.SDK_INT >= 26) {
-                        enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
-                            .setAspectRatio(new android.util.Rational(9, 16)).build());
+                        enterPictureInPictureMode(pipParams());
                       } else {
                         moveTaskToBack(true);
                       }
@@ -446,8 +485,7 @@ jobs:
               super.onUserLeaveHint();
               if (inCall && android.os.Build.VERSION.SDK_INT >= 26) {
                 try {
-                  enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
-                      .setAspectRatio(new android.util.Rational(9, 16)).build());
+                  enterPictureInPictureMode(pipParams());
                 } catch (Exception e) {}
               }
             }
@@ -876,6 +914,8 @@ jobs:
                   .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
               int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
               PendingIntent pi = PendingIntent.getActivity(this, 21, open, pf);
+              Intent endI = new Intent(this, CallActionReceiver.class).setAction("com.circle.test.END_CALL");
+              PendingIntent endPi = PendingIntent.getBroadcast(this, 22, endI, pf);
               Notification n = new NotificationCompat.Builder(this, "ongoing_call")
                   .setSmallIcon(android.R.drawable.sym_action_call)
                   .setContentTitle(name)
@@ -884,6 +924,7 @@ jobs:
                   .setUsesChronometer(true)
                   .setColor(0xFF2D6BFF)
                   .setColorized(true)
+                  .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End call", endPi)
                   .setCategory(NotificationCompat.CATEGORY_CALL)
                   .setContentIntent(pi)
                   .build();
@@ -908,6 +949,10 @@ jobs:
           public class CallActionReceiver extends BroadcastReceiver {
             @Override
             public void onReceive(Context c, Intent i) {
+              if ("com.circle.test.END_CALL".equals(i.getAction())) {
+                MainActivity.endCallFromNative(c);
+                return;
+              }
             CallHelper.markDone(i.getStringExtra("callId"));
               CallHelper.stopRing();
               NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
