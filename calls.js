@@ -974,3 +974,12 @@ document.addEventListener("touchstart", e => {
   if (!e.target.closest || !e.target.closest("#call-ui.cl-min")) return;
   setTimeout(() => { try { window.CircleNative.setTop(false); } catch (x) {} }, 0);
 }, { passive: true, capture: true });
+
+/* v78: the APK asks window.__appBack() on every Back press. Handle the call here, without relying on browser history */
+(function(){
+  const appBack = window.__appBack;
+  window.__appBack = function(){
+    if (window.circleBack()) return true;
+    return appBack ? appBack() : false;
+  };
+})();
