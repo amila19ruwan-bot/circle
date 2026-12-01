@@ -1,4 +1,4 @@
-/* Circle v28: voice + video calls (WebRTC). No SQL needed.
+ු/* Circle v28: voice + video calls (WebRTC). No SQL needed.
    Signals travel over Supabase Realtime broadcast: each user listens on channel "call-<their id>".
    Works while both people have the app open. */
 const CALL_RING_SEC = 40;
@@ -970,8 +970,19 @@ document.addEventListener("click", e => {
 });
 /* v77: for the APK back button. Returns true when the call used this back press */
 window.circleBack = function(){
-  if (!call || callMini || !document.getElementById("call-ui")) return false;
-  backStage = 0; callMinimize(); return true;
+  if (!call || call.ended || !document.getElementById("call-ui")) return false;
+  if (!callMini){ backStage = 0; callMinimize(); return true; }
+  /* already floating and we are on the home feed: back would close the app.
+     Send the app to the background / PiP instead, so the call and the popup stay alive */
+  if (cur && cur.t === "home"){
+    try {
+      const N = window.CircleNative;
+      if (N && N.enterPip) N.enterPip();
+      else if (N && N.toBackground) N.toBackground();
+    } catch (e) {}
+    return true;
+  }
+  return false; /* app.js goes inbox -> home as before */
 };
 /* back order while a call is in the floating window / top bar: 1st back = floating window / top bar, 2nd back = Messages list, 3rd back = home feed */
 let backStage = 0;
