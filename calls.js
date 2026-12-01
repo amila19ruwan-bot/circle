@@ -84,16 +84,26 @@ const CL_CSS = `
 #call-ui .cl-b.red{background:#E5334B}
 #call-ui .cl-b.grn{background:#1FB45A}
 #call-ui .hidden{display:none !important}
-/* v77: floating window. !important so the app's own #call-ui.cl-min (top bar) styles cannot hide or stretch it */
-#call-ui.cl-min.cl-vid{display:block !important;visibility:visible !important;opacity:1 !important;pointer-events:auto !important;transform:none !important;
+/* v79: floating window (video AND voice). Own class cl-fl so the app's #call-ui.cl-min styles can never hide it.
+   Drag it anywhere; tap it once to show two buttons: end call + full screen. */
+#call-ui.cl-fl{display:block !important;visibility:visible !important;opacity:1 !important;pointer-events:auto !important;transform:none !important;
   position:fixed !important;inset:auto;right:12px;bottom:auto;left:auto;top:calc(env(safe-area-inset-top,0px) + 70px);
-  width:110px !important;height:160px !important;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0 !important;z-index:2147483000 !important;touch-action:none}
-#call-ui.cl-min.cl-vid .cl-rv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover;opacity:1 !important;border:0;border-radius:0;transform:none}
-#call-ui.cl-min.cl-vid .cl-btns,
-#call-ui.cl-min.cl-vid .cl-mid,
-#call-ui.cl-min.cl-vid .cl-lv{display:none !important}
-/* not connected yet (no remote video): show your own camera in the window */
-#call-ui.cl-min.cl-vid:has(.cl-rv.hidden) .cl-lv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0;border-radius:0}
+  width:112px !important;height:160px !important;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0 !important;
+  z-index:2147483000 !important;touch-action:none;user-select:none;-webkit-user-select:none}
+#call-ui.cl-fl .cl-btns,#call-ui.cl-fl .cl-lv{display:none !important}
+#call-ui.cl-fl.cl-vid .cl-mid{display:none !important}
+#call-ui.cl-fl.cl-vid .cl-rv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;object-fit:cover;opacity:1 !important;border:0;border-radius:0;transform:none}
+#call-ui.cl-fl.cl-vid:has(.cl-rv.hidden) .cl-lv:not(.hidden){display:block !important;position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;border:0;border-radius:0}
+#call-ui.cl-fl:not(.cl-vid) .cl-mid{display:flex !important;position:absolute !important;inset:0 !important;padding:8px !important;gap:4px !important;align-items:center !important;justify-content:center !important;text-align:center !important}
+#call-ui.cl-fl:not(.cl-vid) .cl-mid .av{width:60px !important;height:60px !important;font-size:22px !important;box-shadow:0 0 0 3px rgba(255,255,255,.18)}
+#call-ui.cl-fl:not(.cl-vid) .cl-name{font-size:13px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#call-ui.cl-fl:not(.cl-vid) .cl-st{font-size:12px}
+#call-ui .cl-fbtns{display:none}
+#call-ui.cl-fl .cl-fbtns{position:absolute;left:0;right:0;bottom:0;z-index:5;display:none;justify-content:space-around;padding:22px 8px 8px;background:linear-gradient(transparent,rgba(0,0,0,.65))}
+#call-ui.cl-fl.cl-fshow .cl-fbtns{display:flex}
+#call-ui .cl-fbtns button{width:42px;height:42px;border-radius:50%;border:0;color:#fff;background:rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;padding:0}
+#call-ui .cl-fbtns button.red{background:#E5334B}
+#call-ui .cl-fbtns svg{width:22px;height:22px}
 `;
 function clStyle(){
   if (document.getElementById("cl-style")) return;
@@ -288,6 +298,7 @@ function makePc(){
   pc.onicegatheringstatechange = dbgSt;
   c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
   pc.ontrack = e => {
+    c.rs = e.streams[0]; /* v79: kept, so a redraw of the call screen can attach it again */
     const v = document.getElementById("cl-rv");
     if (v && v.srcObject !== e.streams[0]){ v.srcObject = e.streams[0]; if (c.kind === "video") v.classList.remove("hidden"); v.play().catch(() => {}); }
   };
@@ -603,8 +614,9 @@ function drawCall(){
     `<div class="cl-mid">${avatar(c.u.name, "xl", c.u.avatar_url)}<div class="cl-name">${esc(c.u.name)}</div><div class="cl-st" id="cl-st">${incoming ? (c.kind === "video" ? "Incoming video call…" : "Incoming voice call…") : ""}</div></div>` +
     `<div class="cl-btns" id="cl-btns"></div>`;
   document.body.appendChild(ui);
-  if (callMini && c.kind === "video"){ ui.classList.add("cl-min"); clFloatDrag(ui); } /* v77: a redraw keeps the floating window */
+  if (callMini) floatOn(ui); /* v79: a redraw keeps the floating window */
   else clGuard();
+  { const rv = document.getElementById("cl-rv"); if (c.rs && rv){ rv.srcObject = c.rs; if (c.kind === "video") rv.classList.remove("hidden"); rv.play().catch(() => {}); } }
   paintBtns();
   const lv = document.getElementById("cl-lv"); if (lv && c.stream){ lv.srcObject = c.stream; lv.play().catch(() => {}); }
 }
@@ -619,6 +631,8 @@ const CALL_IC = {
   spk: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   end: '<svg viewBox="0 0 24 24"><path d="M3 13c4-4 14-4 18 0l-2.5 3-3.5-2v-2c-2-.7-4-.7-6 0v2l-3.5 2L3 13z" fill="currentColor"/></svg>'
 };
+CALL_IC.full = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
 /* ---------- video quality: Low / Medium / High (saved per viewer) ---------- */
 const VQ = { auto: { bps: 900000, scale: 1, label: "Auto" }, low: { bps: 120000, scale: 4, fps: 10, label: "Low" }, medium: { bps: 900000, scale: 1, label: "Med" }, high: { bps: 2500000, scale: 1, label: "High" } };
 let vq = "auto";
@@ -847,12 +861,27 @@ function msgFromCall(){
 /* ---------- back button during a call ----------
    v76: video call  -> WhatsApp style small floating window (drag it anywhere, tap it to go full screen)
         voice call  -> the top bar, as before */
-let callMini = false, popIgnore = false;
+let callMini = false, popIgnore = false, flPos = null, flT = null;
+function flClamp(ui){
+  if (!flPos) return;
+  const w = ui.offsetWidth || 112, h = ui.offsetHeight || 160;
+  flPos.l = Math.max(0, Math.min(innerWidth - w, flPos.l));
+  flPos.t = Math.max(0, Math.min(innerHeight - h, flPos.t));
+  ui.style.right = "auto"; ui.style.left = flPos.l + "px"; ui.style.top = flPos.t + "px";
+}
+window.addEventListener("resize", () => { const ui = document.getElementById("call-ui"); if (ui && ui.classList.contains("cl-fl")) flClamp(ui); });
+/* tap on the floating window: show / hide the two buttons (end call, full screen) */
+function flShowBtns(ui, on){
+  clearTimeout(flT);
+  ui.classList.toggle("cl-fshow", on);
+  if (on) flT = setTimeout(() => ui.classList.remove("cl-fshow"), 4000);
+}
 function clFloatDrag(ui){
   if (ui._drag) return; ui._drag = 1;
   let sx = null, sy = 0, ox = 0, oy = 0, mv = false;
   ui.addEventListener("pointerdown", e => {
-    if (!ui.classList.contains("cl-min")) return;
+    if (!ui.classList.contains("cl-fl")) return;
+    if (e.target.closest && e.target.closest(".cl-fbtns button")) return; /* buttons handle their own tap */
     const r = ui.getBoundingClientRect();
     sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; mv = false;
     try { ui.setPointerCapture(e.pointerId); } catch (x) {}
@@ -862,44 +891,52 @@ function clFloatDrag(ui){
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (!mv && Math.abs(dx) + Math.abs(dy) < 8) return;
     mv = true;
-    const w = ui.offsetWidth, h = ui.offsetHeight;
-    ui.style.right = "auto";
-    ui.style.left = Math.max(0, Math.min(innerWidth - w, ox + dx)) + "px";
-    ui.style.top = Math.max(0, Math.min(innerHeight - h, oy + dy)) + "px";
+    flPos = { l: ox + dx, t: oy + dy };
+    flClamp(ui);
+    if (ui.classList.contains("cl-fshow")) flShowBtns(ui, true);
+    try { e.preventDefault(); } catch (x) {}
   });
   ui.addEventListener("pointerup", () => {
     if (sx == null) return;
     sx = null;
-    if (!mv && ui.classList.contains("cl-min")) callExpand();
+    if (!mv && ui.classList.contains("cl-fl")) flShowBtns(ui, !ui.classList.contains("cl-fshow"));
   });
+  ui.addEventListener("pointercancel", () => { sx = null; });
+}
+function floatOn(ui){
+  ui.classList.add("cl-fl");
+  ui.classList.remove("cl-swap", "cl-idle", "cl-min");
+  if (!ui.querySelector(".cl-fbtns")){
+    const b = document.createElement("div");
+    b.className = "cl-fbtns";
+    b.innerHTML = `<button class="red" data-a="end" aria-label="End call">${CALL_IC.end}</button><button data-a="full" aria-label="Full screen">${CALL_IC.full}</button>`;
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      const a = e.target.closest && e.target.closest("button"); if (!a) return;
+      if (a.dataset.a === "full") callExpand();
+      else if (call && call.state === "incoming") endCall("decline");
+      else hangUp();
+    });
+    ui.appendChild(b);
+  }
+  clFloatDrag(ui);
+  flClamp(ui);
 }
 function callMinimize(){
   const ui = document.getElementById("call-ui");
   if (!call || !ui) return;
-  ui.classList.add("cl-min");
   callMini = true;
-  if (call.kind === "video"){ /* WhatsApp style floating window */
-    ui.classList.remove("cl-swap", "cl-idle");
-    clFloatDrag(ui);
-    const old = document.getElementById("call-mini"); if (old) old.remove();
-    return;
-  }
-  let m = document.getElementById("call-mini");
-  if (!m){
-    m = document.createElement("div");
-    m.id = "call-mini";
-    m.innerHTML = `<div class="cm-info"><div class="cm-name"></div><div class="cm-st"></div></div><button class="cm-end" aria-label="End call">${CALL_IC.end}</button>`;
-    m.addEventListener("click", e => {
-      if (e.target.closest && e.target.closest(".cm-end")) { if (call && call.state === "incoming") endCall("decline"); else hangUp(); return; }
-      callExpand();
-    });
-    document.body.appendChild(m);
-  }
-  m.querySelector(".cm-name").textContent = call.u ? call.u.name : "";
+  floatOn(ui);
+  const old = document.getElementById("call-mini"); if (old) old.remove(); /* the old top bar is not used any more */
 }
 function callExpand(){
   const ui = document.getElementById("call-ui");
-  if (ui){ ui.classList.remove("cl-min"); ui.style.left = ui.style.top = ui.style.right = ""; }
+  if (ui){
+    ui.classList.remove("cl-fl", "cl-fshow", "cl-min");
+    ui.style.left = ui.style.top = ui.style.right = "";
+    const b = ui.querySelector(".cl-fbtns"); if (b) b.remove();
+  }
+  clearTimeout(flT);
   callMini = false; backStage = 0;
   const m = document.getElementById("call-mini"); if (m) m.remove();
   clGuard(); /* v77: full screen again, so the next back must shrink it again */
@@ -942,6 +979,14 @@ setInterval(() => {
   if (m){ const st = document.getElementById("cl-st"); m.querySelector(".cm-st").textContent = st ? st.textContent : ""; }
 }, 1000);
 
+/* v79: the floating window must survive moving around the app: if the page code ever removes it, put it back (stream re-attached in drawCall) */
+setInterval(() => {
+  if (!call || call.ended || !callMini) return;
+  const ui = document.getElementById("call-ui");
+  if (!ui) drawCall();
+  else if (!ui.classList.contains("cl-fl")) floatOn(ui);
+}, 400);
+
 /* ---------- video call: floating picture-in-picture window over other apps ---------- */
 function callPip(){
   const v = document.getElementById("cl-rv");
@@ -962,6 +1007,7 @@ setInterval(() => {
     if (call && call.kind === "video" && call.state === "connected" && navigator.mediaSession && !call.pipReg){
       call.pipReg = true;
       navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { if (!document.pictureInPictureElement) callPip(); });
+      try { navigator.mediaSession.setActionHandler("hangup", () => hangUp()); } catch (x) {} /* v79: end-call button inside the floating PiP window */
     }
   } catch (e) {}
 }, 1000);
@@ -971,7 +1017,7 @@ setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } ca
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
 /* v77: dragging the floating window down must not start the APK's pull-to-refresh */
 document.addEventListener("touchstart", e => {
-  if (!e.target.closest || !e.target.closest("#call-ui.cl-min")) return;
+  if (!e.target.closest || !e.target.closest("#call-ui.cl-fl")) return;
   setTimeout(() => { try { window.CircleNative.setTop(false); } catch (x) {} }, 0);
 }, { passive: true, capture: true });
 
