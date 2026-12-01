@@ -434,6 +434,16 @@ jobs:
               }
             }
 
+            /* PiP window opened / closed: tell the web page so it can show the call screen filling the small window */
+            @Override
+            public void onPictureInPictureModeChanged(boolean isInPip, android.content.res.Configuration cfg) {
+              super.onPictureInPictureModeChanged(isInPip, cfg);
+              try {
+                final String js = "window.circlePip && window.circlePip(" + isInPip + ")";
+                getBridge().getWebView().evaluateJavascript(js, null);
+              } catch (Exception e) {}
+            }
+
             @Override
             public void onStop() {
               super.onStop();
