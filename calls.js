@@ -504,6 +504,7 @@ function ongoingOff(){
 async function endCall(why, fromRemote){
   const c = call; if (!c || c.ended) return;
   c.ended = true;
+  clSmallPos = null;
   const was = c.state;
   callStarting = false;
   if (!fromRemote){
@@ -815,6 +816,7 @@ window.circleMuteRing = muteRingOnly;
 /* APK: MainActivity.onPictureInPictureModeChanged calls window.circlePip(true/false) */
 window.circlePip = function(on){
   document.documentElement.classList.toggle("cl-pipmode", !!on);
+  { const cu = document.getElementById("call-ui"); if (cu){ if (on) clResetSmall(cu); else setTimeout(() => clApplySmall(cu), 0); } }
   if (!on && call && callMini){ const ui = document.getElementById("call-ui"); if (ui) floatOn(ui); }
   if (!on && call && call.backOut){ call.backOut = false; setTimeout(() => { if (call && !call.ended) callExpand(); }, 150); }
 };
@@ -923,6 +925,7 @@ function clFloatDrag(ui){
   ui.addEventListener("pointercancel", () => { sx = null; });
 }
 function floatOn(ui){
+  if (typeof clResetSmall === "function") clResetSmall(ui);
   ui.classList.add("cl-fl");
   ui.classList.remove("cl-swap", "cl-idle", "cl-min");
   if (!ui.querySelector(".cl-fbtns")){
@@ -956,6 +959,7 @@ function callExpand(){
     const b = ui.querySelector(".cl-fbtns"); if (b) b.remove();
   }
   clearTimeout(flT);
+  if (ui) setTimeout(() => clApplySmall(ui), 0);
   callMini = false; backStage = 0;
   const m = document.getElementById("call-mini"); if (m) m.remove();
   clGuard(); /* v77: full screen again, so the next back must shrink it again */
@@ -1067,3 +1071,62 @@ document.addEventListener("touchstart", e => {
     return appBack ? appBack() : false;
   };
 })();
+
+/* v82: native "End call" button (notification bar / PiP popup) ends the call */
+window.circleEndCall = function(){
+  if (!call || call.ended) return;
+  if (call.state === "incoming") endCall("decline"); else hangUp();
+};
+
+/* v82: the small video box on the call screen can be dragged anywhere.
+   A drag never counts as a tap, so it does not swap the two videos by mistake. */
+let clSmallPos = null, clDragMoved = 0, clDrag = null;
+function clSmallEl(ui){ return ui.querySelector(ui.classList.contains("cl-swap") ? "#cl-rv" : "#cl-lv"); }
+function clResetSmall(ui){
+  ["#cl-rv", "#cl-lv"].forEach(q => { const v = ui.querySelector(q); if (v){ v.style.left = v.style.top = v.style.right = v.style.bottom = ""; v.style.touchAction = ""; } });
+}
+function clApplySmall(ui){
+  if (!ui || ui.classList.contains("cl-fl") || document.documentElement.classList.contains("cl-pipmode")) return;
+  const small = clSmallEl(ui);
+  const rv = ui.querySelector("#cl-rv"), lv = ui.querySelector("#cl-lv");
+  const other = small === rv ? lv : rv;
+  if (other){ other.style.left = other.style.top = other.style.right = other.style.bottom = ""; other.style.touchAction = ""; }
+  if (!small) return;
+  small.style.touchAction = "none";
+  if (!clSmallPos) return;
+  const w = small.offsetWidth || 96, h = small.offsetHeight || 136;
+  clSmallPos.l = Math.max(0, Math.min(innerWidth - w, clSmallPos.l));
+  clSmallPos.t = Math.max(0, Math.min(innerHeight - h, clSmallPos.t));
+  small.style.right = "auto"; small.style.bottom = "auto";
+  small.style.left = clSmallPos.l + "px"; small.style.top = clSmallPos.t + "px";
+}
+document.addEventListener("pointerdown", e => {
+  const ui = document.getElementById("call-ui");
+  if (!ui || !call || call.kind !== "video" || ui.classList.contains("cl-fl")) return;
+  if (document.documentElement.classList.contains("cl-pipmode")) return;
+  const small = clSmallEl(ui);
+  if (!small || e.target !== small) return;
+  clApplySmall(ui);
+  const r = small.getBoundingClientRect();
+  clDrag = { el: small, id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, mv: false };
+  try { small.setPointerCapture(e.pointerId); } catch (x) {}
+});
+document.addEventListener("pointermove", e => {
+  if (!clDrag || e.pointerId !== clDrag.id) return;
+  const dx = e.clientX - clDrag.sx, dy = e.clientY - clDrag.sy;
+  if (!clDrag.mv && Math.abs(dx) + Math.abs(dy) < 8) return;
+  clDrag.mv = true; clDragMoved = Date.now();
+  clSmallPos = { l: clDrag.ox + dx, t: clDrag.oy + dy };
+  clApplySmall(document.getElementById("call-ui"));
+  try { e.preventDefault(); } catch (x) {}
+}, { passive: false });
+const clDragEnd = e => { if (clDrag && e.pointerId === clDrag.id){ if (clDrag.mv) clDragMoved = Date.now(); clDrag = null; } };
+document.addEventListener("pointerup", clDragEnd);
+document.addEventListener("pointercancel", clDragEnd);
+/* swallow the click that follows a drag (it would swap the videos) */
+document.addEventListener("click", e => {
+  if (Date.now() - clDragMoved < 400){ e.stopPropagation(); e.preventDefault(); }
+}, true);
+/* after a tap-swap, put the position on whichever box is the small one now */
+document.addEventListener("click", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
+window.addEventListener("resize", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
