@@ -117,6 +117,7 @@ jobs:
           public class MainActivity extends BridgeActivity {
             private boolean backPatched = false;
             private volatile boolean atTop = true;
+            private volatile boolean inCall = false;
 
             private FrameLayout cover;
             private FrameLayout launchCover;
@@ -355,6 +356,28 @@ jobs:
                 public void openCallSetting(final String which) {
                   runOnUiThread(() -> CallHelper.openSetting(MainActivity.this, which));
                 }
+
+                /* call connected: keep the mic/camera alive in the background + show an ongoing-call notification */
+                @JavascriptInterface
+                public void callStart(final String name, final boolean video) {
+                  inCall = true;
+                  runOnUiThread(() -> {
+                    try {
+                      androidx.core.content.ContextCompat.startForegroundService(MainActivity.this,
+                          new android.content.Intent(MainActivity.this, CallService.class)
+                              .putExtra("name", name).putExtra("video", video));
+                    } catch (Exception e) {}
+                  });
+                }
+
+                /* call finished (hangup / decline / remote end / error) */
+                @JavascriptInterface
+                public void callEnd() {
+                  inCall = false;
+                  runOnUiThread(() -> {
+                    try { stopService(new android.content.Intent(MainActivity.this, CallService.class)); } catch (Exception e) {}
+                  });
+                }
               }, "CircleNative");
 
               if (!backPatched) {
@@ -397,6 +420,18 @@ jobs:
                 });
                 swipe.postDelayed(() -> swipe.setRefreshing(false), 1000);
               });
+            }
+
+            /* Home / app switch while in a call: shrink the call into a small Picture-in-Picture window */
+            @Override
+            public void onUserLeaveHint() {
+              super.onUserLeaveHint();
+              if (inCall && android.os.Build.VERSION.SDK_INT >= 26) {
+                try {
+                  enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                      .setAspectRatio(new android.util.Rational(9, 16)).build());
+                } catch (Exception e) {}
+              }
             }
 
             @Override
@@ -779,6 +814,56 @@ jobs:
                 }
               }
               if (!ok) tryStart(ctx, new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pu));
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/CallService.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.os.Build;
+          import android.os.IBinder;
+          import androidx.core.app.NotificationCompat;
+
+          /* keeps the mic (and camera) alive while the app is in the background, and shows an ongoing-call notification */
+          public class CallService extends Service {
+            @Override
+            public IBinder onBind(Intent i) { return null; }
+
+            @Override
+            public int onStartCommand(Intent i, int f, int s) {
+              String name = (i != null && i.getStringExtra("name") != null) ? i.getStringExtra("name") : "Circle";
+              boolean video = i != null && i.getBooleanExtra("video", false);
+              NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+              if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
+              }
+              Intent open = new Intent(this, MainActivity.class)
+                  .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+              int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+              PendingIntent pi = PendingIntent.getActivity(this, 21, open, pf);
+              Notification n = new NotificationCompat.Builder(this, "ongoing_call")
+                  .setSmallIcon(android.R.drawable.sym_action_call)
+                  .setContentTitle(name)
+                  .setContentText(video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return")
+                  .setOngoing(true)
+                  .setUsesChronometer(true)
+                  .setCategory(NotificationCompat.CATEGORY_CALL)
+                  .setContentIntent(pi)
+                  .build();
+              if (Build.VERSION.SDK_INT >= 30) {
+                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | (video ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA : 0);
+                startForeground(7002, n, t);
+              } else {
+                startForeground(7002, n);
+              }
+              return START_NOT_STICKY;
             }
           }
           JAVA
@@ -1348,6 +1433,20 @@ jobs:
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
           """
+
+          # --- background call support: Picture-in-Picture + foreground service ---
+          # the first "<activity" in the manifest is Capacitor's MainActivity (comps is not inserted yet)
+          s = s.replace("<activity", '<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"', 1)
+          comps += """
+              <service android:name=".CallService" android:exported="false"
+                  android:foregroundServiceType="microphone|camera" />
+          """
+          perms += """
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+          """
+
           s = s.replace("</application>", comps + "</application>", 1)
           s = s.replace("</manifest>", perms + "</manifest>", 1)
           open(p, "w").write(s)
