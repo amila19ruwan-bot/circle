@@ -148,12 +148,6 @@ jobs:
             }
 
             @Override
-            public void onStart() {
-              super.onStart();
-              cur = this;
-            }
-
-            @Override
             public void onDestroy() {
               super.onDestroy();
               if (cur == this) cur = null;
@@ -271,6 +265,7 @@ jobs:
             @Override
             public void onStart() {
               super.onStart();
+              cur = this;
               CallHelper.foreground = true;
               if (!CallHelper.getPendingAccept().isEmpty()) showCover();
               else if (!launchDone) showLaunchCover();
