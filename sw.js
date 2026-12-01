@@ -1,4 +1,4 @@
-const CACHE = "circle-v77";
+const CACHE = "circle-v78";
 const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 /* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
@@ -40,7 +40,7 @@ self.addEventListener("fetch", e => {
   }));
 });
 
-/* v30: Web Push. Shows a notification when a message or call arrives and the app is not open. */
+/* v30: Web Push. Shows a notification when a message arrives and the app is not open. Call web notifications are disabled. */
 self.addEventListener("push", e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) {}
@@ -48,6 +48,7 @@ self.addEventListener("push", e => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     if (wins.some(w => w.visibilityState === "visible")) return; /* app is on screen: in-app tone/ring handles it */
     const call = d.kind === "call";
+    if (call) return; /* call web notification එක පෙන්නන්න එපා */
     await self.registration.showNotification(d.title || "Circle", {
       body: d.body || "",
       tag: d.tag || "circle",
