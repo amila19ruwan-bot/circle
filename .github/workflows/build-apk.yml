@@ -352,6 +352,24 @@ jobs:
                   runOnUiThread(() -> moveTaskToBack(true));
                 }
 
+                /* back button pressed on the home feed during a call: shrink the call into the floating PiP window
+                   (like WhatsApp) instead of closing the app. Without PiP support just send the app to the background. */
+                @JavascriptInterface
+                public void enterPip() {
+                  runOnUiThread(() -> {
+                    try {
+                      if (inCall && android.os.Build.VERSION.SDK_INT >= 26) {
+                        enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                            .setAspectRatio(new android.util.Rational(9, 16)).build());
+                      } else {
+                        moveTaskToBack(true);
+                      }
+                    } catch (Exception e) {
+                      try { moveTaskToBack(true); } catch (Exception e2) {}
+                    }
+                  });
+                }
+
                 @JavascriptInterface
                 public void openCallSetting(final String which) {
                   runOnUiThread(() -> CallHelper.openSetting(MainActivity.this, which));
@@ -864,6 +882,8 @@ jobs:
                   .setContentText(video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return")
                   .setOngoing(true)
                   .setUsesChronometer(true)
+                  .setColor(0xFF2D6BFF)
+                  .setColorized(true)
                   .setCategory(NotificationCompat.CATEGORY_CALL)
                   .setContentIntent(pi)
                   .build();
