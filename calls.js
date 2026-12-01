@@ -459,6 +459,8 @@ function connected(){
   applySpk(); setTimeout(applySpk, 400); setTimeout(applySpk, 1500);
   try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
   ongoingOn(c);
+  /* APK: start the native foreground service (keeps mic/camera alive in background + ongoing notification) */
+  try { window.CircleNative && window.CircleNative.callStart && window.CircleNative.callStart(c.u ? c.u.name : "Call", c.kind === "video"); } catch (e) {}
   if (c.camOff) sendSig(c.peer, { type: "cam", callId: c.id, off: true }); /* camera was switched off before the call connected */
   if (c.tConn) soon("Connected in " + Math.round((Date.now() - c.tConn) / 1000) + "s · cands " + (c.cands ? c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay : "?") + " · turn " + (turnOkFlag ? "ok" : "FAILED"));
 }
@@ -522,6 +524,8 @@ async function endCall(why, fromRemote){
   stopStream(c.stream);
   wakeOff();
   ongoingOff();
+  /* APK: stop the native foreground service (every way a call can end passes through here) */
+  try { window.CircleNative && window.CircleNative.callEnd && window.CircleNative.callEnd(); } catch (e) {}
   const ui = document.getElementById("call-ui"); if (ui) ui.remove();
   const mini = document.getElementById("call-mini"); if (mini) mini.remove();
   callMini = false;
