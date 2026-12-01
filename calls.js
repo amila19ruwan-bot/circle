@@ -71,6 +71,7 @@ const CL_CSS = `
 #call-ui video{background:#000}
 #call-ui .cl-rv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #call-ui .cl-lv{position:absolute;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);width:96px;height:136px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3;transform:scaleX(-1)}
+#call-ui .cl-poff{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1747D9,#4A35D8 60%,#2a1a7a)}
 #call-ui .cl-mid{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px;text-shadow:0 1px 8px rgba(0,0,0,.35)}
 #call-ui .cl-mid .av{width:128px;height:128px;border-radius:50%;object-fit:cover;font-size:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;box-shadow:0 0 0 6px rgba(255,255,255,.18)}
 #call-ui .cl-name{font-size:26px;font-weight:700}
@@ -131,12 +132,16 @@ async function startCall(kind){
   setSt("Starting…");
   const dropStart = () => { callStarting = false; if (call === c0){ const ui0 = document.getElementById("call-ui"); if (ui0) ui0.remove(); call = null; } };
   try {
-    const [{ data: u }, stream] = await Promise.all([
-      sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle(),
-      getMedia(kind)
+    /* v75: the profile query no longer holds the call back: after 2.5s we go on with what we already have */
+    const profP = Promise.race([
+      Promise.resolve(sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle()).then(r => ({ u: r && r.data, err: r && r.error }), () => ({ u: null, err: true })),
+      new Promise(res => setTimeout(() => res({ timeout: true }), 2500))
     ]);
+    const [pr, stream] = await Promise.all([profP, getMedia(kind)]);
     if (call !== c0){ stopStream(stream); callStarting = false; return; } /* hung up while starting */
-    if (!u){ stopStream(stream); dropStart(); return soon("Person not found"); }
+    let u = pr && pr.u;
+    if (!u && pr && !pr.timeout && !pr.err){ stopStream(stream); dropStart(); return soon("Person not found"); }
+    if (!u) u = c0.u; /* timeout or query error: keep the cached / placeholder profile */
     c0.u = u; c0.stream = stream; c0.state = "calling";
     callStarting = false;
     drawCall();
@@ -144,10 +149,15 @@ async function startCall(kind){
     ringLoop("out");
     call.ringT = setTimeout(() => { if (call && call.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
     sendSig(peer, { type: "ring", callId: call.id, kind });
-    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).then(ok => {
-      /* the call push went out, so the other phone is being rung: say so instead of "offline" */
-      if (ok && call && call.id === c0.id && call.state === "calling") setSt("Ringing…");
-    });
+    /* v75: the push only means the phone is being woken up: it still says "Calling…". "Ringing…" appears only when the other side really answers with a "ringing" signal */
+    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {});
+    /* if the profile was slow, fill in the real name when it arrives */
+    if (pr && pr.timeout) profP.then(() => {}).catch(() => {});
+    if (pr && pr.timeout){
+      Promise.resolve(sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle()).then(r => {
+        if (r && r.data && call && call.id === c0.id){ call.u = r.data; const nm = document.querySelector("#call-ui .cl-name"); if (nm) nm.textContent = r.data.name; }
+      }, () => {});
+    }
     /* keep ringing while the other phone wakes up and opens the app from the notification */
     const cid = call.id;
     const reI = setInterval(() => {
@@ -179,14 +189,17 @@ async function onSig(p){
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
     try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
+    if (endedCalls.has(p.callId)) return; /* the caller already cancelled */
     if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
-    const [{ data: u }, { data: f }] = await Promise.all([
+    const [{ data: u }, { data: f }, { data: cx }] = await Promise.all([
       sb.from("profiles").select("id,name,avatar_url").eq("id", p.from).maybeSingle(),
       sb.from("friendships").select("id").eq("status", "accepted")
-        .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle()
+        .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle(),
+      sb.from("call_cancels").select("call_id").eq("call_id", p.callId).maybeSingle()
     ]);
     if (!u || !f || call) return;
+    if (cx) return; /* v75: a cancel row already exists: the caller hung up before we even showed the screen */
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
     try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
@@ -222,6 +235,7 @@ async function onSig(p){
     catch (e) { console.warn("answer", e); if (call && call.pc && call.pc.signalingState === "stable") return; call.failWhy = "setRemote: " + (e && e.message); endCall("failed"); }
   }
   else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.rc = (call.rc || 0) + 1; call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
+  else if (p.type === "cam"){ call.peerCamOff = !!p.off; paintPeerCam(); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
   else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
   else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
@@ -336,11 +350,35 @@ async function beginCaller(){
     sendSig(c.peer, { type: "offer", callId: c.id, sdp: sdpOf(pc, offer) });
   } catch (e) { console.warn("beginCaller", e); c.failWhy = "offer: " + (e && e.message); endCall("failed"); }
 }
+/* v75: stop every kind of ringing at once (in-app tone AND the phone's own ringtone), whatever started it */
+function killRing(){
+  stopRing();
+  try { const N = window.CircleNative; if (N && N.stopRingtone) N.stopRingtone(); } catch (e) {}
+}
+/* v75: is this incoming call already cancelled? (memory first, then the database, max 700ms) */
+async function callCancelled(c){
+  if (!c) return false;
+  if (endedCalls.has(c.id)) return true;
+  try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(c.id)) return true; } catch (e) {}
+  try {
+    const r = await Promise.race([
+      Promise.resolve(sb.from("call_cancels").select("call_id").eq("call_id", c.id).maybeSingle()).then(x => !!(x && x.data), () => false),
+      new Promise(res => setTimeout(() => res(false), 700))
+    ]);
+    return r;
+  } catch (e) { return false; }
+}
 async function acceptCall(){
   const c = call; if (!c || c.state !== "incoming" || c.accepting) return;
   c.accepting = true;
-  stopRing(); clearTimeout(c.ringT);
+  killRing(); clearTimeout(c.ringT); /* v75: ring stops the instant Answer is pressed */
   setSt("Connecting…");
+  /* v75: a call that was cut while the phone was locked must not be answered after unlocking */
+  if (await callCancelled(c)){
+    if (call === c){ soon("Call was cancelled"); endCall("remote", true); }
+    return;
+  }
+  if (call !== c) return;
   const mediaP = getMedia(c.kind); /* microphone / camera open while the caller is already being told */
   sendSig(c.peer, { type: "accept", callId: c.id });
   try {
@@ -399,12 +437,35 @@ function connected(){
   /* the browser engine resets the audio route when the call audio starts, so set the chosen output again */
   applySpk(); setTimeout(applySpk, 400); setTimeout(applySpk, 1500);
   try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+  ongoingOn(c);
+  if (c.camOff) sendSig(c.peer, { type: "cam", callId: c.id, off: true }); /* camera was switched off before the call connected */
   if (c.tConn) soon("Connected in " + Math.round((Date.now() - c.tConn) / 1000) + "s · cands " + (c.cands ? c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay : "?") + " · turn " + (turnOkFlag ? "ok" : "FAILED"));
 }
 function paintTime(){
   if (!call || !call.t0) return;
   const s = Math.floor((Date.now() - call.t0) / 1000);
   setSt(String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"));
+}
+
+/* ---------- v75: ongoing-call notification (shown while the call is connected) ---------- */
+function ongoingOn(c){
+  try {
+    const N = window.CircleNative;
+    if (N && N.showOngoingCall){ N.showOngoingCall(c.u ? c.u.name : "Call", c.kind); return; }
+  } catch (e) {}
+  try {
+    if (!("Notification" in window) || Notification.permission !== "granted" || !navigator.serviceWorker) return;
+    navigator.serviceWorker.ready.then(reg => reg.showNotification(c.u ? c.u.name : "Call", {
+      body: c.kind === "video" ? "Ongoing video call · tap to return" : "Ongoing voice call · tap to return",
+      tag: "circle-ongoing-call", renotify: false, silent: true, requireInteraction: true, icon: "icon-192.png"
+    })).catch(() => {});
+  } catch (e) {}
+}
+function ongoingOff(){
+  try { const N = window.CircleNative; if (N && N.hideOngoingCall) N.hideOngoingCall(); } catch (e) {}
+  try {
+    if (navigator.serviceWorker) navigator.serviceWorker.ready.then(reg => reg.getNotifications({ tag: "circle-ongoing-call" }).then(l => l.forEach(n => n.close()))).catch(() => {});
+  } catch (e) {}
 }
 
 /* ---------- ending ---------- */
@@ -439,8 +500,13 @@ async function endCall(why, fromRemote){
   try { c.pc && c.pc.close(); } catch (e) {}
   stopStream(c.stream);
   wakeOff();
+  ongoingOff();
   const ui = document.getElementById("call-ui"); if (ui) ui.remove();
   call = null;
+  /* v75: remove the extra history entry this call added, so calls do not pile up back-button steps */
+  try {
+    if (c.guarded && history.state && history.state.callguard){ popIgnore = true; history.back(); setTimeout(() => { popIgnore = false; }, 600); }
+  } catch (e) {}
   /* calls made or received both move that chat to the top of the Messages list */
   try { touchRecent(c.peer); if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
 }
@@ -458,9 +524,19 @@ function toggleCam(){
   call.camOff = !call.camOff;
   call.stream.getVideoTracks().forEach(t => t.enabled = !call.camOff);
   const b = document.getElementById("cl-cam"); if (b){ b.classList.toggle("off", call.camOff); b.innerHTML = call.camOff ? CALL_IC.camOff : CALL_IC.cam; }
+  /* v75: camera off hides your own small box, camera on shows it again */
+  const lv = document.getElementById("cl-lv"); if (lv) lv.classList.toggle("hidden", call.camOff);
+  /* tell the other side, so they show your picture instead of a black screen */
+  if (call.state === "connected" || call.state === "connecting") sendSig(call.peer, { type: "cam", callId: call.id, off: call.camOff });
+}
+/* v75: the other person switched their camera off: show their picture over the black video */
+function paintPeerCam(){
+  const p = document.getElementById("cl-poff");
+  if (p) p.classList.toggle("hidden", !(call && call.peerCamOff));
 }
 async function flipCam(){
-  const c = call; if (!c || c.kind !== "video" || !c.stream) return;
+  const c = call; if (!c || c.kind !== "video" || !c.stream || c.flipping) return;
+  c.flipping = true;
   try {
     const ns = await getMedia("video", c.front ? "environment" : "user");
     const nt = ns.getVideoTracks()[0];
@@ -475,6 +551,7 @@ async function flipCam(){
     if (lv){ lv.srcObject = c.stream; lv.style.transform = c.front ? "scaleX(-1)" : "none"; }
     ns.getAudioTracks().forEach(t => t.stop());
   } catch (e) { soon("Could not switch camera"); }
+  c.flipping = false;
 }
 
 
@@ -509,7 +586,8 @@ function drawCall(){
   const incoming = c.state === "incoming";
   ui.innerHTML =
     `<video id="cl-rv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-rv ${c.kind === "video" ? "hidden" : ""}" ${c.kind === "video" ? "" : 'style="opacity:0;pointer-events:none"'} autoplay playsinline></video>` +
-    (c.kind === "video" ? `<video id="cl-lv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-lv ${incoming || !c.stream ? "hidden" : ""}" autoplay playsinline muted></video>` : "") +
+    (c.kind === "video" ? `<div id="cl-poff" class="cl-poff ${c.peerCamOff ? "" : "hidden"}">${avatar(c.u.name, "xl", c.u.avatar_url)}</div>` : "") +
+    (c.kind === "video" ? `<video id="cl-lv" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" class="cl-lv ${incoming || !c.stream || c.camOff ? "hidden" : ""}" autoplay playsinline muted></video>` : "") +
     `<div class="cl-mid">${avatar(c.u.name, "xl", c.u.avatar_url)}<div class="cl-name">${esc(c.u.name)}</div><div class="cl-st" id="cl-st">${incoming ? (c.kind === "video" ? "Incoming video call…" : "Incoming voice call…") : ""}</div></div>` +
     `<div class="cl-btns" id="cl-btns"></div>`;
   document.body.appendChild(ui);
@@ -577,17 +655,26 @@ async function clStats(){
   if (!c || !c.pc || c.state !== "connected") return;
   let rep;
   try { rep = await c.pc.getStats(); } catch (e) { return; }
-  let rtt = null, loss = 0, avail = null;
+  let rtt = null, loss = 0, avail = null, pk = null;
   rep.forEach(r => {
     if (r.type === "remote-inbound-rtp"){
       if (r.fractionLost != null) loss = Math.max(loss, r.fractionLost);
       if (r.roundTripTime != null) rtt = Math.max(rtt || 0, r.roundTripTime * 1000);
+    }
+    else if (r.type === "inbound-rtp" && (r.kind === "audio" || r.mediaType === "audio")){
+      if (r.packetsReceived != null) pk = r.packetsReceived;
     }
     else if (r.type === "candidate-pair" && r.nominated){
       if (rtt == null && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime * 1000;
       if (r.availableOutgoingBitrate) avail = r.availableOutgoingBitrate;
     }
   });
+  /* v75: no audio packets arriving for ~15s (5 checks x 3s) = the other side is gone: end the call by itself */
+  if (pk != null){
+    if (c.lastPk != null && pk <= c.lastPk) c.noPk = (c.noPk || 0) + 1; else c.noPk = 0;
+    c.lastPk = pk;
+    if (c.noPk >= 5){ c.failWhy = "no packets"; return endCall("lost"); }
+  }
   /* adaptive quality: video calls in Auto mode only */
   if (c.kind !== "video" || vq !== "auto") return;
   c.autoTier = c.autoTier || "medium";
@@ -640,7 +727,7 @@ function paintBtns(){
 
 function setSt(t){
   const el = document.getElementById("cl-st"); if (el) el.textContent = t;
-  if (call && call.state === "connecting"){ const b = document.getElementById("cl-btns"); if (b && !document.getElementById("cl-mute")) paintBtns(); const lv = document.getElementById("cl-lv"); if (lv){ lv.classList.remove("hidden"); if (call.stream && lv.srcObject !== call.stream){ lv.srcObject = call.stream; lv.play().catch(() => {}); } } }
+  if (call && call.state === "connecting"){ const b = document.getElementById("cl-btns"); if (b && !document.getElementById("cl-mute")) paintBtns(); const lv = document.getElementById("cl-lv"); if (lv){ if (!call.camOff) lv.classList.remove("hidden"); if (call.stream && lv.srcObject !== call.stream){ lv.srcObject = call.stream; lv.play().catch(() => {}); } } }
 }
 
 /* ---------- ring sound + screen lock ---------- */
@@ -667,10 +754,33 @@ function stopRing(){
   if (call.ringI){ clearInterval(call.ringI); call.ringI = null; }
   if (call.natRing){ call.natRing = false; try { window.CircleNative.stopRingtone(); } catch (e) {} }
 }
+/* v75: volume key pressed while a call is ringing: silence the ring only (volume level stays as it is) */
+function muteRingOnly(){
+  if (!call || call.state !== "incoming" || call.ringMuted) return;
+  call.ringMuted = true;
+  try { const N = window.CircleNative; if (N && N.muteRingtone) N.muteRingtone(); else if (N && N.stopRingtone) N.stopRingtone(); } catch (e) {}
+  if (call.ringI){ clearInterval(call.ringI); call.ringI = null; } /* in-app beep too */
+  try { navigator.vibrate && navigator.vibrate(0); } catch (e) {}
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "AudioVolumeDown" || e.key === "AudioVolumeUp" || e.keyCode === 174 || e.keyCode === 175){
+    if (call && call.state === "incoming"){ muteRingOnly(); try { e.preventDefault(); } catch (x) {} }
+  }
+}, true);
+/* the native app can call this from its volume-key handler: window.circleMuteRing() */
+window.circleMuteRing = muteRingOnly;
 let wl = null;
 async function wakeOn(){ try { if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen"); } catch (e) {} }
 function wakeOff(){ try { wl && wl.release(); } catch (e) {} wl = null; }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && call && call.state !== "incoming") wakeOn(); });
+/* v75: coming back to the app (for example after unlocking) while a call is "incoming": if the caller already hung up, close it now */
+async function recheckIncoming(){
+  const c = call;
+  if (!c || c.state !== "incoming" || c.accepting) return;
+  if (await callCancelled(c) && call === c && c.state === "incoming") endCall("remote", true);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recheckIncoming(); });
+window.addEventListener("focus", recheckIncoming);
 
 /* start listening as soon as the user is logged in */
 setInterval(() => { try { if (typeof me !== "undefined" && me && !callCh) callsInit(); } catch (e) {} }, 250);
@@ -694,6 +804,20 @@ document.addEventListener("click", e => {
   const small = ui.classList.contains("cl-swap") ? "#cl-rv" : "#cl-lv";
   if (e.target.closest && e.target.closest(small)) ui.classList.toggle("cl-swap");
 });
+/* v75: double tap on an empty part of the call screen switches the front / back camera.
+   Buttons, the small video box and the top bar are ignored, so they never trigger it. */
+let clLastTap = 0, clLastX = 0, clLastY = 0;
+document.addEventListener("pointerup", e => {
+  if (!call || call.kind !== "video" || call.state !== "connected") return;
+  const t = e.target;
+  if (!t || !t.closest || !t.closest("#call-ui")) return;
+  if (t.closest("button, .cl-btns, .cl-w, #cl-lv, #call-mini")) { clLastTap = 0; return; }
+  const now = Date.now();
+  if (now - clLastTap < 320 && Math.abs(e.clientX - clLastX) < 60 && Math.abs(e.clientY - clLastY) < 60){
+    clLastTap = 0;
+    flipCam();
+  } else { clLastTap = now; clLastX = e.clientX; clLastY = e.clientY; }
+}, true);
 
 /* phones (Android Chrome) do not support screen capture, so hide that button there */
 const CALL_IS_PHONE = /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -704,7 +828,7 @@ function msgFromCall(){
 }
 
 /* ---------- back button during a call: keep the call alive as a top bar ---------- */
-let callMini = false;
+let callMini = false, popIgnore = false;
 function callMinimize(){
   const ui = document.getElementById("call-ui");
   if (!call || !ui) return;
@@ -731,6 +855,7 @@ function callExpand(){
 /* back order while a call is in the top bar: 1st back = top bar, 2nd back = Messages list, 3rd back = home feed */
 let backStage = 0;
 window.addEventListener("popstate", () => {
+  if (popIgnore){ popIgnore = false; return; } /* v75: this is our own cleanup step after a call ended */
   if (!call) return;
   if (!callMini){ backStage = 0; callMinimize(); return; } /* first back: call becomes a top bar */
   backStage++;
@@ -746,7 +871,9 @@ setInterval(() => {
   if (!call){ if (document.getElementById("call-mini")) callExpand(); return; }
   if (!call.guarded){
     call.guarded = true;
-    history.pushState(Object.assign({}, history.state, { callguard: true }), "");
+    /* v75: add the guard entry only once; if one is already on top, reuse it instead of stacking another */
+    if (!(history.state && history.state.callguard)) history.pushState(Object.assign({}, history.state, { callguard: true }), "");
+    else call.guarded = false; /* nothing was added by this call, so nothing to remove at the end */
   }
   applyVq();
   const m = document.getElementById("call-mini");
@@ -762,12 +889,19 @@ function callPip(){
   v.requestPictureInPicture().catch(() => soon("Could not open the floating window"));
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && call && call.kind === "video" && call.state === "connected") callPip();
+  if (document.hidden && call && call.kind === "video" && call.state === "connected" && !document.pictureInPictureElement) callPip();
 });
 /* let Chrome open the floating window on its own when the user leaves the app (no button) */
 setInterval(() => {
   const v = document.getElementById("cl-rv");
   if (v && call && call.kind === "video" && "autoPictureInPicture" in v) v.autoPictureInPicture = true;
+  /* v75: Chrome on Android opens the floating window by itself when the page registers this action while a video call is playing */
+  try {
+    if (call && call.kind === "video" && call.state === "connected" && navigator.mediaSession && !call.pipReg){
+      call.pipReg = true;
+      navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { if (!document.pictureInPictureElement) callPip(); });
+    }
+  } catch (e) {}
 }, 1000);
 
 /* ---------- v73: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
