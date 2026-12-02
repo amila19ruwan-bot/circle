@@ -1,7 +1,8 @@
 /* Circle helpers. Parts 1-4 only run inside the Android APK; part 0 (call screen look) runs everywhere.
    1) Back button: remembers in-app page changes so Android Back goes to the previous page.
    2) Pull-to-refresh: tells the APK whether the scrolled area is at its top.
-   3) Push: gets the Firebase (FCM) token and saves it in Supabase. */
+   3) Push: gets the Firebase (FCM) token and saves it in Supabase.
+   7) Self-view box can be dragged anywhere on the call screen (this page only). */
 
 /* ---------- 0: call screen look (web app + APK) and "caller cancelled" push ---------- */
 (function () {
@@ -479,4 +480,64 @@
   }
   setTimeout(check, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(check, 1500); });
+})();
+
+/* ---------- 7: self-view box can be dragged anywhere on the call screen (this page only) ---------- */
+(function () {
+  let drag = null;
+  let saved = null;               /* {x, y} remembered for the current call only */
+
+  function ui() { return document.getElementById("call-ui"); }
+  function selfBox() { const u = ui(); return u ? u.querySelector(".cl-lv") : null; }
+  function connected(u) { return !!(u && u.classList.contains("cl-on")); }
+
+  function place(el, x, y) {
+    const u = ui();
+    if (!u) return;
+    const W = u.clientWidth, H = u.clientHeight;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    x = Math.max(4, Math.min(x, W - w - 4));
+    y = Math.max(4, Math.min(y, H - h - 4));
+    el.style.position = "absolute";
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.margin = "0";
+    el.style.touchAction = "none";
+    el.style.zIndex = "6";
+  }
+
+  document.addEventListener("pointerdown", function (e) {
+    const u = ui();
+    const el = e.target && e.target.closest ? e.target.closest("#call-ui .cl-lv") : null;
+    if (!el || !connected(u)) return;
+    /* tell the APK "not at top", so the pull-to-refresh does not start while the box is dragged */
+    try { if (window.CircleNative && window.CircleNative.setTop) window.CircleNative.setTop(false); } catch (x) {}
+    const r = el.getBoundingClientRect();
+    const ur = u.getBoundingClientRect();
+    drag = { el: el, dx: e.clientX - r.left, dy: e.clientY - r.top, ux: ur.left, uy: ur.top };
+    try { el.setPointerCapture(e.pointerId); } catch (x) {}
+    e.preventDefault();
+  }, { passive: false });
+
+  document.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    const x = e.clientX - drag.dx - drag.ux;
+    const y = e.clientY - drag.dy - drag.uy;
+    place(drag.el, x, y);
+    saved = { x: parseFloat(drag.el.style.left), y: parseFloat(drag.el.style.top) };
+  });
+
+  function endDrag() { drag = null; }
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+
+  /* keep the box where the user left it while the call is connected; forget it when the call ends */
+  setInterval(function () {
+    const u = ui(), el = selfBox();
+    if (!u || !el) return;
+    if (!connected(u)) { saved = null; return; }
+    if (saved && !drag) place(el, saved.x, saved.y);
+  }, 300);
 })();
