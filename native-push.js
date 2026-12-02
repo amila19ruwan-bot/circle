@@ -390,3 +390,93 @@
   }, 60);
   setTimeout(function () { clearInterval(t); ready(); }, 5000);
 })();
+
+/* ---------- v16: eye button on every password box (web app + APK) ---------- */
+(function () {
+  const OPEN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const SHUT = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg>';
+  const eyes = [];
+  function place(e) {
+    const inp = e.inp, b = e.btn;
+    if (!document.body.contains(inp)) { b.remove(); return false; }
+    if (!inp.offsetParent || inp.offsetWidth === 0) { b.style.display = "none"; return true; }
+    b.style.display = "flex";
+    b.style.top = Math.round(inp.offsetTop + (inp.offsetHeight - 36) / 2) + "px";
+    b.style.left = Math.round(inp.offsetLeft + inp.offsetWidth - 42) + "px";
+    return true;
+  }
+  function wire(inp) {
+    if (inp.dataset.eye) return;
+    const par = inp.parentElement;
+    if (!par) return;
+    inp.dataset.eye = "1";
+    if (getComputedStyle(par).position === "static") par.style.position = "relative";
+    inp.style.paddingRight = "46px";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-label", "Show or hide password");
+    b.style.cssText = "position:absolute;width:36px;height:36px;display:flex;align-items:center;justify-content:center;padding:0;margin:0;border:0;background:transparent;color:#8a90a8;cursor:pointer;z-index:5;-webkit-tap-highlight-color:transparent";
+    b.innerHTML = OPEN;
+    b.addEventListener("mousedown", ev => ev.preventDefault());
+    b.addEventListener("click", () => {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.innerHTML = show ? SHUT : OPEN;
+      try { inp.focus(); const n = inp.value.length; inp.setSelectionRange(n, n); } catch (x) {}
+    });
+    par.appendChild(b);
+    const e = { inp, btn: b };
+    eyes.push(e);
+    place(e);
+  }
+  function scan() { document.querySelectorAll('input[type="password"]').forEach(wire); }
+  function sync() {
+    for (let i = eyes.length - 1; i >= 0; i--) if (!place(eyes[i])) eyes.splice(i, 1);
+  }
+  scan();
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(sync, 400);
+  window.addEventListener("resize", sync);
+})();
+
+/* ---------- v16: APK update prompt (checks the newest GitHub release) ---------- */
+(function () {
+  const REPO = "amila19ruwan-bot/circle";
+  let lastCheck = 0;
+  function banner(latest, url) {
+    const N = window.CircleNative;
+    if (document.getElementById("upd-bar")) return;
+    const d = document.createElement("div");
+    d.id = "upd-bar";
+    d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
+    d.innerHTML = '<span style="flex:1">A new version of Circle is available</span>' +
+      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
+      '<button id="upd-no" style="border:0;background:transparent;color:#fff;opacity:.8;font:500 14px system-ui,sans-serif;padding:9px 6px">Later</button>';
+    document.body.appendChild(d);
+    document.getElementById("upd-go").onclick = () => { try { N.openUrl(url); } catch (e) {} d.remove(); };
+    document.getElementById("upd-no").onclick = () => { try { localStorage.setItem("circle-upd-skip", String(latest)); } catch (e) {} d.remove(); };
+  }
+  async function check() {
+    const N = window.CircleNative;
+    if (!N || !N.getVersionCode || !N.openUrl) return;
+    if (Date.now() - lastCheck < 3600000) return;
+    lastCheck = Date.now();
+    try {
+      const cur = Number(N.getVersionCode());
+      if (!cur) return;
+      const r = await fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+      if (!r.ok) return;
+      const j = await r.json();
+      const m = /^apk-(\d+)$/.exec(j.tag_name || "");
+      if (!m) return;
+      const latest = Number(m[1]);
+      if (latest <= cur) return;
+      let skip = ""; try { skip = localStorage.getItem("circle-upd-skip") || ""; } catch (e) {}
+      if (skip === String(latest)) return;
+      const a = (j.assets || []).find(x => /\.apk$/i.test(x.name || ""));
+      banner(latest, a ? a.browser_download_url : "https://github.com/" + REPO + "/releases/latest/download/Circle.apk");
+    } catch (e) {}
+  }
+  setTimeout(check, 4000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(check, 1500); });
+})();
