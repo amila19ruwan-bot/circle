@@ -160,32 +160,27 @@ async function startCall(kind){
   setSt("Starting…");
   const dropStart = () => { callStarting = false; if (call === c0){ const ui0 = document.getElementById("call-ui"); if (ui0) ui0.remove(); call = null; } };
   try {
-    /* v75: the profile query no longer holds the call back: after 2.5s we go on with what we already have */
-    const profP = Promise.race([
-      Promise.resolve(sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle()).then(r => ({ u: r && r.data, err: r && r.error }), () => ({ u: null, err: true })),
-      new Promise(res => setTimeout(() => res({ timeout: true }), 2500))
-    ]);
-    const [pr, stream] = await Promise.all([profP, getMedia(kind)]);
-    if (call !== c0){ stopStream(stream); callStarting = false; return; } /* hung up while starting */
-    let u = pr && pr.u;
-    if (!u && pr && !pr.timeout && !pr.err){ stopStream(stream); dropStart(); return soon("Person not found"); }
-    if (!u) u = c0.u; /* timeout or query error: keep the cached / placeholder profile */
-    c0.u = u; c0.stream = stream; c0.state = "calling";
+    /* ring at once: the other phone is told now, not after the camera/mic and the profile are ready */
+    c0.state = "calling";
     callStarting = false;
-    drawCall();
     setSt("Calling…");
     ringLoop("out");
-    call.ringT = setTimeout(() => { if (call && call.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
-    sendSig(peer, { type: "ring", callId: call.id, kind });
+    c0.ringT = setTimeout(() => { if (call === c0 && c0.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
+    sendSig(peer, { type: "ring", callId: c0.id, kind });
     /* v75: the push only means the phone is being woken up: it still says "Calling…". "Ringing…" appears only when the other side really answers with a "ringing" signal */
-    pushNotify(peer, { kind: "call", callId: call.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {});
-    /* if the profile was slow, fill in the real name when it arrives */
-    if (pr && pr.timeout) profP.then(() => {}).catch(() => {});
-    if (pr && pr.timeout){
-      Promise.resolve(sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle()).then(r => {
-        if (r && r.data && call && call.id === c0.id){ call.u = r.data; const nm = document.querySelector("#call-ui .cl-name"); if (nm) nm.textContent = r.data.name; }
-      }, () => {});
-    }
+    pushNotify(peer, { kind: "call", callId: c0.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {});
+    /* the real name fills in when the profile arrives (placeholder until then) */
+    Promise.resolve(sb.from("profiles").select("id,name,avatar_url").eq("id", peer).maybeSingle()).then(r => {
+      if (r && r.data && call === c0){ c0.u = r.data; const nm = document.querySelector("#call-ui .cl-name"); if (nm) nm.textContent = r.data.name; }
+    }, () => {});
+    /* camera / mic open while the other phone rings; prepOffer and beginCaller wait for this */
+    c0.streamP = getMedia(kind).then(stream => {
+      if (call !== c0){ stopStream(stream); return; }
+      c0.stream = stream;
+    });
+    await c0.streamP;
+    if (call !== c0) return; /* hung up while starting */
+    drawCall();
     /* keep ringing while the other phone wakes up and opens the app from the notification */
     const cid = call.id;
     const reI = setInterval(() => {
@@ -195,7 +190,10 @@ async function startCall(kind){
     }, 1000);
     wakeOn();
   } catch (e) {
-    dropStart();
+    /* the ring has already gone out, so cancel it properly (the other phone stops ringing) */
+    if (call === c0 && c0.state === "calling") endCall("failed");
+    else dropStart();
+    callStarting = false;
     soon(kind === "video" ? "Allow camera and microphone to call" : "Allow microphone to call");
   }
 }
@@ -340,7 +338,9 @@ async function prepOffer(){
   const c = call; if (!c || c.pc) return;
   try {
     await ensureIce();
+    if (c.streamP) await c.streamP; /* camera/mic must be open before the offer */
     if (call !== c || c.pc) return;
+    if (!c.stream){ c.pre = false; return; } /* no stream yet: beginCaller makes the offer after Accept */
     const pc = makePc();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -369,6 +369,7 @@ async function beginCaller(){
   }
   try {
     if (c.pc){ try { c.pc.close(); } catch (e) {} c.pc = null; }
+    if (c.streamP) await c.streamP;
     await ensureIce();
     if (call !== c) return;
     const pc = makePc();
