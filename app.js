@@ -132,7 +132,7 @@ async function forgotPass(){
   const email = $("a-email").value.trim();
   if (!email) return say("Type your email above first, then tap Forgot password.");
   say("Please wait…", true);
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" });
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" });
   if (error) return say(error.message);
   say("Done. Check your email for the reset link.", true);
 }
@@ -404,7 +404,7 @@ function toggleSave(id){
 }
 async function sharePost(id){
   const p = feed.find(x => x.id === id); if (!p) return;
-  const data = { title: "Circle", text: (p.body || "A photo on Circle").slice(0, 200), url: location.origin + "/" };
+  const data = { title: "Circle", text: (p.body || "A photo on Circle").slice(0, 200), url: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" };
   try {
     if (navigator.share) await navigator.share(data);
     else { await navigator.clipboard.writeText(data.url); alert("Link copied"); }
@@ -710,7 +710,7 @@ function setPfTab(t){
   if ($("feed") && feed) drawFeed();
 }
 async function shareProfile(name){
-  const data = { title: "Circle", text: (name || me.name) + " on Circle", url: location.origin + "/" };
+  const data = { title: "Circle", text: (name || me.name) + " on Circle", url: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" };
   try {
     if (navigator.share) await navigator.share(data);
     else { await navigator.clipboard.writeText(data.url); alert("Link copied"); }
