@@ -387,6 +387,27 @@ jobs:
                   runOnUiThread(() -> moveTaskToBack(true));
                 }
 
+                /* version of the installed APK (the web page compares it with the newest release) */
+                @JavascriptInterface
+                public int getVersionCode() {
+                  try {
+                    android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    return android.os.Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
+                  } catch (Exception e) { return 0; }
+                }
+
+                /* open a GitHub download link in the browser (for "Update") */
+                @JavascriptInterface
+                public void openUrl(final String url) {
+                  runOnUiThread(() -> {
+                    try {
+                      if (url != null && url.startsWith("https://github.com/")) {
+                        startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                      }
+                    } catch (Exception e) {}
+                  });
+                }
+
                 /* back button pressed on the home feed during a call: shrink the call into the floating PiP window
                    (like WhatsApp) instead of closing the app. Without PiP support just send the app to the background. */
                 @JavascriptInterface
@@ -1533,6 +1554,18 @@ jobs:
             cp "$GITHUB_WORKSPACE/icon-512.png" $d/ic_launcher_round.png
             cp "$GITHUB_WORKSPACE/icon-512.png" $d/ic_launcher_foreground.png
           done
+
+      - name: Use the same signing key and a higher version on every build (so a new APK installs over the old one)
+        run: |
+          mkdir -p ~/.android
+          if [ -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
+            cp "$GITHUB_WORKSPACE/debug.keystore" ~/.android/debug.keystore
+          else
+            base64 -d "$GITHUB_WORKSPACE/debug.keystore.b64" > ~/.android/debug.keystore
+          fi
+          ls -la ~/.android/debug.keystore
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.${{ github.run_number }}\"/" app/android/app/build.gradle
+          grep -n "versionCode\|versionName" app/android/app/build.gradle
 
       - name: Build debug APK
         run: |
