@@ -409,13 +409,16 @@ async function acceptCall(){
   }
   killRing(); clearTimeout(c.ringT); /* v75: ring stops the instant Answer is pressed */
   setSt("Connecting…");
+  /* camera / mic start now, at the same time as the cancel check (saves the check's wait) */
+  const mediaP = getMedia(c.kind);
+  mediaP.catch(() => {});
   /* v75: a call that was cut while the phone was locked must not be answered after unlocking */
   if (await callCancelled(c)){
+    mediaP.then(s => stopStream(s), () => {});
     if (call === c){ soon("Call was cancelled"); endCall("remote", true); }
     return;
   }
-  if (call !== c) return;
-  const mediaP = getMedia(c.kind); /* microphone / camera open while the caller is already being told */
+  if (call !== c){ mediaP.then(s => stopStream(s), () => {}); return; }
   sendSig(c.peer, { type: "accept", callId: c.id });
   try {
     c.stream = await mediaP;
@@ -581,19 +584,23 @@ function paintPeerCam(){
 async function flipCam(){
   const c = call; if (!c || c.kind !== "video" || !c.stream || c.flipping) return;
   c.flipping = true;
+  const cur = c.facing || "user", next = cur === "user" ? "environment" : "user";
+  const old = c.stream.getVideoTracks()[0];
   try {
-    const ns = await getMedia("video", c.front ? "environment" : "user");
+    /* many phones open the camera only once at a time: release the current camera first, then open the other one */
+    if (old){ old.stop(); c.stream.removeTrack(old); }
+    let ns, used = next;
+    try { ns = await getMedia("video", next); }
+    catch (e) { used = cur; ns = await getMedia("video", cur); } /* other camera failed: go back to the current one */
     const nt = ns.getVideoTracks()[0];
-    const old = c.stream.getVideoTracks()[0];
+    ns.getAudioTracks().forEach(t => t.stop());
     const sender = c.pc && c.pc.getSenders().find(s => s.track && s.track.kind === "video");
     if (sender) await sender.replaceTrack(nt);
-    if (old){ c.stream.removeTrack(old); old.stop(); }
     c.stream.addTrack(nt);
     nt.enabled = !c.camOff;
-    c.front = !c.front;
+    c.facing = used;
     const lv = document.getElementById("cl-lv");
-    if (lv){ lv.srcObject = c.stream; lv.style.transform = c.front ? "scaleX(-1)" : "none"; }
-    ns.getAudioTracks().forEach(t => t.stop());
+    if (lv){ lv.srcObject = c.stream; lv.style.transform = used === "user" ? "scaleX(-1)" : "none"; }
   } catch (e) { soon("Could not switch camera"); }
   c.flipping = false;
 }
