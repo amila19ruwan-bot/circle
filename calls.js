@@ -1057,31 +1057,20 @@ setInterval(() => {
 /* ---------- v73: keep the TURN credentials fresh in the background, so a call never has to wait for (or lose) the 1.5s race ---------- */
 setInterval(() => { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (typeof me !== "undefined" && me) ensureIce(); } catch (e) {} } });
-/* v83: dragging the floating window must never start the APK's pull-to-refresh.
-   The app can switch refresh back on while a finger moves (scroll handlers), so while a finger is on the
-   floating window we switch it off at once and keep switching it off every 50ms until the finger lifts. */
+/* v83: no pull-to-refresh at all while a call is running (full screen, floating window, anywhere).
+   The app can switch refresh back on by itself, so while a call exists we switch it off again every 80ms. */
 (function(){
-  let iv = null, endT = null;
-  const off = () => { try { window.CircleNative.setTop(false); } catch (x) {} };
-  const inFl = e => !!(e.target && e.target.closest && e.target.closest("#call-ui.cl-fl"));
-  const hold = e => {
-    if (!inFl(e)) return;
-    off(); clearTimeout(endT); clearInterval(iv); iv = setInterval(off, 50);
-  };
-  const release = () => {
-    if (iv == null) return;
-    off(); clearTimeout(endT);
-    endT = setTimeout(() => { clearInterval(iv); iv = null; off(); }, 400);
-  };
+  const off = () => { try { window.CircleNative && window.CircleNative.setTop && window.CircleNative.setTop(false); } catch (x) {} };
+  const live = () => !!(call && !call.ended);
+  setInterval(() => { if (live()) off(); }, 80);
+  const hold = () => { if (live()) off(); };
   document.addEventListener("pointerdown", hold, { passive: true, capture: true });
   document.addEventListener("touchstart", hold, { passive: true, capture: true });
   document.addEventListener("touchmove", e => {
-    if (!inFl(e)) return;
+    if (!live()) return;
     off();
-    if (e.cancelable) e.preventDefault(); /* the finger moves the window, never the page behind it */
+    if (e.target && e.target.closest && e.target.closest("#call-ui") && e.cancelable) e.preventDefault(); /* the call screen never scrolls or pulls */
   }, { passive: false, capture: true });
-  document.addEventListener("touchend", release, { passive: true, capture: true });
-  document.addEventListener("touchcancel", release, { passive: true, capture: true });
 })();
 
 /* v78: the APK asks window.__appBack() on every Back press. Handle the call here, without relying on browser history */
