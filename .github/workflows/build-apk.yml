@@ -271,6 +271,7 @@ jobs:
               else if (!launchDone) showLaunchCover();
               launchDone = true;
               final WebView webView = getBridge().getWebView();
+              webView.setBackgroundColor(0xFF2C2BC9);
 
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
@@ -1237,6 +1238,8 @@ jobs:
             protected void onCreate(Bundle b) {
               super.onCreate(b);
               current = this;
+              /* no black flash: the window and the web view start in the Circle blue, not black/white */
+              getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF2C2BC9));
               if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
               getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                   | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
