@@ -35,13 +35,17 @@ jobs:
           echo '<!doctype html><html><body>Loading...</body></html>' > www/index.html
           npx cap init "$APP_NAME" "$APP_ID" --web-dir=www
           rm -f capacitor.config.ts capacitor.config.json
+          # the web app is packed INSIDE the APK (opens without internet, faster cold start)
+          rm -rf www && mkdir www
+          cp "$GITHUB_WORKSPACE"/index.html "$GITHUB_WORKSPACE"/*.js "$GITHUB_WORKSPACE"/*.css \
+             "$GITHUB_WORKSPACE"/manifest.webmanifest "$GITHUB_WORKSPACE"/*.png "$GITHUB_WORKSPACE"/icon.svg www/
+          ls www
           cat > capacitor.config.json <<EOF
           {
             "appId": "$APP_ID",
             "appName": "$APP_NAME",
             "webDir": "www",
             "server": {
-              "url": "$SITE_URL",
               "androidScheme": "https"
             }
           }
