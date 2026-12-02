@@ -443,18 +443,29 @@
 (function () {
   const REPO = "amila19ruwan-bot/circle";
   let lastCheck = 0;
+  /* the banner stays until the app is actually updated (no "Later"); Update downloads and installs inside the app */
   function banner(latest, url) {
     const N = window.CircleNative;
     if (document.getElementById("upd-bar")) return;
     const d = document.createElement("div");
     d.id = "upd-bar";
     d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
-    d.innerHTML = '<span style="flex:1">A new version of Circle is available</span>' +
-      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
-      '<button id="upd-no" style="border:0;background:transparent;color:#fff;opacity:.8;font:500 14px system-ui,sans-serif;padding:9px 6px">Later</button>';
+    d.innerHTML = '<span id="upd-txt" style="flex:1">A new version of Circle is available</span>' +
+      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>';
     document.body.appendChild(d);
-    document.getElementById("upd-go").onclick = () => { try { N.openUrl(url); } catch (e) {} d.remove(); };
-    document.getElementById("upd-no").onclick = () => { try { localStorage.setItem("circle-upd-skip", String(latest)); } catch (e) {} d.remove(); };
+    document.getElementById("upd-go").onclick = () => {
+      const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
+      try {
+        if (N && N.installUpdate) {
+          b.disabled = true; b.textContent = "Downloading…";
+          t.textContent = "Downloading the new version of Circle…";
+          N.installUpdate(url);
+          setTimeout(() => { if (b) { b.disabled = false; b.textContent = "Update"; } if (t) t.textContent = "A new version of Circle is available"; }, 20000);
+        } else if (N && N.openUrl) {
+          N.openUrl(url);
+        }
+      } catch (e) {}
+    };
   }
   async function check() {
     const N = window.CircleNative;
@@ -471,8 +482,6 @@
       if (!m) return;
       const latest = Number(m[1]);
       if (latest <= cur) return;
-      let skip = ""; try { skip = localStorage.getItem("circle-upd-skip") || ""; } catch (e) {}
-      if (skip === String(latest)) return;
       const a = (j.assets || []).find(x => /\.apk$/i.test(x.name || ""));
       banner(latest, a ? a.browser_download_url : "https://github.com/" + REPO + "/releases/latest/download/Circle.apk");
     } catch (e) {}
