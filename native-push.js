@@ -291,7 +291,8 @@
         acceptCall();
       }
       if (pending) {
-        const up = typeof call !== "undefined" && call && call.id === pending && call.state !== "incoming";
+        /* hide the native "Connecting…" cover as soon as Accept is handled (the call screen shows its own connecting state, with the self-view) */
+        const up = typeof call !== "undefined" && call && call.id === pending && (call.state !== "incoming" || call.accepting);
         if (up) { setTimeout(function () { try { N.callUp(); } catch (e) {} }, 120); setTimeout(function () { try { if (window.__bootMsg) { var tb = document.createElement("div"); tb.textContent = window.__bootMsg; tb.style.cssText = "position:fixed;left:8px;right:8px;top:60%;z-index:2147483647;background:#000c;color:#fff;font:600 15px sans-serif;padding:12px;border-radius:10px;text-align:center;pointer-events:none"; document.body.appendChild(tb); setTimeout(function () { try { tb.remove(); } catch (e) {} }, 7000); window.__bootMsg = ""; } } catch (e) {} }, 1600); pending = ""; coverAt = 0; }   /* let the call screen paint first */
         else if (Date.now() - coverAt > 25000) { try { N.callUp(); } catch (e) {} pending = ""; coverAt = 0; }
       }
