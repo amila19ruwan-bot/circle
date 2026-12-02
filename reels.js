@@ -249,7 +249,7 @@ function toggleReelPlay(v){
 /* ---------- share / delete ---------- */
 async function shareReel(id){
   const r = findReel(id); if (!r) return;
-  const url = location.origin, text = (r.caption ? r.caption + " - " : "") + "Watch this reel on Circle";
+  const url = (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin), text = (r.caption ? r.caption + " - " : "") + "Watch this reel on Circle";
   try { if (navigator.share){ await navigator.share({ title: "Circle", text, url }); return; } } catch (e) { return; }
   try { await navigator.clipboard.writeText(url); alert("Link copied."); } catch (e) { alert(url); }
 }
