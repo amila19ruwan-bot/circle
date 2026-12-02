@@ -388,6 +388,47 @@ jobs:
                   runOnUiThread(() -> moveTaskToBack(true));
                 }
 
+                /* in-app update: downloads the new APK inside the app, then opens the Android install screen */
+                @JavascriptInterface
+                public void installUpdate(final String url) {
+                  runOnUiThread(() -> {
+                    try {
+                      if (url == null || !url.startsWith("https://github.com/")) return;
+                      if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                        /* first time: allow installs from Circle; the user taps Update again after that */
+                        startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                        return;
+                      }
+                      final java.io.File apk = new java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "circle-update.apk");
+                      if (apk.exists()) apk.delete();
+                      android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                      android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                          .setTitle("Circle update")
+                          .setMimeType("application/vnd.android.package-archive")
+                          .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                          .setDestinationInExternalFilesDir(MainActivity.this, android.os.Environment.DIRECTORY_DOWNLOADS, "circle-update.apk");
+                      final long id = dm.enqueue(req);
+                      android.content.BroadcastReceiver rcv = new android.content.BroadcastReceiver() {
+                        @Override public void onReceive(android.content.Context ctx, android.content.Intent i) {
+                          if (i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return;
+                          try { ctx.unregisterReceiver(this); } catch (Exception e) {}
+                          try {
+                            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, getPackageName() + ".fileprovider", apk);
+                            android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                            in.setDataAndType(uri, "application/vnd.android.package-archive");
+                            in.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(in);
+                          } catch (Exception e) {}
+                        }
+                      };
+                      androidx.core.content.ContextCompat.registerReceiver(MainActivity.this, rcv,
+                          new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                          androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
+                    } catch (Exception e) {}
+                  });
+                }
+
                 /* version of the installed APK (the web page compares it with the newest release) */
                 @JavascriptInterface
                 public int getVersionCode() {
@@ -1505,6 +1546,13 @@ jobs:
           sed -i "s#__SITE_URL__#$SITE_URL#g" "$GITHUB_WORKSPACE/app/android/app/src/main/java/com/circle/test/IncomingCallActivity.java"
 
           cd "$GITHUB_WORKSPACE/app/android/app/src/main"
+          mkdir -p res/xml
+          cat > res/xml/file_paths.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <external-files-path name="updates" path="Download/" />
+          </paths>
+          XML
           python3 - <<'PY'
           p = "AndroidManifest.xml"
           s = open(p).read()
@@ -1519,6 +1567,10 @@ jobs:
                   </intent-filter>
               </service>
               <receiver android:name=".CallActionReceiver" android:exported="false" />
+              <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider"
+                  android:exported="false" android:grantUriPermissions="true">
+                  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+              </provider>
           """
           perms = """
               <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -1526,6 +1578,7 @@ jobs:
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
           """
 
           # --- background call support: Picture-in-Picture + foreground service ---
