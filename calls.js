@@ -401,6 +401,7 @@ async function callCancelled(c){
 async function acceptCall(){
   const c = call; if (!c || c.state !== "incoming" || c.accepting) return;
   c.accepting = true;
+  { const b0 = document.getElementById("cl-btns"); if (b0) b0.style.visibility = "hidden"; } /* the Decline/Accept row is no longer needed */
   killRing(); clearTimeout(c.ringT); /* v75: ring stops the instant Answer is pressed */
   setSt("Connecting…");
   /* v75: a call that was cut while the phone was locked must not be answered after unlocking */
