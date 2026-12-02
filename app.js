@@ -1480,4 +1480,17 @@ async function checkNotices(){
   const n = data[0]; noticeOpen = true;
   const d = document.createElement("div"); d.className = "sheet"; d.id = "notice-box"; d.style.alignItems = "center"; d.style.justifyContent = "center";
   const title = n.kind === "warning" ? "⚠️ Warning from admin" : n.kind === "status" ? "🔔 Account update" : "📢 Message from admin";
-  d.innerHTML = `<div class="sheet-in" style="border-radius:26px;max-width:420px;margin:0 16px"><b style="font-size:19px">${title}</b><div style="white-space:pre-w
+  d.innerHTML = `<div class="sheet-in" style="border-radius:26px;max-width:420px;margin:0 16px"><b style="font-size:19px">${title}</b><div style="white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.45">${esc(n.message)}</div><small style="color:var(--mute)">${esc(new Date(n.created_at).toLocaleString())}</small><button id="notice-ok" style="text-align:center;background:linear-gradient(135deg,#1F5CF0,#7C4DFF);color:#fff">OK</button></div>`;
+  document.body.appendChild(d);
+  $("notice-ok").onclick = async () => {
+    await sb.from("admin_notices").update({ read: true }).eq("id", n.id);
+    d.remove(); noticeOpen = false; setTimeout(checkNotices, 300);
+  };
+}
+
+/* login form: fill in the saved email and the "Remember me" tick */
+try {
+  const se = localStorage.getItem("circle_email"), sr = localStorage.getItem(REM_KEY);
+  if (se && $("a-email") && !$("a-email").value) $("a-email").value = se;
+  if ($("a-rem")) $("a-rem").checked = sr !== "0";
+} catch (e) {}
