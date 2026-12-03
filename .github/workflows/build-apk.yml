@@ -172,6 +172,9 @@ jobs:
             static final OkHttpClient http = new OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build();
             static boolean started = false;
             static WebSocket ws;
+            static WebView webRef;
+            /* shows a small message on the app screen for a few seconds */
+            static void toast(final String msg){ h.post(() -> { if (webRef != null) webRef.evaluateJavascript("(function(t){var d=document.createElement('div');d.textContent=t;d.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:9999;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;font:600 14px system-ui;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},3500);})(" + JSONObject.quote(msg) + ")", null); }); }
             static String token, userId;
             static int ref = 0;
 
@@ -179,6 +182,7 @@ jobs:
             public static synchronized void start(final WebView wv) {
               if (started) return;
               started = true;
+              webRef = wv;
               h.post(() -> wv.evaluateJavascript(
                 "(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()",
                 v -> {
@@ -202,12 +206,14 @@ jobs:
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
                   Log.i(TAG, "socket open");
+                  toast("Native: connected");
                   join();
                   beat();
                 }
                 @Override public void onMessage(WebSocket w, String text) { handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
                   Log.w(TAG, "socket failed: " + t);
+                  toast("Native: connection failed, retrying");
                   retry();
                 }
                 @Override public void onClosed(WebSocket w, int code, String reason) { retry(); }
@@ -250,7 +256,9 @@ jobs:
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
                 if (!"sig".equals(p.optString("event"))) return;
-                Log.i(TAG, "sig " + p.optJSONObject("payload"));
+                JSONObject inner = p.optJSONObject("payload");
+                Log.i(TAG, "sig " + inner);
+                toast("Native got signal: " + (inner == null ? "?" : inner.optString("type", "?")));
               } catch (Exception e) {
                 Log.w(TAG, "bad message: " + e);
               }
