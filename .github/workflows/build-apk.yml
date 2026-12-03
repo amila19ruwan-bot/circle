@@ -392,6 +392,7 @@ jobs:
           import org.webrtc.AudioTrack;
           import org.webrtc.Camera2Enumerator;
           import org.webrtc.CameraVideoCapturer;
+          import android.media.AudioManager;
           import org.webrtc.DefaultVideoDecoderFactory;
           import org.webrtc.DefaultVideoEncoderFactory;
           import org.webrtc.EglBase;
@@ -481,6 +482,7 @@ jobs:
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
               callId = cid; peerId = from; myId = me; token = accessToken;
+              audioMode(ctx, true);
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -590,11 +592,28 @@ jobs:
               NativeSignal.sendTo(peerId, payload);
             }
 
+            static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
+            static void setVideoOn(boolean on) { if (vTrack != null) vTrack.setEnabled(on); }
+            static void switchCam() { if (cam != null) cam.switchCamera(null); }
+            static void audioMode(Context ctx, boolean speaker) {
+              if (ctx == null) return;
+              AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+              am.setSpeakerphoneOn(speaker);
+            }
+            static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
+            static void audioRestore(Context ctx) {
+              if (ctx == null) return;
+              AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              am.setSpeakerphoneOn(false);
+              am.setMode(AudioManager.MODE_NORMAL);
+            }
             public static synchronized void end() {
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
               callId = null; peerId = null;
+              try { audioRestore(NativeSignal.appCtx); } catch (Exception e) { }
               NativeCallActivity.closeScreen();
             }
 
@@ -663,6 +682,7 @@ jobs:
           import android.view.View;
           import android.view.WindowManager;
           import android.widget.Button;
+          import android.widget.LinearLayout;
           import android.widget.TextView;
           import android.widget.FrameLayout;
           import org.json.JSONObject;
@@ -713,21 +733,36 @@ jobs:
 
               NativeCallActivity.remoteView = remote;
               NativeCallActivity.localView = local;
-              TextView st = new TextView(this);
-              st.setTextColor(0xFFFFFFFF);
-              st.setTextSize(15);
-              st.setText(NativeCallActivity.last);
-              FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
-              slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-              slp.setMargins(0, 160, 0, 0);
-              root.addView(st, slp);
-              NativeCallActivity.statusView = st;
+              LinearLayout bar = new LinearLayout(this);
+              bar.setOrientation(LinearLayout.HORIZONTAL);
+              bar.setGravity(Gravity.CENTER);
+              final Button bMute = mkBtn("Mute");
+              final Button bSpk = mkBtn("Earpiece");
+              final Button bVid = mkBtn("Video off");
+              final Button bFlip = mkBtn("Flip");
+              bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); bMute.setText(muted ? "Unmute" : "Mute"); } });
+              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); bSpk.setText(spk ? "Earpiece" : "Speaker"); } });
+              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); bVid.setText(videoOn ? "Video off" : "Video on"); } });
+              bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
+              bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
+              FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
+              bl.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+              bl.setMargins(0, 0, 0, 180);
+              root.addView(bar, bl);
+              NativeCall.setSpeaker(this, true);
               NativeCallActivity.screen = this;
               setContentView(root);
               if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
               if (NativeCallActivity.localTrack != null) NativeCallActivity.localTrack.addSink(local);
             }
 
+            boolean muted, videoOn = true, spk = true;
+            Button mkBtn(String t) {
+              Button b = new Button(this);
+              b.setText(t); b.setAllCaps(false); b.setTextSize(13);
+              b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x66222233);
+              return b;
+            }
             void hangUp() {
               try {
                 if (NativeCall.callId != null)
