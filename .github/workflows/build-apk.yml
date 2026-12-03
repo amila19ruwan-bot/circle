@@ -485,7 +485,7 @@ jobs:
                 loadIce(accessToken);
                 factory(ctx);
                 try {
-                  JSONObject acc = new JSONObject().put("type", "accept").put("callId", cid);
+                  JSONObject acc = new JSONObject().put("type", "accept").put("callId", cid).put("from", me);
                   NativeSignal.sendTo(from, acc);
                 } catch (Exception e) { Log.w(TAG, "accept: " + e); }
               }).start();
