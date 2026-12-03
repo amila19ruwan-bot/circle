@@ -206,15 +206,13 @@ jobs:
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
                   Log.i(TAG, "socket open");
-                  toast("Native: connected");
-                  join();
+                            join();
                   beat();
                 }
                 @Override public void onMessage(WebSocket w, String text) { handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
                   Log.w(TAG, "socket failed: " + t);
-                  toast("Native: connection failed, retrying");
-                  retry();
+                            retry();
                 }
                 @Override public void onClosed(WebSocket w, int code, String reason) { retry(); }
               });
@@ -258,7 +256,6 @@ jobs:
                 if (!"sig".equals(p.optString("event"))) return;
                 JSONObject inner = p.optJSONObject("payload");
                 Log.i(TAG, "sig " + inner);
-                toast("Native got signal: " + (inner == null ? "?" : inner.optString("type", "?")));
               } catch (Exception e) {
                 Log.w(TAG, "bad message: " + e);
               }
@@ -1478,7 +1475,7 @@ jobs:
 
               FrameLayout root = new FrameLayout(this);
           GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-              new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050});
+              new int[]{0xFF0D0D12, 0xFF14141C, 0xFF0D0D12, 0xFF08080C});
           root.setBackground(bg);
           try {
             getWindow().setStatusBarColor(0xFF0D0D12);
