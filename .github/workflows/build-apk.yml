@@ -487,7 +487,7 @@ jobs:
               cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
               pc = pcf.createPeerConnection(cfg, new PeerConnection.Observer() {
                 public void onSignalingChange(PeerConnection.SignalingState s) { Log.i(TAG, "signaling " + s); }
-                public void onIceConnectionChange(PeerConnection.IceConnectionState s) { Log.i(TAG, "ice " + s); }
+                public void onIceConnectionChange(PeerConnection.IceConnectionState s) { Log.i(TAG, "ice " + s); NativeCallActivity.status("ICE " + s); }
                 public void onIceConnectionReceivingChange(boolean b) { }
                 public void onIceGatheringChange(PeerConnection.IceGatheringState s) { }
                 public void onIceCandidate(IceCandidate c) { sendIce(c); }
@@ -501,6 +501,7 @@ jobs:
                   MediaStreamTrack tr = t.getReceiver().track();
                   if (tr instanceof VideoTrack) {
                     NativeCallActivity.attachRemote((VideoTrack) tr);
+                    NativeCallActivity.status("Video received");
                   }
                 }
               });
@@ -534,6 +535,7 @@ jobs:
               final String sdp;
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
+              NativeCallActivity.status("Offer received");
               buildPc(ctx, true);
               SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
               pc.setRemoteDescription(new SdpObserverAdapter() {
@@ -614,6 +616,12 @@ jobs:
             static SurfaceViewRenderer remoteView;
             static SurfaceViewRenderer localView;
             static volatile android.app.Activity screen;
+            static volatile android.widget.TextView statusView;
+
+            static void status(final String t) {
+              final android.widget.TextView v = statusView;
+              if (v != null) v.post(new Runnable() { public void run() { v.setText(t); } });
+            }
 
             static void closeScreen() {
               final android.app.Activity s = screen;
@@ -645,6 +653,7 @@ jobs:
           import android.view.View;
           import android.view.WindowManager;
           import android.widget.Button;
+          import android.widget.TextView;
           import android.widget.FrameLayout;
           import org.json.JSONObject;
           import org.webrtc.SurfaceViewRenderer;
@@ -694,6 +703,15 @@ jobs:
 
               NativeCallActivity.remoteView = remote;
               NativeCallActivity.localView = local;
+              TextView st = new TextView(this);
+              st.setTextColor(0xFFFFFFFF);
+              st.setTextSize(15);
+              st.setText("Starting...");
+              FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
+              slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+              slp.setMargins(0, 160, 0, 0);
+              root.addView(st, slp);
+              NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
               setContentView(root);
               if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
@@ -714,6 +732,7 @@ jobs:
               if (NativeCallActivity.screen == this) NativeCallActivity.screen = null;
               NativeCallActivity.remoteView = null;
               NativeCallActivity.localView = null;
+              NativeCallActivity.statusView = null;
               try {
                 if (NativeCallActivity.remoteTrack != null && remote != null) NativeCallActivity.remoteTrack.removeSink(remote);
                 if (NativeCallActivity.localTrack != null && local != null) NativeCallActivity.localTrack.removeSink(local);
