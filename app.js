@@ -10,6 +10,16 @@ const authStore = {
 };
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
 const RECENT_KEY = "circle_recent";
+/* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
+function offlineSession(){
+  try {
+    const key = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+    if (!key) return null;
+    const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+    const s = raw ? JSON.parse(raw) : null;
+    return s && s.user ? s : null;
+  } catch (e) { return null; }
+}
 function recentMap(){ try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "{}") || {}; } catch (e) { return {}; } }
 function touchRecent(id){ try { const r = recentMap(); r[id] = Date.now(); localStorage.setItem(RECENT_KEY, JSON.stringify(r)); } catch (e) {} }
 const BUCKET = "post-images";
@@ -1360,7 +1370,9 @@ async function doInstall(){
 /* ---------- start ---------- */
 (async () => {
   sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") { recovering = true; $("auth").classList.add("hidden"); $("app").classList.add("hidden"); $("reset").classList.remove("hidden"); } });
-  const { data: { session } } = await sb.auth.getSession();
+  let { data: { session } } = await sb.auth.getSession();
+  /* no internet: the saved login is still valid on this phone, so open the app with it (the server is checked when online) */
+  if (!session) session = offlineSession();
   if (recovering) { $("reset").classList.remove("hidden"); return; }
   if (session) boot(session.user); else { $("auth").classList.remove("hidden"); try { const m = sessionStorage.getItem("circle_block_msg"); if (m){ sessionStorage.removeItem("circle_block_msg"); say(m); } } catch (e) {} }
 })();
