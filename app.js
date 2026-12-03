@@ -362,7 +362,19 @@ async function loadFeed(userId, ids){
   const { data, error } = await q;
   if (error && !noReact && /reaction/i.test(error.message)){ noReact = true; return loadFeed(userId, ids); }
   if (!$("feed")) return;
-  if (error) { $("feed").innerHTML = `<div class="empty">Could not load posts: ${esc(error.message)}</div>`; return; }
+  const homeFeed = !userId && !ids;
+  if (error) {
+    /* no internet: show the last home feed saved on this phone */
+    let cached = null; try { cached = homeFeed ? JSON.parse(localStorage.getItem("circle_feed") || "null") : null; } catch (e) {}
+    if (cached && cached.length){
+      feed = cached; openCm = new Set(); cmts = {};
+      drawFeed();
+      $("feed").insertAdjacentHTML("afterbegin", `<div class="empty" style="padding:10px 16px">Offline: showing saved posts</div>`);
+      return;
+    }
+    $("feed").innerHTML = `<div class="empty">Could not load posts: ${esc(error.message)}</div>`; return;
+  }
+  if (homeFeed){ try { localStorage.setItem("circle_feed", JSON.stringify(data)); } catch (e) {} }
   /* posts show at once; the reels row is loaded in the background and added when it arrives */
   feed = data; openCm = new Set(); cmts = {};
   drawFeed();
@@ -1511,3 +1523,28 @@ try {
   if (se && $("a-email") && !$("a-email").value) $("a-email").value = se;
   if ($("a-rem")) $("a-rem").checked = sr !== "0";
 } catch (e) {}
+
+/* ---------- network banner: "Offline" while there is no internet, "Back online" when it returns ---------- */
+(function netBanner(){
+  let bar = null, hideT = null;
+  function show(text, color){
+    if (!bar){
+      bar = document.createElement("div");
+      bar.setAttribute("role", "status");
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;padding:8px 14px;text-align:center;font:600 14px/1.3 system-ui,sans-serif;color:#fff;transition:transform .3s;transform:translateY(-100%)";
+      document.body.appendChild(bar);
+    }
+    clearTimeout(hideT);
+    bar.textContent = text;
+    bar.style.background = color;
+    requestAnimationFrame(() => { bar.style.transform = "translateY(0)"; });
+  }
+  function hide(){ if (bar) bar.style.transform = "translateY(-100%)"; }
+  window.addEventListener("offline", () => show("You are offline. Showing saved content.", "#b45309"));
+  window.addEventListener("online", () => {
+    show("Back online", "#15803d");
+    hideT = setTimeout(hide, 2000);
+    if (typeof me !== "undefined" && me && tab === "home" && typeof loadFeed === "function") loadFeed().catch(() => {});
+  });
+  if (!navigator.onLine) show("You are offline. Showing saved content.", "#b45309");
+})();
