@@ -141,6 +141,128 @@ jobs:
 
           JAVA
 
+      - name: Add native signal listener (stage 2)
+        run: |
+          cd app/android/app
+          sed -i '0,/dependencies {/s//dependencies {\n    implementation "com.squareup.okhttp3:okhttp:4.12.0"/' build.gradle
+          cat > src/main/java/com/circle/test/NativeSignal.java <<'JAVA'
+          package com.circle.test;
+
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.Log;
+          import android.webkit.WebView;
+          import java.util.concurrent.TimeUnit;
+          import okhttp3.OkHttpClient;
+          import okhttp3.Request;
+          import okhttp3.Response;
+          import okhttp3.WebSocket;
+          import okhttp3.WebSocketListener;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          /* Stage 2: native listener for call signals (Supabase realtime, channel call-<userId>).
+             Listen only for now: it logs every "sig" it gets to logcat (tag CircleSig).
+             The web call keeps working as before. */
+          public class NativeSignal {
+            static final String TAG = "CircleSig";
+            static final String HOST = "swmokmlkpkojbjevxunj.supabase.co";
+            static final String KEY = "sb_publishable_ZPXOX4-iPM2xRCwt--xx1g_LB0kjXZG";
+            static final Handler h = new Handler(Looper.getMainLooper());
+            static final OkHttpClient http = new OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build();
+            static boolean started = false;
+            static WebSocket ws;
+            static String token, userId;
+            static int ref = 0;
+
+            /* reads the saved login from the web page, then opens the realtime socket */
+            public static synchronized void start(final WebView wv) {
+              if (started) return;
+              started = true;
+              h.post(() -> wv.evaluateJavascript(
+                "(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()",
+                v -> {
+                  try {
+                    if (v == null || v.equals("null")) { started = false; return; }
+                    String raw = new JSONArray("[" + v + "]").getString(0);
+                    JSONObject s = new JSONObject(raw);
+                    token = s.getString("access_token");
+                    userId = s.getJSONObject("user").getString("id");
+                    connect();
+                  } catch (Exception e) {
+                    Log.w(TAG, "no login yet: " + e);
+                    started = false;
+                  }
+                }));
+            }
+
+            static void connect() {
+              if (ws != null) ws.cancel();
+              String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
+              ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
+                @Override public void onOpen(WebSocket w, Response r) {
+                  Log.i(TAG, "socket open");
+                  join();
+                  beat();
+                }
+                @Override public void onMessage(WebSocket w, String text) { handle(text); }
+                @Override public void onFailure(WebSocket w, Throwable t, Response r) {
+                  Log.w(TAG, "socket failed: " + t);
+                  retry();
+                }
+                @Override public void onClosed(WebSocket w, int code, String reason) { retry(); }
+              });
+            }
+
+            static void join() {
+              try {
+                JSONObject cfg = new JSONObject()
+                  .put("broadcast", new JSONObject().put("ack", false).put("self", false))
+                  .put("presence", new JSONObject().put("key", ""))
+                  .put("postgres_changes", new JSONArray());
+                JSONObject msg = new JSONObject()
+                  .put("topic", "realtime:call-" + userId)
+                  .put("event", "phx_join")
+                  .put("payload", new JSONObject().put("config", cfg).put("access_token", token))
+                  .put("ref", "1")
+                  .put("join_ref", "1");
+                ws.send(msg.toString());
+              } catch (Exception e) {
+                Log.w(TAG, "join failed: " + e);
+              }
+            }
+
+            static void beat() {
+              h.postDelayed(() -> {
+                if (ws == null) return;
+                try {
+                  ws.send(new JSONObject().put("topic", "phoenix").put("event", "heartbeat")
+                    .put("payload", new JSONObject()).put("ref", String.valueOf(++ref)).toString());
+                } catch (Exception e) { }
+                beat();
+              }, 25000);
+            }
+
+            static void handle(String text) {
+              try {
+                JSONObject m = new JSONObject(text);
+                if (!"broadcast".equals(m.optString("event"))) return;
+                JSONObject p = m.optJSONObject("payload");
+                if (p == null) return;
+                if (!"sig".equals(p.optString("event"))) return;
+                Log.i(TAG, "sig " + p.optJSONObject("payload"));
+              } catch (Exception e) {
+                Log.w(TAG, "bad message: " + e);
+              }
+            }
+
+            static void retry() {
+              h.postDelayed(() -> { if (token != null) connect(); }, 3000);
+            }
+          }
+
+          JAVA
+
       - name: Add pull-to-refresh and back button
         run: |
           cd app/android/app
@@ -319,6 +441,7 @@ jobs:
               else if (!launchDone) showLaunchCover();
               launchDone = true;
               final WebView webView = getBridge().getWebView();
+              NativeSignal.start(webView);
               webView.setBackgroundColor(0xFF2C2BC9);
 
               /* bridge between the web page (native-push.js) and the app */
