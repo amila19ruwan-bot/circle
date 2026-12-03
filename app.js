@@ -158,11 +158,16 @@ async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch
 
 /* ---------- boot ---------- */
 async function boot(user){
-  const { data: p } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
-  if (p){ me = p; }
+  const { data: p, error: pErr } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
+  const fallbackName = (user.user_metadata && user.user_metadata.name) || (user.email || "").split("@")[0] || "User";
+  if (p){ me = p; try { localStorage.setItem("circle_me", JSON.stringify(p)); } catch (e) {} }
+  else if (pErr){
+    /* no internet / server unreachable: open with the saved profile, never send the user to the login page */
+    let saved = null; try { saved = JSON.parse(localStorage.getItem("circle_me") || "null"); } catch (e) {}
+    me = saved && saved.id === user.id ? saved : { id: user.id, name: fallbackName };
+  }
   else {
-    const name = (user.user_metadata && user.user_metadata.name) || user.email.split("@")[0];
-    const { data, error } = await sb.from("profiles").insert({ id: user.id, name }).select().single();
+    const { data, error } = await sb.from("profiles").insert({ id: user.id, name: fallbackName }).select().single();
     if (error){ $("auth").classList.remove("hidden"); return say(error.message); }
     me = data;
   }
