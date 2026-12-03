@@ -1481,7 +1481,7 @@ jobs:
               new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050});
           root.setBackground(bg);
           try {
-            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setStatusBarColor(0xFF0D0D12);
             getWindow().setNavigationBarColor(0xFF0A1050);
           } catch (Exception e) {}
 
