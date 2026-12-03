@@ -158,6 +158,8 @@ jobs:
           import okhttp3.Response;
           import okhttp3.WebSocket;
           import okhttp3.WebSocketListener;
+          import okhttp3.MediaType;
+          import okhttp3.RequestBody;
           import org.json.JSONArray;
           import org.json.JSONObject;
 
@@ -194,12 +196,70 @@ jobs:
                     JSONObject s = new JSONObject(raw);
                     token = s.getString("access_token");
                     userId = s.getJSONObject("user").getString("id");
+                    saveSession(s);
                     connect();
                   } catch (Exception e) {
                     Log.w(TAG, "no login yet: " + e);
                     started = false;
                   }
                 }));
+            }
+
+            /* keep the login after the app closes, so a ring can still be answered natively */
+            static void saveSession(JSONObject s) {
+              try {
+                if (appCtx == null) return;
+                appCtx.getSharedPreferences("circle_native", 0).edit()
+                  .putString("access", s.getString("access_token"))
+                  .putString("refresh", s.getString("refresh_token"))
+                  .putString("uid", s.getJSONObject("user").getString("id"))
+                  .putLong("exp", s.optLong("expires_at", 0)).apply();
+              } catch (Exception e) { Log.w(TAG, "save session: " + e); }
+            }
+
+            /* called when the app is paused: copy the newest login from the web page */
+            static void snapshot(final WebView wv) {
+              if (wv == null) return;
+              wv.evaluateJavascript("(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()", v -> {
+                try {
+                  if (v == null || v.equals("null")) return;
+                  saveSession(new JSONObject(new JSONArray("[" + v + "]").getString(0)));
+                } catch (Exception e) { }
+              });
+            }
+
+            /* app closed: restore the saved login, refresh it if old, then connect the signal socket */
+            static void restoreAndConnect(final android.content.Context ctx) {
+              if (token != null || ws != null) return;
+              appCtx = ctx.getApplicationContext();
+              final android.content.SharedPreferences sp = appCtx.getSharedPreferences("circle_native", 0);
+              final String rt = sp.getString("refresh", null);
+              if (rt == null) return;
+              new Thread(() -> {
+                try {
+                  String acc = sp.getString("access", null);
+                  String uid = sp.getString("uid", null);
+                  long exp = sp.getLong("exp", 0);
+                  if (acc == null || uid == null) return;
+                  if (exp * 1000L - System.currentTimeMillis() < 120000L) {
+                    Request rq = new Request.Builder()
+                      .url("https://" + HOST + "/auth/v1/token?grant_type=refresh_token")
+                      .addHeader("apikey", KEY)
+                      .post(RequestBody.create(new JSONObject().put("refresh_token", rt).toString(),
+                            MediaType.parse("application/json")))
+                      .build();
+                    try (Response r = http.newCall(rq).execute()) {
+                      if (!r.isSuccessful() || r.body() == null) return;
+                      JSONObject j = new JSONObject(r.body().string());
+                      saveSession(j);
+                      acc = j.getString("access_token");
+                      uid = j.getJSONObject("user").getString("id");
+                    }
+                  }
+                  token = acc; userId = uid;
+                  h.post(() -> { if (token != null && ws == null) connect(); });
+                } catch (Exception e) { Log.w(TAG, "restore: " + e); }
+              }).start();
             }
 
             static void connect() {
@@ -845,7 +905,7 @@ jobs:
               launchDone = true;
               final WebView webView = getBridge().getWebView();
               NativeSignal.start(webView);
-              webView.setBackgroundColor(0xFF2C2BC9);
+              webView.setBackgroundColor(0xFF0D0D12);
 
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
@@ -1130,6 +1190,12 @@ jobs:
                 final String js = "window.circlePip && window.circlePip(" + isInPip + ")";
                 getBridge().getWebView().evaluateJavascript(js, null);
               } catch (Exception e) {}
+            }
+
+            @Override
+            protected void onPause() {
+              super.onPause();
+              try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
             }
 
             @Override
@@ -1862,72 +1928,4 @@ jobs:
                   | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
 
               Intent in = getIntent();
-              if (in.getStringExtra("callId") != null) callId = in.getStringExtra("callId");
-              if (in.getStringExtra("callerId") != null) callerId = in.getStringExtra("callerId");
-              if (in.getStringExtra("callerName") != null) callerName = in.getStringExtra("callerName");
-              if (in.getStringExtra("avatar") != null) avatar = in.getStringExtra("avatar");
-              if (in.getStringExtra("callKind") != null) callKind = in.getStringExtra("callKind");
-              boolean video = "video".equals(callKind);
-
-              if (!CallHelper.isRinging()) CallHelper.startRing(getApplicationContext());
-
-              FrameLayout root = new FrameLayout(this);
-          GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-              new int[]{0xFF0D0D12, 0xFF14141C, 0xFF0D0D12, 0xFF08080C});
-          root.setBackground(bg);
-          try {
-            getWindow().setStatusBarColor(0xFF0D0D12);
-            getWindow().setNavigationBarColor(0xFF0A1050);
-          } catch (Exception e) {}
-
-          /* glowing wave at the bottom */
-          FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(-1, dp(230), Gravity.BOTTOM);
-          root.addView(new Wave(this), wlp);
-
-          LinearLayout col = new LinearLayout(this);
-          col.setOrientation(LinearLayout.VERTICAL);
-          col.setGravity(Gravity.CENTER_HORIZONTAL);
-          col.setPadding(dp(24), dp(56), dp(24), dp(40));
-          root.addView(col, new FrameLayout.LayoutParams(-1, -1));
-
-          TextView bell = new TextView(this);
-          bell.setText("\uD83D\uDD14");
-          bell.setTextSize(34);
-          bell.setGravity(Gravity.CENTER);
-          col.addView(bell, new LinearLayout.LayoutParams(-2, -2));
-
-          TextView title = new TextView(this);
-          title.setText(video ? "Incoming Video Call" : "Incoming Call");
-          title.setTextColor(Color.WHITE);
-          title.setTextSize(26);
-          col.addView(title, new LinearLayout.LayoutParams(-2, -2));
-
-          /* avatar with glow rings */
-          FrameLayout holder = new FrameLayout(this);
-          final View halo = new View(this);
-          GradientDrawable haloBg = new GradientDrawable();
-          haloBg.setShape(GradientDrawable.OVAL);
-          haloBg.setColor(0x14FFFFFF);
-          haloBg.setStroke(dp(2), 0x446C93FF);
-          halo.setBackground(haloBg);
-          holder.addView(halo, new FrameLayout.LayoutParams(dp(270), dp(270), Gravity.CENTER));
-          try {
-            android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofPropertyValuesHolder(halo,
-                android.animation.PropertyValuesHolder.ofFloat("scaleX", 0.92f, 1.08f),
-                android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.92f, 1.08f),
-                android.animation.PropertyValuesHolder.ofFloat("alpha", 1f, 0.35f));
-            pulse.setDuration(1400);
-            pulse.setRepeatCount(android.animation.ObjectAnimator.INFINITE);
-            pulse.setRepeatMode(android.animation.ObjectAnimator.REVERSE);
-            pulse.start();
-          } catch (Exception e) {}
-
-          FrameLayout box = new FrameLayout(this);
-          GradientDrawable ring = new GradientDrawable();
-          ring.setShape(GradientDrawable.OVAL);
-          ring.setColor(0x33FFFFFF);
-          ring.setStroke(dp(6), 0xFF4F8BFF);
-          box.setBackground(ring);
-          TextView initial = new TextView(this);
-          String nm = callerName.trim();
-          initial.se
+              NativeSignal.restoreAndCon
