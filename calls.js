@@ -138,8 +138,9 @@ function peerChannel(id){
 async function sendSig(to, payload){
   try {
     const ch = await Promise.race([peerChannel(to), new Promise((_, rej) => setTimeout(rej, 8000))]);
-    ch.send({ type: "broadcast", event: "sig", payload: { ...payload, from: me.id } });
-  } catch (e) {}
+    const r = ch.send({ type: "broadcast", event: "sig", payload: { ...payload, from: me.id } });
+    if (r && r !== "ok") setSt("Signal not sent (" + payload.type + "): " + r);
+  } catch (e) { setSt("Signal failed (" + payload.type + "): " + (e && e.message || e)); }
 }
 
 /* ---------- start / receive ---------- */
