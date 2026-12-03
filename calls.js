@@ -300,7 +300,7 @@ function makePc(){
   setTimeout(resendCands, 3000); setTimeout(resendCands, 7000);
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
-  const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting… " + pc.iceConnectionState + " " + c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay + " " + Math.round((Date.now() - (c.tConn || Date.now())) / 1000) + "s"); };
+  const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting…"); };
   pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt(); };
   pc.onicegatheringstatechange = dbgSt;
   c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
