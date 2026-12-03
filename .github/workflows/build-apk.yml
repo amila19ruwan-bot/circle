@@ -1433,6 +1433,18 @@ jobs:
           col.addView(row, rlp);
 
           setContentView(root);
+          /* video call: your own camera is shown live on the ring screen (the avatar steps aside), like WhatsApp */
+          if ("video".equals(callKind) && checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            camView = new android.view.TextureView(this);
+            camView.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+              public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int hh) { startCam(st); }
+              public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int hh) {}
+              public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) { stopCam(); return true; }
+              public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
+            });
+            root.addView(camView, 0, new FrameLayout.LayoutParams(-1, -1));
+            holder.setVisibility(View.GONE);
+          }
 
           loadPhoto(photo, initial);
 
@@ -1444,6 +1456,27 @@ jobs:
               if (in.getBooleanExtra("autoAccept", false)) doAccept();
             }
 
+            /* own camera for the ring screen preview (front camera); always released before the call page opens it */
+            private android.view.TextureView camView;
+            private android.hardware.Camera camDev;
+            private void startCam(android.graphics.SurfaceTexture st) {
+              try {
+                int idx = 0;
+                android.hardware.Camera.CameraInfo ci = new android.hardware.Camera.CameraInfo();
+                for (int i = 0; i < android.hardware.Camera.getNumberOfCameras(); i++) {
+                  android.hardware.Camera.getCameraInfo(i, ci);
+                  if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) { idx = i; break; }
+                }
+                camDev = android.hardware.Camera.open(idx);
+                camDev.setDisplayOrientation(90);
+                camDev.setPreviewTexture(st);
+                camDev.startPreview();
+              } catch (Exception e) { stopCam(); }
+            }
+            private void stopCam() {
+              try { if (camDev != null) { camDev.stopPreview(); camDev.release(); } } catch (Exception e) {}
+              camDev = null;
+            }
             private View column(int color, boolean accept, String label, View.OnClickListener l) {
               LinearLayout c = new LinearLayout(this);
               c.setOrientation(LinearLayout.VERTICAL);
@@ -1500,6 +1533,7 @@ jobs:
             }
 
             private void doDecline() {
+              stopCam();
             CallHelper.markDone(callId);
               CallHelper.stopRing();
               cancelNotif();
@@ -1508,6 +1542,7 @@ jobs:
             }
 
             private void doAccept() {
+              stopCam();
               CallHelper.stopRing();
               cancelNotif();
               final Runnable launch = new Runnable() {
