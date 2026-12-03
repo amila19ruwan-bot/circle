@@ -97,6 +97,50 @@ jobs:
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>#' AndroidManifest.xml
           cat AndroidManifest.xml
 
+      - name: Add native WebRTC engine (stage 1)
+        run: |
+          cd app/android/app
+          sed -i '0,/dependencies {/s//dependencies {\n    implementation "io.github.webrtc-sdk:android:125.6422.07"/' build.gradle
+          cat > src/main/java/com/circle/test/NativeRtc.java <<'JAVA'
+          package com.circle.test;
+
+          import android.content.Context;
+          import org.webrtc.MediaConstraints;
+          import org.webrtc.PeerConnectionFactory;
+          import org.webrtc.AudioSource;
+          import org.webrtc.AudioTrack;
+
+          /* Stage 1: native WebRTC core. Initialises the engine and builds a local audio track.
+             Not used by the app yet; the web call still runs in the WebView. */
+          public class NativeRtc {
+            private static PeerConnectionFactory factory;
+
+            public static synchronized PeerConnectionFactory factory(Context ctx) {
+              if (factory == null) {
+                PeerConnectionFactory.initialize(
+                  PeerConnectionFactory.InitializationOptions.builder(ctx.getApplicationContext()).createInitializationOptions());
+                factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+              }
+              return factory;
+            }
+
+            /* quick check that the engine works on this phone: makes a local mic track and frees it */
+            public static boolean selfTest(Context ctx) {
+              try {
+                PeerConnectionFactory f = factory(ctx);
+                AudioSource src = f.createAudioSource(new MediaConstraints());
+                AudioTrack track = f.createAudioTrack("circle-selftest", src);
+                track.dispose();
+                src.dispose();
+                return true;
+              } catch (Throwable t) {
+                return false;
+              }
+            }
+          }
+
+          JAVA
+
       - name: Add pull-to-refresh and back button
         run: |
           cd app/android/app
