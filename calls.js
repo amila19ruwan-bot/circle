@@ -138,7 +138,7 @@ function peerChannel(id){
 async function sendSig(to, payload){
   try {
     const ch = await Promise.race([peerChannel(to), new Promise((_, rej) => setTimeout(rej, 8000))]);
-    const r = ch.send({ type: "broadcast", event: "sig", payload: { ...payload, from: me.id } });
+    const r = await ch.send({ type: "broadcast", event: "sig", payload: { ...payload, from: me.id } });
     if (r && r !== "ok") setSt("Signal not sent (" + payload.type + "): " + r);
   } catch (e) { setSt("Signal failed (" + payload.type + "): " + (e && e.message || e)); }
 }
@@ -470,7 +470,7 @@ function flushIce(){
 function connected(){
   const c = call; if (!c || c.state === "connected") return;
   clearTimeout(c.dcT); clearTimeout(c.connT);
-  c.state = "connected"; c.t0 = Date.now();
+  c.state = "connected"; c.t0 = Date.now(); setSt("");
   const ui = document.getElementById("call-ui"); if (ui) ui.classList.add("cl-on");
   paintTime(); c.tick = setInterval(paintTime, 1000);
   c.statsI = setInterval(clStats, 3000); setTimeout(clStats, 1200);
