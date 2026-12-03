@@ -2118,6 +2118,7 @@ jobs:
               final Runnable launch = new Runnable() {
                 public void run() {
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
+                    CallHelper.markDone(callId);
                     NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
                     Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
                     ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
