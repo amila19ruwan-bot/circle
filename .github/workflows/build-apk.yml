@@ -234,6 +234,7 @@ jobs:
               appCtx = ctx.getApplicationContext();
               final android.content.SharedPreferences sp = appCtx.getSharedPreferences("circle_native", 0);
               final String rt = sp.getString("refresh", null);
+              if (rt == null) { NativeCallActivity.status("Signal: no saved login"); return; }
               if (rt == null) return;
               new Thread(() -> {
                 try {
@@ -249,16 +250,17 @@ jobs:
                             MediaType.parse("application/json")))
                       .build();
                     try (Response r = http.newCall(rq).execute()) {
-                      if (!r.isSuccessful() || r.body() == null) return;
+                      if (!r.isSuccessful() || r.body() == null) { NativeCallActivity.status("Signal: refresh failed " + r.code()); return; }
                       JSONObject j = new JSONObject(r.body().string());
                       saveSession(j);
                       acc = j.getString("access_token");
                       uid = j.getJSONObject("user").getString("id");
                     }
                   }
+                  NativeCallActivity.status("Signal: connecting");
                   token = acc; userId = uid;
                   h.post(() -> { if (token != null && ws == null) connect(); });
-                } catch (Exception e) { Log.w(TAG, "restore: " + e); }
+                } catch (Exception e) { Log.w(TAG, "restore: " + e); NativeCallActivity.status("Signal: " + e); }
               }).start();
             }
 
@@ -267,12 +269,14 @@ jobs:
               String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
+                NativeCallActivity.status("Signal: open");
                   Log.i(TAG, "socket open");
                             join();
                   beat();
                 }
                 @Override public void onMessage(WebSocket w, String text) { handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
+                NativeCallActivity.status("Signal failed: " + t);
                   Log.w(TAG, "socket failed: " + t);
                             retry();
                 }
@@ -617,10 +621,11 @@ jobs:
             static SurfaceViewRenderer localView;
             static volatile android.app.Activity screen;
             static volatile android.widget.TextView statusView;
+            static volatile String last = "Starting...";
 
             static void status(final String t) {
               final android.widget.TextView v = statusView;
-              if (v != null) v.post(new Runnable() { public void run() { v.setText(t); } });
+              last = t; if (v != null) v.post(new Runnable() { public void run() { v.setText(t); } });
             }
 
             static void closeScreen() {
@@ -706,7 +711,7 @@ jobs:
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
               st.setTextSize(15);
-              st.setText("Starting...");
+              st.setText(NativeCallActivity.last);
               FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
               slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
               slp.setMargins(0, 160, 0, 0);
