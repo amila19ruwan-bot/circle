@@ -316,6 +316,7 @@ jobs:
             static void handle(String text) {
               try {
                 JSONObject m = new JSONObject(text);
+                if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload"); NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
@@ -324,6 +325,7 @@ jobs:
                 Log.i(TAG, "sig " + inner);
           if (inner != null && appCtx != null) {
             String ty = inner.optString("type", "");
+            NativeCallActivity.status("Got: " + ty);
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
