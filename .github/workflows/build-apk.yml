@@ -316,7 +316,7 @@ jobs:
             static void handle(String text) {
               try {
                 JSONObject m = new JSONObject(text);
-                if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload"); NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); return; }
+                if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload"); NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   JSONObject pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) sendTo(tp.substring("realtime:call-".length()), pl); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
@@ -336,6 +336,7 @@ jobs:
             }
 
             static int sendRef = 100;
+          static final java.util.Map<String, JSONObject> pendingSend = new java.util.HashMap<>();
           static final java.util.Set<String> joinedPeers = new java.util.HashSet<>();
 
           /* sends one call message to the other person's channel (joins it first the first time) */
@@ -352,6 +353,8 @@ jobs:
                   .put("payload", new JSONObject().put("config", cfg).put("access_token", token))
                   .put("ref", String.valueOf(++sendRef)).put("join_ref", String.valueOf(sendRef)).toString());
                 joinedPeers.add(peer);
+                pendingSend.put(peer, payload);
+                return;
               }
               ws.send(new JSONObject().put("topic", topic).put("event", "broadcast")
                 .put("payload", new JSONObject().put("type", "broadcast").put("event", "sig").put("payload", payload))
