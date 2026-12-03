@@ -303,6 +303,7 @@ jobs:
 
       - name: Add native call engine (stage 3, not started yet)
         run: |
+          cd app/android/app
           cat > src/main/java/com/circle/test/NativeCall.java <<'JAVA'
           package com.circle.test;
 
@@ -537,6 +538,7 @@ jobs:
 
       - name: Add native call renderers (stage 3)
         run: |
+          cd app/android/app
           cat > src/main/java/com/circle/test/NativeCallActivity.java <<'JAVA'
           package com.circle.test;
 
@@ -1913,7 +1915,4 @@ jobs:
             holder.setVisibility(View.GONE);
           }
 
-          loadPhoto(photo, initial);
-
-              h.postDelayed(new Runnable() {
-        
+          loadPhoto(photo, initia
