@@ -173,6 +173,7 @@ jobs:
             static boolean started = false;
             static WebSocket ws;
             static WebView webRef;
+          static android.content.Context appCtx;
             /* shows a small message on the app screen for a few seconds */
             static void toast(final String msg){ h.post(() -> { if (webRef != null) webRef.evaluateJavascript("(function(t){var d=document.createElement('div');d.textContent=t;d.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:9999;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;font:600 14px system-ui;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},3500);})(" + JSONObject.quote(msg) + ")", null); }); }
             static String token, userId;
@@ -183,6 +184,7 @@ jobs:
               if (started) return;
               started = true;
               webRef = wv;
+          appCtx = wv.getContext().getApplicationContext();
               h.post(() -> wv.evaluateJavascript(
                 "(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()",
                 v -> {
@@ -256,13 +258,306 @@ jobs:
                 if (!"sig".equals(p.optString("event"))) return;
                 JSONObject inner = p.optJSONObject("payload");
                 Log.i(TAG, "sig " + inner);
+          if (inner != null && appCtx != null) {
+            String ty = inner.optString("type", "");
+            if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
+            else if ("ice".equals(ty)) NativeCall.onIce(inner);
+          }
               } catch (Exception e) {
                 Log.w(TAG, "bad message: " + e);
               }
             }
 
-            static void retry() {
+            static int sendRef = 100;
+          static final java.util.Set<String> joinedPeers = new java.util.HashSet<>();
+
+          /* sends one call message to the other person's channel (joins it first the first time) */
+          static synchronized void sendTo(String peer, JSONObject payload) {
+            if (ws == null || peer == null || token == null) return;
+            try {
+              String topic = "realtime:call-" + peer;
+              if (!joinedPeers.contains(peer)) {
+                JSONObject cfg = new JSONObject()
+                  .put("broadcast", new JSONObject().put("ack", false).put("self", false))
+                  .put("presence", new JSONObject().put("key", ""))
+                  .put("postgres_changes", new JSONArray());
+                ws.send(new JSONObject().put("topic", topic).put("event", "phx_join")
+                  .put("payload", new JSONObject().put("config", cfg).put("access_token", token))
+                  .put("ref", String.valueOf(++sendRef)).put("join_ref", String.valueOf(sendRef)).toString());
+                joinedPeers.add(peer);
+              }
+              ws.send(new JSONObject().put("topic", topic).put("event", "broadcast")
+                .put("payload", new JSONObject().put("type", "broadcast").put("event", "sig").put("payload", payload))
+                .put("ref", String.valueOf(++sendRef)).toString());
+            } catch (Exception e) {
+              Log.w(TAG, "sendTo failed: " + e);
+            }
+          }
+
+          static void retry() {
               h.postDelayed(() -> { if (token != null) connect(); }, 3000);
+            }
+          }
+
+          JAVA
+
+      - name: Add native call engine (stage 3, not started yet)
+        run: |
+          cat > src/main/java/com/circle/test/NativeCall.java <<'JAVA'
+          package com.circle.test;
+
+          import android.content.Context;
+          import android.util.Log;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import okhttp3.OkHttpClient;
+          import okhttp3.Request;
+          import okhttp3.RequestBody;
+          import okhttp3.Response;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import org.webrtc.AudioSource;
+          import org.webrtc.AudioTrack;
+          import org.webrtc.Camera2Enumerator;
+          import org.webrtc.CameraVideoCapturer;
+          import org.webrtc.DefaultVideoDecoderFactory;
+          import org.webrtc.DefaultVideoEncoderFactory;
+          import org.webrtc.EglBase;
+          import org.webrtc.IceCandidate;
+          import org.webrtc.MediaConstraints;
+          import org.webrtc.MediaStreamTrack;
+          import org.webrtc.PeerConnection;
+          import org.webrtc.PeerConnectionFactory;
+          import org.webrtc.RtpTransceiver;
+          import org.webrtc.SdpObserver;
+          import org.webrtc.SessionDescription;
+          import org.webrtc.SurfaceTextureHelper;
+          import org.webrtc.VideoSource;
+          import org.webrtc.VideoTrack;
+
+          /* Stage 3: native call media. Answers a call from the web caller using the same signal
+             messages as calls.js (accept, offer, answer, ice). Not wired to the accept button yet. */
+          public class NativeCall {
+            static final String TAG = "CircleCall";
+            static final String HOST = "swmokmlkpkojbjevxunj.supabase.co";
+            static final OkHttpClient http = new OkHttpClient();
+
+            static EglBase egl;
+            static PeerConnectionFactory pcf;
+            static PeerConnection pc;
+            static AudioSource aSrc;
+            static AudioTrack aTrack;
+            static VideoSource vSrc;
+            static VideoTrack vTrack;
+            static CameraVideoCapturer cam;
+            static SurfaceTextureHelper camHelper;
+            static String callId, peerId, myId, token;
+            static List<PeerConnection.IceServer> ice = new ArrayList<>();
+            static boolean stunOnly = true;
+
+            /* one factory with video codecs (the audio-only factory in NativeRtc has none) */
+            static synchronized PeerConnectionFactory factory(Context ctx) {
+              if (pcf == null) {
+                egl = EglBase.create();
+                PeerConnectionFactory.initialize(
+                  PeerConnectionFactory.InitializationOptions.builder(ctx.getApplicationContext()).createInitializationOptions());
+                pcf = PeerConnectionFactory.builder()
+                  .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
+                  .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
+                  .createPeerConnectionFactory();
+              }
+              return pcf;
+            }
+
+            /* TURN from the same Edge Function the web call uses */
+            static void loadIce(String accessToken) {
+              ice = new ArrayList<>();
+              ice.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+              try {
+                RequestBody body = RequestBody.create("{}", okhttp3.MediaType.parse("application/json"));
+                Request req = new Request.Builder()
+                  .url("https://" + HOST + "/functions/v1/turn-credentials")
+                  .post(body)
+                  .header("apikey", NativeSignal.KEY)
+                  .header("Authorization", "Bearer " + accessToken)
+                  .build();
+                try (Response r = http.newCall(req).execute()) {
+                  if (!r.isSuccessful() || r.body() == null) { Log.w(TAG, "turn " + r.code()); return; }
+                  JSONObject j = new JSONObject(r.body().string());
+                  JSONArray list = j.optJSONArray("iceServers");
+                  if (list == null) list = j.optJSONArray("ice_servers");
+                  if (list == null) return;
+                  for (int i = 0; i < list.length(); i++) {
+                    JSONObject s = list.getJSONObject(i);
+                    JSONArray urls = s.optJSONArray("urls");
+                    List<String> u = new ArrayList<>();
+                    if (urls != null) { for (int k = 0; k < urls.length(); k++) u.add(urls.getString(k)); }
+                    else u.add(s.getString("urls"));
+                    PeerConnection.IceServer.Builder b = PeerConnection.IceServer.builder(u);
+                    if (s.has("username")) b.setUsername(s.getString("username"));
+                    if (s.has("credential")) b.setPassword(s.getString("credential"));
+                    ice.add(b.createIceServer());
+                  }
+                  stunOnly = false;
+                }
+              } catch (Exception e) {
+                Log.w(TAG, "turn failed, STUN only: " + e);
+              }
+            }
+
+            /* the callee side: accept, then wait for the caller's offer */
+            public static synchronized void answer(final Context ctx, final String cid, final String from,
+                                                   final String me, final String accessToken, final boolean video) {
+              callId = cid; peerId = from; myId = me; token = accessToken;
+              new Thread(() -> {
+                loadIce(accessToken);
+                factory(ctx);
+                try {
+                  JSONObject acc = new JSONObject().put("type", "accept").put("callId", cid);
+                  NativeSignal.sendTo(from, acc);
+                } catch (Exception e) { Log.w(TAG, "accept: " + e); }
+              }).start();
+            }
+
+            static void buildPc(final Context ctx, boolean video) {
+              PeerConnection.RTCConfiguration cfg = new PeerConnection.RTCConfiguration(ice);
+              cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+              pc = pcf.createPeerConnection(cfg, new PeerConnection.Observer() {
+                public void onSignalingChange(PeerConnection.SignalingState s) { Log.i(TAG, "signaling " + s); }
+                public void onIceConnectionChange(PeerConnection.IceConnectionState s) { Log.i(TAG, "ice " + s); }
+                public void onIceConnectionReceivingChange(boolean b) { }
+                public void onIceGatheringChange(PeerConnection.IceGatheringState s) { }
+                public void onIceCandidate(IceCandidate c) { sendIce(c); }
+                public void onIceCandidatesRemoved(IceCandidate[] cs) { }
+                public void onAddStream(org.webrtc.MediaStream s) { }
+                public void onRemoveStream(org.webrtc.MediaStream s) { }
+                public void onDataChannel(org.webrtc.DataChannel d) { }
+                public void onRenegotiationNeeded() { }
+                public void onAddTrack(org.webrtc.RtpReceiver r, org.webrtc.MediaStream[] s) { }
+                public void onTrack(RtpTransceiver t) {
+                  MediaStreamTrack tr = t.getReceiver().track();
+                  if (tr instanceof VideoTrack) {
+                    NativeCallActivity.attachRemote((VideoTrack) tr);
+                  }
+                }
+              });
+              /* local mic */
+              aSrc = pcf.createAudioSource(new MediaConstraints());
+              aTrack = pcf.createAudioTrack("circle-audio", aSrc);
+              pc.addTrack(aTrack, Collections.singletonList("circle"));
+              /* local camera, only for video calls */
+              if (video) startCamera(ctx);
+            }
+
+            static void startCamera(Context ctx) {
+              Camera2Enumerator en = new Camera2Enumerator(ctx);
+              String front = null;
+              for (String n : en.getDeviceNames()) { if (en.isFrontFacing(n)) { front = n; break; } }
+              if (front == null && en.getDeviceNames().length > 0) front = en.getDeviceNames()[0];
+              if (front == null) return;
+              cam = en.createCapturer(front, null);
+              camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
+              vSrc = pcf.createVideoSource(false);
+              cam.initialize(camHelper, ctx.getApplicationContext(), vSrc.getCapturerObserver());
+              cam.startCapture(640, 480, 20);
+              vTrack = pcf.createVideoTrack("circle-video", vSrc);
+              pc.addTrack(vTrack, Collections.singletonList("circle"));
+              NativeCallActivity.attachLocal(vTrack);
+            }
+
+            /* called from NativeSignal when the caller's offer arrives */
+            public static synchronized void onOffer(final Context ctx, JSONObject p) {
+              if (pc != null || callId == null) return;
+              final String sdp;
+              try { sdp = p.getJSONObject("sdp").getString("sdp"); }
+              catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
+              buildPc(ctx, true);
+              SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
+              pc.setRemoteDescription(new SdpObserverAdapter() {
+                public void onSetSuccess() {
+                  pc.createAnswer(new SdpObserverAdapter() {
+                    public void onCreateSuccess(final SessionDescription ans) {
+                      pc.setLocalDescription(new SdpObserverAdapter() {
+                        public void onSetSuccess() {
+                          try {
+                            JSONObject sd = new JSONObject().put("type", "answer").put("sdp", ans.description);
+                            sendTo(new JSONObject().put("type", "answer").put("callId", callId).put("sdp", sd));
+                          } catch (Exception e) { Log.w(TAG, "answer " + e); }
+                        }
+                      }, ans);
+                    }
+                  }, new MediaConstraints());
+                }
+              }, offer);
+            }
+
+            /* remote ICE candidates from the caller */
+            public static synchronized void onIce(JSONObject p) {
+              if (pc == null) return;
+              try {
+                JSONArray cs = p.optJSONArray("cands");
+                if (cs == null) return;
+                for (int i = 0; i < cs.length(); i++) {
+                  JSONObject c = cs.getJSONObject(i);
+                  pc.addIceCandidate(new IceCandidate(c.optString("sdpMid", "0"), c.optInt("sdpMLineIndex", 0), c.getString("candidate")));
+                }
+              } catch (Exception e) { Log.w(TAG, "ice " + e); }
+            }
+
+            static void sendIce(IceCandidate c) {
+              try {
+                JSONObject cj = new JSONObject().put("candidate", c.sdp).put("sdpMid", c.sdpMid).put("sdpMLineIndex", c.sdpMLineIndex);
+                sendTo(new JSONObject().put("type", "ice").put("callId", callId).put("cands", new JSONArray().put(cj)));
+              } catch (Exception e) { Log.w(TAG, "send ice " + e); }
+            }
+
+            static void sendTo(JSONObject payload) throws Exception {
+              payload.put("from", myId);
+              NativeSignal.sendTo(peerId, payload);
+            }
+
+            public static synchronized void end() {
+              try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
+              cam = null;
+              if (pc != null) { pc.close(); pc = null; }
+              callId = null; peerId = null;
+            }
+
+            /* minimal SdpObserver so each callback can override only what it needs */
+            static class SdpObserverAdapter implements SdpObserver {
+              public void onCreateSuccess(SessionDescription d) { }
+              public void onSetSuccess() { }
+              public void onCreateFailure(String s) { Log.w(TAG, "create failed " + s); }
+              public void onSetFailure(String s) { Log.w(TAG, "set failed " + s); }
+            }
+          }
+
+          JAVA
+
+      - name: Add native call renderers (stage 3)
+        run: |
+          cat > src/main/java/com/circle/test/NativeCallActivity.java <<'JAVA'
+          package com.circle.test;
+
+          import org.webrtc.VideoTrack;
+          import org.webrtc.SurfaceViewRenderer;
+
+          /* Stage 3: holds the native video renderers. Not started yet; the accept button still goes to the web call. */
+          public class NativeCallActivity {
+            static volatile VideoTrack remoteTrack;
+            static volatile VideoTrack localTrack;
+            static SurfaceViewRenderer remoteView;
+            static SurfaceViewRenderer localView;
+
+            static void attachRemote(VideoTrack t) {
+              remoteTrack = t;
+              if (remoteView != null) t.addSink(remoteView);
+            }
+
+            static void attachLocal(VideoTrack t) {
+              localTrack = t;
+              if (localView != null) t.addSink(localView);
             }
           }
 
@@ -1621,237 +1916,4 @@ jobs:
           loadPhoto(photo, initial);
 
               h.postDelayed(new Runnable() {
-                public void run() { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); }
-              }, 43000);
-
-              warmUp();
-              if (in.getBooleanExtra("autoAccept", false)) doAccept();
-            }
-
-            /* own camera for the ring screen preview (front camera); always released before the call page opens it */
-            private android.view.TextureView camView;
-            private android.hardware.Camera camDev;
-            private void startCam(android.graphics.SurfaceTexture st) {
-              try {
-                int idx = 0;
-                android.hardware.Camera.CameraInfo ci = new android.hardware.Camera.CameraInfo();
-                for (int i = 0; i < android.hardware.Camera.getNumberOfCameras(); i++) {
-                  android.hardware.Camera.getCameraInfo(i, ci);
-                  if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) { idx = i; break; }
-                }
-                camDev = android.hardware.Camera.open(idx);
-                camDev.setDisplayOrientation(90);
-                camDev.setPreviewTexture(st);
-                camDev.startPreview();
-              } catch (Exception e) { stopCam(); }
-            }
-            private void stopCam() {
-              try { if (camDev != null) { camDev.stopPreview(); camDev.release(); } } catch (Exception e) {}
-              camDev = null;
-            }
-            private View column(int color, boolean accept, String label, View.OnClickListener l) {
-              LinearLayout c = new LinearLayout(this);
-              c.setOrientation(LinearLayout.VERTICAL);
-              c.setGravity(Gravity.CENTER_HORIZONTAL);
-              FrameLayout f = new FrameLayout(this);
-              GradientDrawable g = new GradientDrawable();
-              g.setShape(GradientDrawable.OVAL);
-              g.setColor(color);
-              f.setBackground(g);
-              f.setElevation(dp(8));
-              ImageView ic = new ImageView(this);
-              ic.setImageResource(android.R.drawable.ic_menu_call);
-              ic.setColorFilter(Color.WHITE);
-              if (!accept) ic.setRotation(135);
-              FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER);
-              f.addView(ic, ilp);
-              f.setOnClickListener(l);
-              c.addView(f, new LinearLayout.LayoutParams(dp(86), dp(86)));
-              TextView t = new TextView(this);
-              t.setText(label);
-              t.setTextColor(Color.WHITE);
-              t.setTextSize(16);
-              LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
-              tlp.topMargin = dp(10);
-              c.addView(t, tlp);
-              return c;
-            }
-
-            private void loadPhoto(final ImageView iv, final TextView initial) {
-              if (avatar == null || !avatar.startsWith("http")) return;
-              new Thread(new Runnable() {
-                public void run() {
-                  try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(avatar).openConnection();
-                    c.setConnectTimeout(6000);
-                    c.setReadTimeout(6000);
-                    final Bitmap bm = BitmapFactory.decodeStream(c.getInputStream());
-                    c.disconnect();
-                    if (bm != null) {
-                      CallHelper.callerBitmap = bm;
-                      runOnUiThread(new Runnable() {
-                        public void run() { iv.setImageBitmap(bm); iv.setVisibility(View.VISIBLE); initial.setVisibility(View.INVISIBLE); }
-                      });
-                    }
-                  } catch (Exception e) {}
-                }
-              }).start();
-            }
-
-            private void cancelNotif() {
-              try {
-                ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(CallHelper.NOTIF_ID);
-              } catch (Exception e) {}
-            }
-
-            private void doDecline() {
-              stopCam();
-            CallHelper.markDone(callId);
-              CallHelper.stopRing();
-              cancelNotif();
-              CallHelper.sendDecline(getApplicationContext(), callerId, callId);
-              finish();
-            }
-
-            private void doAccept() {
-              stopCam();
-              CallHelper.stopRing();
-              cancelNotif();
-              final Runnable launch = new Runnable() {
-                public void run() {
-                  CallHelper.pendingAcceptId = callId;
-                  CallHelper.pendingAt = System.currentTimeMillis();
-                  CallHelper.pendingName = callerName;
-                  CallHelper.pendingKind = callKind;
-                  CallHelper.pendingCallerId = callerId;
-                  CallHelper.pendingAvatar = avatar;
-                  Intent i = new Intent(IncomingCallActivity.this, MainActivity.class);
-                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                  startActivity(i);
-                  finish();
-                }
-              };
-              KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-              if (Build.VERSION.SDK_INT >= 26 && km != null && km.isKeyguardLocked()) {
-                km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
-                  @Override public void onDismissSucceeded() { launch.run(); }
-                });
-              } else {
-                launch.run();
-              }
-            }
-
-            @Override
-            protected void onDestroy() {
-              super.onDestroy();
-              if (current == this) current = null;
-              h.removeCallbacksAndMessages(null);
-              /* keep the warm WebView alive a few seconds after Accept, so the app's own WebView can reuse the running Chromium */
-              final android.webkit.WebView w = warm; warm = null;
-              if (w != null) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-                public void run() { try { w.destroy(); } catch (Throwable t) {} }
-              }, 6000);
-            }
-          }
-          JAVA
-          sed -i "s#__SITE_URL__#$SITE_URL#g" "$GITHUB_WORKSPACE/app/android/app/src/main/java/com/circle/test/IncomingCallActivity.java"
-
-          cd "$GITHUB_WORKSPACE/app/android/app/src/main"
-          mkdir -p res/xml
-          cat > res/xml/file_paths.xml <<'XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <paths>
-              <external-files-path name="updates" path="Download/" />
-          </paths>
-          XML
-          python3 - <<'PY'
-          p = "AndroidManifest.xml"
-          s = open(p).read()
-          comps = """
-              <activity android:name=".IncomingCallActivity" android:exported="false"
-                  android:launchMode="singleTask" android:excludeFromRecents="true"
-                  android:showWhenLocked="true" android:turnScreenOn="true"
-                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-              <service android:name=".CircleMessagingService" android:exported="false">
-                  <intent-filter android:priority="100">
-                      <action android:name="com.google.firebase.MESSAGING_EVENT" />
-                  </intent-filter>
-              </service>
-              <receiver android:name=".CallActionReceiver" android:exported="false" />
-              <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider"
-                  android:exported="false" android:grantUriPermissions="true">
-                  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
-              </provider>
-          """
-          perms = """
-              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-              <uses-permission android:name="android.permission.VIBRATE" />
-              <uses-permission android:name="android.permission.WAKE_LOCK" />
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-          """
-
-          # --- background call support: Picture-in-Picture + foreground service ---
-          # the first "<activity" in the manifest is Capacitor's MainActivity (comps is not inserted yet)
-          s = s.replace("<activity", '<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"', 1)
-          comps += """
-              <service android:name=".CallService" android:exported="false"
-                  android:foregroundServiceType="microphone|camera" />
-          """
-          perms += """
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
-          """
-
-          s = s.replace("</application>", comps + "</application>", 1)
-          s = s.replace("</manifest>", perms + "</manifest>", 1)
-          open(p, "w").write(s)
-          PY
-          cat AndroidManifest.xml
-
-      - name: Set app icon from repo
-        run: |
-          ls -la "$GITHUB_WORKSPACE"/icon-*.png
-          cd app/android/app/src/main/res
-          rm -rf mipmap-anydpi-v26
-          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            cp "$GITHUB_WORKSPACE/icon-512.png" $d/ic_launcher.png
-            cp "$GITHUB_WORKSPACE/icon-512.png" $d/ic_launcher_round.png
-            cp "$GITHUB_WORKSPACE/icon-512.png" $d/ic_launcher_foreground.png
-          done
-
-      - name: Use the same signing key and a higher version on every build (so a new APK installs over the old one)
-        run: |
-          mkdir -p ~/.android
-          if [ -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
-            cp "$GITHUB_WORKSPACE/debug.keystore" ~/.android/debug.keystore
-          else
-            base64 -d "$GITHUB_WORKSPACE/debug.keystore.b64" > ~/.android/debug.keystore
-          fi
-          ls -la ~/.android/debug.keystore
-          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.${{ github.run_number }}\"/" app/android/app/build.gradle
-          grep -n "versionCode\|versionName" app/android/app/build.gradle
-
-      - name: Build debug APK
-        run: |
-          cd app/android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Copy APK
-        run: cp app/android/app/build/outputs/apk/debug/app-debug.apk Circle.apk
-
-      - name: Keep APK as a build artifact (backup if the release upload fails)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Circle-apk
-          path: Circle.apk
-
-      - name: Publish APK to Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-${{ github.run_number }}
-          name: Circle APK ${{ github.run_number }}
-          files: Circle.apk
+        
