@@ -67,11 +67,11 @@ let callCh = null, callPeerCh = {}, call = null, callStarting = false;
 
 const CL_CSS = `
 #call-ui{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;color:#fff;
-  background:linear-gradient(160deg,#1747D9,#4A35D8 60%,#2a1a7a);padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);overflow:hidden}
+  background:#0d0d12;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);overflow:hidden}
 #call-ui video{background:#000}
 #call-ui .cl-rv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #call-ui .cl-lv{position:absolute;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);width:96px;height:136px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3;transform:scaleX(-1)}
-#call-ui .cl-poff{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1747D9,#4A35D8 60%,#2a1a7a)}
+#call-ui .cl-poff{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:#0d0d12}
 #call-ui .cl-mid{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px;text-shadow:0 1px 8px rgba(0,0,0,.35)}
 #call-ui .cl-mid .av{width:128px;height:128px;border-radius:50%;object-fit:cover;font-size:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;box-shadow:0 0 0 6px rgba(255,255,255,.18)}
 #call-ui .cl-name{font-size:26px;font-weight:700}
