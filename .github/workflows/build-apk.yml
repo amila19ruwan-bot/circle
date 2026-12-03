@@ -158,6 +158,8 @@ jobs:
           import okhttp3.Response;
           import okhttp3.WebSocket;
           import okhttp3.WebSocketListener;
+          import okhttp3.MediaType;
+          import okhttp3.RequestBody;
           import org.json.JSONArray;
           import org.json.JSONObject;
 
@@ -194,12 +196,70 @@ jobs:
                     JSONObject s = new JSONObject(raw);
                     token = s.getString("access_token");
                     userId = s.getJSONObject("user").getString("id");
+                    saveSession(s);
                     connect();
                   } catch (Exception e) {
                     Log.w(TAG, "no login yet: " + e);
                     started = false;
                   }
                 }));
+            }
+
+            /* keep the login after the app closes, so a ring can still be answered natively */
+            static void saveSession(JSONObject s) {
+              try {
+                if (appCtx == null) return;
+                appCtx.getSharedPreferences("circle_native", 0).edit()
+                  .putString("access", s.getString("access_token"))
+                  .putString("refresh", s.getString("refresh_token"))
+                  .putString("uid", s.getJSONObject("user").getString("id"))
+                  .putLong("exp", s.optLong("expires_at", 0)).apply();
+              } catch (Exception e) { Log.w(TAG, "save session: " + e); }
+            }
+
+            /* called when the app is paused: copy the newest login from the web page */
+            static void snapshot(final WebView wv) {
+              if (wv == null) return;
+              wv.evaluateJavascript("(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()", v -> {
+                try {
+                  if (v == null || v.equals("null")) return;
+                  saveSession(new JSONObject(new JSONArray("[" + v + "]").getString(0)));
+                } catch (Exception e) { }
+              });
+            }
+
+            /* app closed: restore the saved login, refresh it if old, then connect the signal socket */
+            static void restoreAndConnect(final android.content.Context ctx) {
+              if (token != null || ws != null) return;
+              appCtx = ctx.getApplicationContext();
+              final android.content.SharedPreferences sp = appCtx.getSharedPreferences("circle_native", 0);
+              final String rt = sp.getString("refresh", null);
+              if (rt == null) return;
+              new Thread(() -> {
+                try {
+                  String acc = sp.getString("access", null);
+                  String uid = sp.getString("uid", null);
+                  long exp = sp.getLong("exp", 0);
+                  if (acc == null || uid == null) return;
+                  if (exp * 1000L - System.currentTimeMillis() < 120000L) {
+                    Request rq = new Request.Builder()
+                      .url("https://" + HOST + "/auth/v1/token?grant_type=refresh_token")
+                      .addHeader("apikey", KEY)
+                      .post(RequestBody.create(new JSONObject().put("refresh_token", rt).toString(),
+                            MediaType.parse("application/json")))
+                      .build();
+                    try (Response r = http.newCall(rq).execute()) {
+                      if (!r.isSuccessful() || r.body() == null) return;
+                      JSONObject j = new JSONObject(r.body().string());
+                      saveSession(j);
+                      acc = j.getString("access_token");
+                      uid = j.getJSONObject("user").getString("id");
+                    }
+                  }
+                  token = acc; userId = uid;
+                  h.post(() -> { if (token != null && ws == null) connect(); });
+                } catch (Exception e) { Log.w(TAG, "restore: " + e); }
+              }).start();
             }
 
             static void connect() {
@@ -1133,6 +1193,12 @@ jobs:
             }
 
             @Override
+            public void onPause() {
+              super.onPause();
+              try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
+            }
+
+            @Override
             public void onStop() {
               super.onStop();
               CallHelper.foreground = false;
@@ -1862,6 +1928,7 @@ jobs:
                   | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
 
               Intent in = getIntent();
+              NativeSignal.restoreAndConnect(getApplicationContext());
               if (in.getStringExtra("callId") != null) callId = in.getStringExtra("callId");
               if (in.getStringExtra("callerId") != null) callerId = in.getStringExtra("callerId");
               if (in.getStringExtra("callerName") != null) callerName = in.getStringExtra("callerName");
