@@ -252,7 +252,7 @@ async function onSig(p){
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
-  else if (p.type === "offer" && !call.caller){ if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
+  else if (p.type === "offer" && !call.caller){ setSt("Step: offer received"); if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
   else if (p.type === "answer" && call.caller && call.pc){
     /* v72: the answer can arrive twice at almost the same moment; the flag is set before the await so the second copy is ignored */
     if (call.gotAns) return;
@@ -419,7 +419,7 @@ async function acceptCall(){
     return;
   }
   if (call !== c){ mediaP.then(s => stopStream(s), () => {}); return; }
-  sendSig(c.peer, { type: "accept", callId: c.id });
+  setSt("Step: accept sent"); sendSig(c.peer, { type: "accept", callId: c.id });
   try {
     c.stream = await mediaP;
   } catch (e) {
@@ -446,7 +446,7 @@ async function gotOffer(sdp){
     await waitGather(pc, 1500, true); /* answer carries our first candidates inside the SDP, the rest trickle */
     if (call !== c) return;
     c.ansSdp = sdpOf(pc, ans);
-    sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
+    setSt("Step: answer sent"); sendSig(c.peer, { type: "answer", callId: c.id, sdp: c.ansSdp });
   } catch (e) { console.warn("gotOffer", e); c.failWhy = "answer: " + (e && e.message); endCall("failed"); }
 }
 /* if the call is still "connecting" after 20s, end it and show WHY (ice state, candidates, TURN, offer/answer) */
