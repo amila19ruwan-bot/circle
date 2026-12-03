@@ -339,7 +339,7 @@ jobs:
               if (cover != null) return;
               FrameLayout f = new FrameLayout(this);
               f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                  new int[]{0xFF0E3FD6, 0xFF2C2BC9, 0xFF140F6B, 0xFF0A1050}));
+                  new int[]{0xFF0D0D12, 0xFF14141C, 0xFF0D0D12, 0xFF08080C}));
               f.setClickable(true);
               LinearLayout col = new LinearLayout(this);
               col.setOrientation(LinearLayout.VERTICAL);
