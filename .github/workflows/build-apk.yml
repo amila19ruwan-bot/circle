@@ -262,6 +262,7 @@ jobs:
             String ty = inner.optString("type", "");
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
+            else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
               } catch (Exception e) {
                 Log.w(TAG, "bad message: " + e);
@@ -523,6 +524,7 @@ jobs:
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
               callId = null; peerId = null;
+              NativeCallActivity.closeScreen();
             }
 
             /* minimal SdpObserver so each callback can override only what it needs */
@@ -551,6 +553,12 @@ jobs:
             static volatile VideoTrack localTrack;
             static SurfaceViewRenderer remoteView;
             static SurfaceViewRenderer localView;
+            static volatile android.app.Activity screen;
+
+            static void closeScreen() {
+              final android.app.Activity s = screen;
+              if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
+            }
 
             static void attachRemote(VideoTrack t) {
               remoteTrack = t;
@@ -560,6 +568,99 @@ jobs:
             static void attachLocal(VideoTrack t) {
               localTrack = t;
               if (localView != null) t.addSink(localView);
+            }
+          }
+
+          JAVA
+
+      - name: Add native call screen (stage 4)
+        run: |
+          cd app/android/app
+          cat > src/main/java/com/circle/test/NativeCallScreen.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import org.json.JSONObject;
+          import org.webrtc.SurfaceViewRenderer;
+
+          /* Stage 4: native in-call screen (video + hang up). Opened from IncomingCallActivity when the native path is used. */
+          public class NativeCallScreen extends Activity {
+            SurfaceViewRenderer remote, local;
+
+            @Override
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+              getWindow().setStatusBarColor(0xFF0D0D12);
+              NativeCall.factory(getApplicationContext());
+
+              FrameLayout root = new FrameLayout(this);
+              root.setBackgroundColor(0xFF0D0D12);
+
+              remote = new SurfaceViewRenderer(this);
+              remote.init(NativeCall.egl.getEglBaseContext(), null);
+              remote.setMirror(false);
+              root.addView(remote, new FrameLayout.LayoutParams(-1, -1));
+
+              local = new SurfaceViewRenderer(this);
+              local.init(NativeCall.egl.getEglBaseContext(), null);
+              local.setMirror(true);
+              local.setZOrderMediaOverlay(true);
+              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(300, 400);
+              lp.gravity = Gravity.TOP | Gravity.END;
+              lp.setMargins(0, 120, 24, 0);
+              root.addView(local, lp);
+
+              Button end = new Button(this);
+              end.setText("End");
+              end.setAllCaps(false);
+              end.setTextColor(0xFFFFFFFF);
+              end.setBackgroundColor(0xFFDC2626);
+              FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2);
+              blp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+              blp.setMargins(0, 0, 0, 96);
+              root.addView(end, blp);
+              end.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { hangUp(); }
+              });
+
+              NativeCallActivity.remoteView = remote;
+              NativeCallActivity.localView = local;
+              NativeCallActivity.screen = this;
+              setContentView(root);
+              if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
+              if (NativeCallActivity.localTrack != null) NativeCallActivity.localTrack.addSink(local);
+            }
+
+            void hangUp() {
+              try {
+                if (NativeCall.callId != null)
+                  NativeCall.sendTo(new JSONObject().put("type", "end").put("callId", NativeCall.callId));
+              } catch (Exception e) { }
+              NativeCall.end();
+              finish();
+            }
+
+            @Override
+            protected void onDestroy() {
+              if (NativeCallActivity.screen == this) NativeCallActivity.screen = null;
+              NativeCallActivity.remoteView = null;
+              NativeCallActivity.localView = null;
+              try {
+                if (NativeCallActivity.remoteTrack != null && remote != null) NativeCallActivity.remoteTrack.removeSink(remote);
+                if (NativeCallActivity.localTrack != null && local != null) NativeCallActivity.localTrack.removeSink(local);
+                if (remote != null) remote.release();
+                if (local != null) local.release();
+              } catch (Throwable t) { }
+              super.onDestroy();
             }
           }
 
@@ -1829,90 +1930,4 @@ jobs:
           box.setBackground(ring);
           TextView initial = new TextView(this);
           String nm = callerName.trim();
-          initial.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
-          initial.setTextColor(Color.WHITE);
-          initial.setTextSize(72);
-          initial.setTypeface(Typeface.DEFAULT_BOLD);
-          initial.setGravity(Gravity.CENTER);
-          box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
-          final ImageView photo = new ImageView(this);
-          photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-          photo.setVisibility(View.INVISIBLE);
-          photo.setClipToOutline(true);
-          photo.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
-          });
-          FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -1);
-          plp.setMargins(dp(7), dp(7), dp(7), dp(7));
-          box.addView(photo, plp);
-          holder.addView(box, new FrameLayout.LayoutParams(dp(214), dp(214), Gravity.CENTER));
-
-          if (video) {
-            FrameLayout badge = new FrameLayout(this);
-            GradientDrawable bgd = new GradientDrawable();
-            bgd.setShape(GradientDrawable.OVAL);
-            bgd.setColor(0xFF2D6BFF);
-            bgd.setStroke(dp(3), 0x88FFFFFF);
-            badge.setBackground(bgd);
-            ImageView cam = new ImageView(this);
-            cam.setImageResource(android.R.drawable.ic_menu_camera);
-            cam.setColorFilter(Color.WHITE);
-            badge.addView(cam, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
-            FrameLayout.LayoutParams blp2 = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
-            blp2.rightMargin = dp(34); blp2.bottomMargin = dp(34);
-            holder.addView(badge, blp2);
-          }
-          LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(270), dp(270));
-          hlp.topMargin = dp(14);
-          col.addView(holder, hlp);
-
-          TextView name = new TextView(this);
-          name.setText(callerName);
-          name.setTextColor(Color.WHITE);
-          name.setTextSize(34);
-          name.setTypeface(Typeface.DEFAULT_BOLD);
-          name.setGravity(Gravity.CENTER);
-          name.setMaxLines(2);
-          LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
-          nlp.topMargin = dp(8);
-          col.addView(name, nlp);
-
-          TextView sub = new TextView(this);
-          sub.setText(video ? "Incoming video call..." : "Incoming call...");
-          sub.setTextColor(0xD9FFFFFF);
-          sub.setTextSize(18);
-          LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-          slp.topMargin = dp(6);
-          col.addView(sub, slp);
-
-
-          View spacer = new View(this);
-          col.addView(spacer, new LinearLayout.LayoutParams(0, 0, 1f));
-
-          LinearLayout row = new LinearLayout(this);
-          row.setOrientation(LinearLayout.HORIZONTAL);
-          LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-          rlp.leftMargin = dp(8); rlp.rightMargin = dp(8);
-          row.addView(column(0xFFE5334B, false, "Decline", new View.OnClickListener() {
-            public void onClick(View v) { doDecline(); }
-          }), new LinearLayout.LayoutParams(0, -2, 1f));
-          row.addView(column(0xFF1FB45A, true, "Accept", new View.OnClickListener() {
-            public void onClick(View v) { doAccept(); }
-          }), new LinearLayout.LayoutParams(0, -2, 1f));
-          col.addView(row, rlp);
-
-          setContentView(root);
-          /* video call: your own camera is shown live on the ring screen (the avatar steps aside), like WhatsApp */
-          if ("video".equals(callKind) && checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            camView = new android.view.TextureView(this);
-            camView.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
-              public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int hh) { startCam(st); }
-              public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int hh) {}
-              public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) { stopCam(); return true; }
-              public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
-            });
-            root.addView(camView, 0, new FrameLayout.LayoutParams(-1, -1));
-            holder.setVisibility(View.GONE);
-          }
-
-          loadPhoto(photo, initia
+          initial.se
