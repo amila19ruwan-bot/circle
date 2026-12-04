@@ -161,8 +161,10 @@ async function startCall(kind){
     try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
-      return;
-    }
+      return;    /* native call did not start: no web fallback in the APK */
+    soon("Login again to call");
+    return;
+  }
   }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
@@ -224,7 +226,7 @@ async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
     /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
-    try { if (window.CircleNative && window.CircleNative.isNativeHandling) return; } catch (e) {}
+    try { if (window.CircleNative) return; /* in the APK the native ring screen is the only incoming UI */ } catch (e) {}
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
