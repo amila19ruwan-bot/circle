@@ -223,9 +223,47 @@ jobs:
               wv.evaluateJavascript("(function(){try{for(var k in localStorage){if(/^sb-.*-auth-token$/.test(k))return localStorage.getItem(k);}}catch(e){}return null;})()", v -> {
                 try {
                   if (v == null || v.equals("null")) return;
-                  saveSession(new JSONObject(new JSONArray("[" + v + "]").getString(0)));
+                  JSONObject ss = new JSONObject(new JSONArray("[" + v + "]").getString(0));
+                  saveSession(ss);
+                  applyToken(ss);
                 } catch (Exception e) { }
               });
+            }
+
+            /* the web page refreshed its login: use the new token here too (and tell the open socket) */
+            static void applyToken(JSONObject s) {
+              try {
+                String nt = s.getString("access_token");
+                if (nt.equals(token)) return;
+                token = nt; userId = s.getJSONObject("user").getString("id");
+                if (ws != null) ws.send(new JSONObject().put("topic", "realtime:call-" + userId).put("event", "access_token")
+                  .put("payload", new JSONObject().put("access_token", nt)).put("ref", String.valueOf(++ref)).toString());
+              } catch (Exception e) { }
+            }
+
+            static boolean autoSnap = false;
+            /* while the app is alive, copy the web login every 30s so the native token never goes stale */
+            static void startAutoSnap() {
+              if (autoSnap) return;
+              autoSnap = true;
+              h.postDelayed(new Runnable() { public void run() {
+                try { if (webRef != null) snapshot(webRef); } catch (Exception e) { }
+                h.postDelayed(this, 30000);
+              } }, 30000);
+            }
+
+            /* make sure token is fresh (copy from web, refresh if still old), then run "then" on the main thread */
+            static void freshenToken(final Runnable then) {
+              if (appCtx == null) { then.run(); return; }
+              try { if (webRef != null) snapshot(webRef); } catch (Exception e) { }
+              h.postDelayed(() -> {
+                android.content.SharedPreferences sp = appCtx.getSharedPreferences("circle_native", 0);
+                String acc = sp.getString("access", null);
+                if (acc != null && sp.getLong("exp", 0) * 1000L > System.currentTimeMillis()) token = acc;
+                if (sp.getLong("exp", 0) * 1000L - System.currentTimeMillis() > 120000L) { then.run(); return; }
+                lastRefresh = 0; refreshNow(); /* still old: refresh with the saved refresh token */
+                h.postDelayed(then, 1800);
+              }, 300);
             }
 
             /* app closed: restore the saved login, refresh it if old, then connect the signal socket */
@@ -293,6 +331,7 @@ jobs:
 
             static void connect() {
               if (ws != null) ws.cancel();
+              joinedPeers.clear(); pendingSend.clear(); /* new socket: old peer joins are gone */
               String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
@@ -345,7 +384,9 @@ jobs:
               try {
                 JSONObject m = new JSONObject(text);
                 if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && !"ok".equals(m.optJSONObject("payload") == null ? "" : m.optJSONObject("payload").optString("status"))) refreshNow();
-                if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload"); NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   JSONObject pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) sendTo(tp.substring("realtime:call-".length()), pl); } return; }
+                if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
+                  { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); refreshNow(); } }
+                  NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   JSONObject pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) sendTo(tp.substring("realtime:call-".length()), pl); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
@@ -925,6 +966,7 @@ jobs:
             @Override
             public void onResume() {
               super.onResume();
+              try { NativeSignal.snapshot(getBridge().getWebView()); NativeSignal.startAutoSnap(); } catch (Exception e) { }
               boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
               if (need && !permAsked) {
@@ -1093,6 +1135,9 @@ jobs:
                 @JavascriptInterface
                 public boolean startOutgoing(String peer, String cid, boolean video, String myId) {
                   String tk = NativeSignal.token;
+                  try { android.content.SharedPreferences spx = getSharedPreferences("circle_native", 0);
+                    if (spx.getLong("exp", 0) * 1000L > System.currentTimeMillis() + 120000L && spx.getString("access", null) != null) tk = spx.getString("access", null);
+                    NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
                   if (tk == null) {
                     tk = getSharedPreferences("circle_native", 0).getString("access", null);
                     if (tk != null) NativeSignal.token = tk;
@@ -2385,11 +2430,13 @@ jobs:
                 public void run() {
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
                     CallHelper.markDone(callId);
-                    NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
-                    Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
-                    ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(ni);
-                    finish();
+                    NativeSignal.freshenToken(() -> {
+                      NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
+                      Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
+                      ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(ni);
+                      finish();
+                    });
                     return;
                   }
                   CallHelper.pendingAcceptId = callId;
