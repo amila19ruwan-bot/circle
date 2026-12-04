@@ -231,6 +231,7 @@ jobs:
             /* app closed: restore the saved login, refresh it if old, then connect the signal socket */
             static void restoreAndConnect(final android.content.Context ctx) {
               if (token != null || ws != null) return;
+              NativeCallActivity.status("Signal: restoring");
               appCtx = ctx.getApplicationContext();
               final android.content.SharedPreferences sp = appCtx.getSharedPreferences("circle_native", 0);
               final String rt = sp.getString("refresh", null);
@@ -828,7 +829,6 @@ jobs:
               slp.setMargins(0, 160, 0, 0);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
-              NativeCallActivity.status("Screen created");
               NativeCallActivity.screen = this;
               setContentView(root);
               if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
