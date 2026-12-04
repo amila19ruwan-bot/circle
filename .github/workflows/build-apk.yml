@@ -276,11 +276,12 @@ jobs:
                 }
                 @Override public void onMessage(WebSocket w, String text) { handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
+                if (w != ws) return; /* a socket we already cancelled: ignore it */
                 NativeCallActivity.status("Signal failed: " + t);
                   Log.w(TAG, "socket failed: " + t);
                             retry();
                 }
-                @Override public void onClosed(WebSocket w, int code, String reason) { retry(); }
+                @Override public void onClosed(WebSocket w, int code, String reason) { if (w == ws) retry(); }
               });
             }
 
