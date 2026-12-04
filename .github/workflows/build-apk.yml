@@ -328,6 +328,8 @@ jobs:
             NativeCallActivity.status("Got: " + ty);
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
+            else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
+            else if ("answer".equals(ty)) NativeCall.onAnswer(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
               } catch (Exception e) {
@@ -602,6 +604,7 @@ jobs:
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               am.setMode(AudioManager.MODE_IN_COMMUNICATION);
               am.setSpeakerphoneOn(speaker);
+              try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
             static void audioRestore(Context ctx) {
@@ -610,6 +613,68 @@ jobs:
               am.setSpeakerphoneOn(false);
               am.setMode(AudioManager.MODE_NORMAL);
             }
+            /* ---- outgoing call (we ring; when the other phone accepts we send the offer) ---- */
+            static volatile boolean outAccepted, outAnswered;
+            static volatile String pendingOffer;
+
+            public static synchronized void startOutgoing(final Context ctx, final String cid, final String peer,
+                                                          final String me, final String accessToken, final boolean video) {
+              if (accessToken == null) return;
+              NativeSignal.appCtx = ctx.getApplicationContext();
+              callId = cid; peerId = peer; myId = me; token = accessToken;
+              outAccepted = false; outAnswered = false; pendingOffer = null;
+              audioMode(ctx, video);
+              new Thread(() -> {
+                loadIce(accessToken);
+                factory(ctx);
+                synchronized (NativeCall.class) { buildPc(ctx, video); }
+                if (pc == null) return;
+                NativeCallActivity.status("Calling...");
+                pc.createOffer(new SdpObserverAdapter() {
+                  public void onCreateSuccess(final SessionDescription o) {
+                    pc.setLocalDescription(new SdpObserverAdapter() {
+                      public void onSetSuccess() { pendingOffer = o.description; }
+                    }, o);
+                  }
+                }, new MediaConstraints());
+                /* ring until accepted, for at most 45 seconds */
+                long t0 = System.currentTimeMillis();
+                while (callId != null && cid.equals(callId) && !outAccepted) {
+                  if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
+                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio")); } catch (Exception e) { }
+                  try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                }
+              }).start();
+            }
+
+            /* the other phone accepted: send the offer until the answer comes */
+            static void onAccept(final String cid) {
+              if (callId == null || !callId.equals(cid) || outAccepted) return;
+              outAccepted = true;
+              NativeCallActivity.status("Accepted");
+              new Thread(() -> {
+                while (callId != null && cid.equals(callId) && !outAnswered) {
+                  String o = pendingOffer;
+                  if (o != null) {
+                    try { sendTo(new JSONObject().put("type", "offer").put("callId", cid)
+                          .put("sdp", new JSONObject().put("type", "offer").put("sdp", o))); } catch (Exception e) { }
+                  }
+                  try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+                }
+              }).start();
+            }
+
+            /* the answer from the other phone */
+            static synchronized void onAnswer(JSONObject p) {
+              if (pc == null || callId == null || outAnswered) return;
+              try {
+                String sdp = p.getJSONObject("sdp").getString("sdp");
+                outAnswered = true;
+                pc.setRemoteDescription(new SdpObserverAdapter(), new SessionDescription(SessionDescription.Type.ANSWER, sdp));
+                NativeCallActivity.status("Connecting");
+              } catch (Exception e) { Log.w(TAG, "answer in: " + e); }
+            }
+
             public static synchronized void end() {
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
@@ -985,6 +1050,15 @@ jobs:
 
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public void startOutgoing(String peer, String cid, boolean video, String myId) {
+                  if (NativeSignal.token == null) return;
+                  NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, NativeSignal.token, video);
+                  Intent oi = new Intent(MainActivity.this, NativeCallScreen.class);
+                  oi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  startActivity(oi);
+                }
+
                 @JavascriptInterface
                 public void setTop(boolean t) { atTop = t; }
 
