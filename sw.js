@@ -1,4 +1,4 @@
-const CACHE = "circle-v88";
+const CACHE = "circle-v89";
 const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 /* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
