@@ -331,14 +331,16 @@ jobs:
 
             static void connect() {
               if (ws != null) ws.cancel();
-              joinedPeers.clear(); pendingSend.clear(); /* new socket: old peer joins are gone */
+              final java.util.Map<String, java.util.List<JSONObject>> keep = new java.util.HashMap<>(pendingSend);
+              joinedPeers.clear(); pendingSend.clear(); /* new socket: old peer joins are gone, but keep unsent messages */
+              if (!keep.isEmpty()) h.postDelayed(() -> { for (java.util.Map.Entry<String, java.util.List<JSONObject>> en : keep.entrySet()) for (JSONObject x : en.getValue()) sendTo(en.getKey(), x); }, 1500);
               String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
                 NativeCallActivity.status("Signal: open");
                   Log.i(TAG, "socket open");
                             join();
-                  beat();
+                  beat(++beatGen);
                 }
                 @Override public void onMessage(WebSocket w, String text) { handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
@@ -369,14 +371,15 @@ jobs:
               }
             }
 
-            static void beat() {
+            static int beatGen = 0;
+            static void beat(final int g) {
               h.postDelayed(() -> {
-                if (ws == null) return;
+                if (ws == null || g != beatGen) return;
                 try {
                   ws.send(new JSONObject().put("topic", "phoenix").put("event", "heartbeat")
                     .put("payload", new JSONObject()).put("ref", String.valueOf(++ref)).toString());
                 } catch (Exception e) { }
-                beat();
+                beat(g);
               }, 25000);
             }
 
@@ -385,8 +388,8 @@ jobs:
                 JSONObject m = new JSONObject(text);
                 if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && !"ok".equals(m.optJSONObject("payload") == null ? "" : m.optJSONObject("payload").optString("status"))) refreshNow();
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
-                  { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); refreshNow(); } }
-                  NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   JSONObject pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) sendTo(tp.substring("realtime:call-".length()), pl); } return; }
+                  { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { final String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); final java.util.List<JSONObject> lost = pendingSend.remove(pr); refreshNow(); if (lost != null) h.postDelayed(() -> { for (JSONObject x : lost) sendTo(pr, x); }, 2500); } }
+                  NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   java.util.List<JSONObject> pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) for (JSONObject px : pl) sendTo(tp.substring("realtime:call-".length()), px); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
@@ -408,7 +411,7 @@ jobs:
             }
 
             static int sendRef = 100;
-          static final java.util.Map<String, JSONObject> pendingSend = new java.util.HashMap<>();
+          static final java.util.Map<String, java.util.List<JSONObject>> pendingSend = new java.util.HashMap<>();
           static final java.util.Set<String> joinedPeers = new java.util.HashSet<>();
 
           /* sends one call message to the other person's channel (joins it first the first time) */
@@ -416,6 +419,7 @@ jobs:
             if (ws == null || peer == null || token == null) return;
             try {
               String topic = "realtime:call-" + peer;
+              if (pendingSend.containsKey(peer)) { pendingSend.get(peer).add(payload); return; } /* join still in flight: queue it */
               if (!joinedPeers.contains(peer)) {
                 JSONObject cfg = new JSONObject()
                   .put("broadcast", new JSONObject().put("ack", false).put("self", false))
@@ -425,7 +429,7 @@ jobs:
                   .put("payload", new JSONObject().put("config", cfg).put("access_token", token))
                   .put("ref", String.valueOf(++sendRef)).put("join_ref", String.valueOf(sendRef)).toString());
                 joinedPeers.add(peer);
-                pendingSend.put(peer, payload);
+                { java.util.List<JSONObject> ql = new java.util.ArrayList<>(); ql.add(payload); pendingSend.put(peer, ql); }
                 return;
               }
               ws.send(new JSONObject().put("topic", topic).put("event", "broadcast")
@@ -617,6 +621,7 @@ jobs:
             /* called from NativeSignal when the caller's offer arrives */
             public static synchronized void onOffer(final Context ctx, JSONObject p) {
               if (pc != null || callId == null) return;
+              { String oc = p.optString("callId", ""); if (!oc.isEmpty() && !oc.equals(callId)) { Log.w(TAG, "offer for another call ignored: " + oc); return; } }
               final String sdp;
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
