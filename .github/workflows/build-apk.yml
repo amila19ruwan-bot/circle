@@ -265,6 +265,32 @@ jobs:
               }).start();
             }
 
+            static volatile long lastRefresh = 0;
+            /* the realtime join was rejected (login expired): get a fresh token and reconnect, at most once a minute */
+            static void refreshNow() {
+              if (appCtx == null || System.currentTimeMillis() - lastRefresh < 60000L) return;
+              lastRefresh = System.currentTimeMillis();
+              final String rt = appCtx.getSharedPreferences("circle_native", 0).getString("refresh", null);
+              if (rt == null) return;
+              new Thread(() -> {
+                try {
+                  Request rq = new Request.Builder()
+                    .url("https://" + HOST + "/auth/v1/token?grant_type=refresh_token")
+                    .addHeader("apikey", KEY)
+                    .post(RequestBody.create(new JSONObject().put("refresh_token", rt).toString(), MediaType.parse("application/json")))
+                    .build();
+                  try (Response r = http.newCall(rq).execute()) {
+                    if (!r.isSuccessful() || r.body() == null) return;
+                    JSONObject j = new JSONObject(r.body().string());
+                    saveSession(j);
+                    token = j.getString("access_token");
+                    userId = j.getJSONObject("user").getString("id");
+                  }
+                  h.post(() -> { if (token != null) connect(); });
+                } catch (Exception e) { Log.w(TAG, "refresh: " + e); }
+              }).start();
+            }
+
             static void connect() {
               if (ws != null) ws.cancel();
               String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
@@ -318,6 +344,7 @@ jobs:
             static void handle(String text) {
               try {
                 JSONObject m = new JSONObject(text);
+                if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && !"ok".equals(m.optJSONObject("payload") == null ? "" : m.optJSONObject("payload").optString("status"))) refreshNow();
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload"); NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   JSONObject pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) sendTo(tp.substring("realtime:call-".length()), pl); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
