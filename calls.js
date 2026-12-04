@@ -55,8 +55,8 @@ async function fetchTurn(){
 function ensureIce(){
   if (Date.now() < turnExp) return Promise.resolve();
   if (!turnP){
-    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), turnOkFlag ? 1500 : 4000))])
-      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 5000; })
+    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500))])
+      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 30000; })
       .then(() => { turnP = null; });
   }
   return turnP;
@@ -163,10 +163,6 @@ async function startCall(kind){
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;
     }
-    /* FIX: native could not start the call. Do NOT fall back to the web call silently:
-       the native and web call systems use different signalling and can never connect to each other. */
-    soon("Could not start the call (native). Please try again");
-    return;
   }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
@@ -227,10 +223,12 @@ function stopStream(s){ try { s && s.getTracks().forEach(t => t.stop()); } catch
 async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
+    /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
+    try { if (window.CircleNative && window.CircleNative.isNativeHandling) return; } catch (e) {}
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
+    try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     if (endedCalls.has(p.callId)) return; /* the caller already cancelled */
     if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
@@ -241,9 +239,18 @@ async function onSig(p){
       sb.from("call_cancels").select("call_id").eq("call_id", p.callId).maybeSingle()
     ]);
     if (!u || !f || call) return;
+    /* inside the APK the phone's own ring screen is the only incoming UI: give a late push 4s to show it, then stay silent if it did */
+    try {
+      const NN = window.CircleNative;
+      if (NN && NN.isNativeHandling && !(NN.isAccepted && NN.isAccepted(p.callId))){
+        await new Promise(r => setTimeout(r, 4000));
+        if (NN.isNativeHandling(p.callId) || (NN.isCallDone && NN.isCallDone(p.callId))) return;
+      }
+    } catch (e) {}
+    if (call) return;
     if (cx) return; /* v75: a cancel row already exists: the caller hung up before we even showed the screen */
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
+    try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     ensureIce();
