@@ -894,6 +894,17 @@ jobs:
             private boolean backPatched = false;
             private volatile boolean atTop = true;
             private volatile boolean inCall = false;
+            private boolean permAsked = false;
+            @Override
+            protected void onResume() {
+              super.onResume();
+              boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
+              if (need && !permAsked) {
+                permAsked = true;
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO}, 77);
+              }
+            }
 
             /* the notification / PiP "End call" buttons reach the running page through this */
             static volatile MainActivity cur;
