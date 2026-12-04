@@ -324,12 +324,22 @@ jobs:
                     token = j.getString("access_token");
                     userId = j.getJSONObject("user").getString("id");
                   }
-                  h.post(() -> { if (token != null) connect(); });
+                  h.post(() -> {
+                    if (token == null) return;
+                    if (wsOpen && ownJoined && ws != null) { /* socket is fine: just hand it the new token, do not drop it */
+                      try { ws.send(new JSONObject().put("topic", "realtime:call-" + userId).put("event", "access_token")
+                        .put("payload", new JSONObject().put("access_token", token)).put("ref", String.valueOf(++ref)).toString()); } catch (Exception e) { }
+                    } else connect();
+                  });
                 } catch (Exception e) { Log.w(TAG, "refresh: " + e); }
               }).start();
             }
 
+            static volatile int connGen = 0;
+            static volatile boolean wsOpen = false, ownJoined = false;
+            static final java.util.List<Object[]> offlineQ = java.util.Collections.synchronizedList(new java.util.ArrayList<Object[]>());
             static void connect() {
+              final int gen = ++connGen; wsOpen = false; ownJoined = false;
               if (ws != null) ws.cancel();
               final java.util.Map<String, java.util.List<JSONObject>> keep = new java.util.HashMap<>(pendingSend);
               joinedPeers.clear(); pendingSend.clear(); /* new socket: old peer joins are gone, but keep unsent messages */
@@ -337,19 +347,22 @@ jobs:
               String url = "wss://" + HOST + "/realtime/v1/websocket?apikey=" + KEY + "&vsn=1.0.0";
               ws = http.newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
                 @Override public void onOpen(WebSocket w, Response r) {
+                if (gen != connGen) return; wsOpen = true;
                 NativeCallActivity.status("Signal: open");
                   Log.i(TAG, "socket open");
                             join();
                   beat(++beatGen);
+                  { java.util.List<Object[]> fq; synchronized (offlineQ) { fq = new java.util.ArrayList<>(offlineQ); offlineQ.clear(); }
+                    for (Object[] o : fq) sendTo((String) o[0], (JSONObject) o[1]); }
                 }
-                @Override public void onMessage(WebSocket w, String text) { handle(text); }
+                @Override public void onMessage(WebSocket w, String text) { if (gen == connGen) handle(text); }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
-                if (w != ws) return; /* a socket we already cancelled: ignore it */
+                if (gen != connGen) return; /* a socket we already replaced: ignore it */ wsOpen = false;
                 NativeCallActivity.status("Signal failed: " + t);
                   Log.w(TAG, "socket failed: " + t);
                             retry();
                 }
-                @Override public void onClosed(WebSocket w, int code, String reason) { if (w == ws) retry(); }
+                @Override public void onClosed(WebSocket w, int code, String reason) { if (gen == connGen) { wsOpen = false; retry(); } }
               });
             }
 
@@ -387,6 +400,7 @@ jobs:
               try {
                 JSONObject m = new JSONObject(text);
                 if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && !"ok".equals(m.optJSONObject("payload") == null ? "" : m.optJSONObject("payload").optString("status"))) refreshNow();
+                { JSONObject q0 = m.optJSONObject("payload"); if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && q0 != null && "ok".equals(q0.optString("status"))) ownJoined = true; }
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
                   { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { final String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); final java.util.List<JSONObject> lost = pendingSend.remove(pr); refreshNow(); if (lost != null) h.postDelayed(() -> { for (JSONObject x : lost) sendTo(pr, x); }, 2500); } }
                   NativeCallActivity.status("Join: " + (rp == null ? "?" : rp.optString("status"))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   java.util.List<JSONObject> pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) for (JSONObject px : pl) sendTo(tp.substring("realtime:call-".length()), px); } return; }
@@ -416,7 +430,8 @@ jobs:
 
           /* sends one call message to the other person's channel (joins it first the first time) */
           static synchronized void sendTo(String peer, JSONObject payload) {
-            if (ws == null || peer == null || token == null) return;
+            if (peer == null || token == null) return;
+            if (ws == null || !wsOpen) { offlineQ.add(new Object[]{peer, payload}); return; } /* socket is down: send when it is back */
             try {
               String topic = "realtime:call-" + peer;
               if (pendingSend.containsKey(peer)) { pendingSend.get(peer).add(payload); return; } /* join still in flight: queue it */
@@ -441,7 +456,7 @@ jobs:
           }
 
           static void retry() {
-              h.postDelayed(() -> { if (token != null) connect(); }, 3000);
+              h.postDelayed(() -> { if (token != null && !wsOpen) connect(); }, 3000);
             }
           }
 
