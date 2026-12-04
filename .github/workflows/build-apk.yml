@@ -416,6 +416,7 @@ jobs:
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
+            else if ("ring".equals(ty)) NativeSignal.showRing(inner);
             else if ("answer".equals(ty)) NativeCall.onAnswer(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
@@ -454,6 +455,20 @@ jobs:
             } catch (Exception e) {
               Log.w(TAG, "sendTo failed: " + e);
             }
+          }
+
+          /* a ring from the other phone opens the native incoming-call screen while the app is open */
+          static void showRing(JSONObject inner) {
+            String id = inner.optString("callId", "");
+            String from = inner.optString("from", "");
+            if (id.isEmpty() || from.isEmpty() || appCtx == null) return;
+            if (CallHelper.nativeSeen.contains(id) || CallHelper.isNativeHandling(id)) return;
+            CallHelper.nativeSeen.add(id);
+            android.content.Intent full = new android.content.Intent(appCtx, IncomingCallActivity.class);
+            full.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            full.putExtra("callId", id).putExtra("callerId", from).putExtra("callerName", "Circle call")
+                .putExtra("avatar", "").putExtra("callKind", inner.optString("kind", "audio"));
+            appCtx.startActivity(full);
           }
 
           static void retry() {
