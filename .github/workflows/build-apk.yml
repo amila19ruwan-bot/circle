@@ -1054,8 +1054,8 @@ jobs:
                 public void startOutgoing(String peer, String cid, boolean video, String myId) {
                   if (NativeSignal.token == null) return;
                   NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, NativeSignal.token, video);
-                  Intent oi = new Intent(MainActivity.this, NativeCallScreen.class);
-                  oi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  android.content.Intent oi = new android.content.Intent(MainActivity.this, NativeCallScreen.class);
+                  oi.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                   startActivity(oi);
                 }
 
