@@ -153,6 +153,16 @@ async function startCall(kind){
   callStarting = true;
   ensureIce();
   const peer = chatId;
+  /* Android app: the native side rings and runs the call (video and audio) */
+  if (window.CircleNative && window.CircleNative.startOutgoing && me){
+    const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
+    callStarting = false;
+    try {
+      pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {});
+      window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id);
+      return;
+    } catch (e) { }
+  }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
   c0.state = "starting";
