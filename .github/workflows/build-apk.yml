@@ -896,7 +896,7 @@ jobs:
             private volatile boolean inCall = false;
             private boolean permAsked = false;
             @Override
-            protected void onResume() {
+            public void onResume() {
               super.onResume();
               boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
