@@ -1091,14 +1091,21 @@ jobs:
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
-                public void startOutgoing(String peer, String cid, boolean video, String myId) {
-                  if (NativeSignal.token == null) return;
+                public boolean startOutgoing(String peer, String cid, boolean video, String myId) {
+                  String tk = NativeSignal.token;
+                  if (tk == null) {
+                    tk = getSharedPreferences("circle_native", 0).getString("access", null);
+                    if (tk != null) NativeSignal.token = tk;
+                  }
+                  if (tk == null) return false;
+                  if (NativeSignal.userId == null) NativeSignal.userId = myId;
+                  if (NativeSignal.ws == null) NativeSignal.connect();
                   NativeCall.end();
-                  NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, NativeSignal.token, video);
+                  NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, tk, video);
                   android.content.Intent oi = new android.content.Intent(MainActivity.this, NativeCallScreen.class);
                   oi.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
                   startActivity(oi);
-                  NativeCallActivity.status("Bridge: opening screen");
+                  return true;
                 }
 
                 @JavascriptInterface
