@@ -1263,6 +1263,12 @@ jobs:
                 public boolean isCallDone(String id) { return CallHelper.isDone(id); }
 
                 @JavascriptInterface
+                public boolean isNativeHandling(String id) { return CallHelper.isNativeHandling(id); }
+
+                @JavascriptInterface
+                public boolean isAccepted(String id) { return CallHelper.isAccepted(id); }
+
+                @JavascriptInterface
                 public boolean isRinging() { return CallHelper.isRinging(); }
 
                 /* after a call that was answered from outside the app ends, go back to where the user was */
@@ -1552,6 +1558,11 @@ jobs:
 
             private static final java.util.Set<String> doneCalls = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
             public static void markDone(String id) { if (id != null && !id.isEmpty()) doneCalls.add(id); }
+            public static final java.util.Set<String> nativeSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            public static final java.util.Set<String> acceptedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            /* true when the phone's own ring screen already took this call (the web page must stay silent), unless Accept was tapped and the page has to finish the call */
+            public static boolean isNativeHandling(String id) { return id != null && !id.isEmpty() && nativeSeen.contains(id) && !acceptedIds.contains(id); }
+            public static boolean isAccepted(String id) { return id != null && acceptedIds.contains(id); }
             public static boolean isDone(String id) { return id != null && !id.isEmpty() && doneCalls.contains(id); }
 
             public static void saveContacts(Context ctx, String json) {
@@ -2184,6 +2195,7 @@ jobs:
               if (in.getStringExtra("avatar") != null) avatar = in.getStringExtra("avatar");
               if (in.getStringExtra("callKind") != null) callKind = in.getStringExtra("callKind");
               boolean video = "video".equals(callKind);
+              if (callId != null && !callId.isEmpty()) CallHelper.nativeSeen.add(callId);
 
               if (!CallHelper.isRinging()) CallHelper.startRing(getApplicationContext());
 
@@ -2432,6 +2444,7 @@ jobs:
               CallHelper.stopRing();
               cancelNotif();
               final Runnable launch = new Runnable() {
+                long waitStart = 0;
                 public void run() {
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
                     CallHelper.markDone(callId);
@@ -2444,15 +2457,13 @@ jobs:
                     });
                     return;
                   }
-                  CallHelper.pendingAcceptId = callId;
-                  CallHelper.pendingAt = System.currentTimeMillis();
-                  CallHelper.pendingName = callerName;
-                  CallHelper.pendingKind = callKind;
-                  CallHelper.pendingCallerId = callerId;
-                  CallHelper.pendingAvatar = avatar;
-                  Intent i = new Intent(IncomingCallActivity.this, MainActivity.class);
-                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                  startActivity(i);
+                  /* app was closed: the saved login is being loaded in the background. wait for it and answer natively, so the web page never opens */
+                  if (waitStart == 0) waitStart = System.currentTimeMillis();
+                  if (System.currentTimeMillis() - waitStart < 5000) { h.postDelayed(this, 200); return; }
+                  /* no saved login after waiting: never open the web page for a call */
+                  CallHelper.markDone(callId);
+                  CallHelper.stopRing();
+                  android.widget.Toast.makeText(getApplicationContext(), "Could not connect the call. Open Circle and sign in again.", android.widget.Toast.LENGTH_LONG).show();
                   finish();
                 }
               };
