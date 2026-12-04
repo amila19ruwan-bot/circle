@@ -537,7 +537,9 @@ jobs:
               cam.startCapture(640, 480, 20);
               vTrack = pcf.createVideoTrack("circle-video", vSrc);
               pc.addTrack(vTrack, Collections.singletonList("circle"));
+              NativeCallActivity.status("Sending video");
               NativeCallActivity.attachLocal(vTrack);
+              NativeCallActivity.status("Camera ready");
             }
 
             /* called from NativeSignal when the caller's offer arrives */
@@ -717,6 +719,7 @@ jobs:
               lp.gravity = Gravity.TOP | Gravity.END;
               lp.setMargins(0, 120, 24, 0);
               root.addView(local, lp);
+              local.bringToFront();
 
               Button end = new Button(this);
               end.setText("End");
@@ -747,9 +750,18 @@ jobs:
               bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
               bl.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-              bl.setMargins(0, 0, 0, 180);
+              bl.setMargins(0, 0, 0, 260);
               root.addView(bar, bl);
               NativeCall.setSpeaker(this, true);
+              TextView st = new TextView(this);
+              st.setTextColor(0xFFFFFFFF);
+              st.setTextSize(15);
+              st.setText(NativeCallActivity.last);
+              FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
+              slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+              slp.setMargins(0, 160, 0, 0);
+              root.addView(st, slp);
+              NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
               setContentView(root);
               if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
