@@ -55,8 +55,8 @@ async function fetchTurn(){
 function ensureIce(){
   if (Date.now() < turnExp) return Promise.resolve();
   if (!turnP){
-    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500))])
-      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 30000; })
+    turnP = Promise.race([fetchTurn(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), turnOkFlag ? 1500 : 4000))])
+      .catch(e => { console.warn("TURN", e && e.message); turnExp = Date.now() + 5000; })
       .then(() => { turnP = null; });
   }
   return turnP;
@@ -163,6 +163,10 @@ async function startCall(kind){
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;
     }
+    /* FIX: native could not start the call. Do NOT fall back to the web call silently:
+       the native and web call systems use different signalling and can never connect to each other. */
+    soon("Could not start the call (native). Please try again");
+    return;
   }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
