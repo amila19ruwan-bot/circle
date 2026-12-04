@@ -403,6 +403,7 @@ jobs:
                 { JSONObject q0 = m.optJSONObject("payload"); if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && q0 != null && "ok".equals(q0.optString("status"))) ownJoined = true; }
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
                   { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { final String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); final java.util.List<JSONObject> lost = pendingSend.remove(pr); refreshNow(); if (lost != null) h.postDelayed(() -> { for (JSONObject x : lost) sendTo(pr, x); }, 2500); } }
+                  if (m.optString("topic").equals("realtime:call-" + userId)) toast("listening: " + (rp == null ? "?" : rp.optString("status")) + " uid " + (userId == null ? "NONE" : userId.substring(0, Math.min(6, userId.length()))));
                   NativeCallActivity.status((m.optString("topic").equals("realtime:call-" + userId) ? "My channel" : "Peer channel") + " join: " + (rp == null ? "?" : rp.optString("status")) + " uid=" + (userId == null ? "NONE" : userId.substring(0, Math.min(6, userId.length())))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   java.util.List<JSONObject> pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) for (JSONObject px : pl) sendTo(tp.substring("realtime:call-".length()), px); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
@@ -413,6 +414,7 @@ jobs:
           if (inner != null && appCtx != null) {
             String ty = inner.optString("type", "");
             NativeCallActivity.status("Got: " + ty);
+            toast("sig: " + ty);
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
@@ -455,6 +457,11 @@ jobs:
             } catch (Exception e) {
               Log.w(TAG, "sendTo failed: " + e);
             }
+          }
+
+          static void toast(final String t) {
+            if (appCtx == null || h == null) return;
+            h.post(() -> android.widget.Toast.makeText(appCtx, t, android.widget.Toast.LENGTH_LONG).show());
           }
 
           /* a ring from the other phone opens the native incoming-call screen while the app is open */
@@ -2021,6 +2028,7 @@ jobs:
 
               int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
 
+              if (callId != null && !callId.isEmpty()) { if (CallHelper.nativeSeen.contains(callId)) return; CallHelper.nativeSeen.add(callId); }
               Intent full = new Intent(this, IncomingCallActivity.class);
               full.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
               full.putExtra("callId", callId).putExtra("callerId", callerId).putExtra("callerName", name)
