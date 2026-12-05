@@ -2900,7 +2900,307 @@ jobs:
           ring.setColor(0x33FFFFFF);
           ring.setStroke(dp(6), 0xFF4F8BFF);
           box.setBackground(ring);
-             - name: Set app icon from repo
+          TextView initial = new TextView(this);
+          String nm = callerName.trim();
+          initial.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+          initial.setTextColor(Color.WHITE);
+          initial.setTextSize(72);
+          initial.setTypeface(Typeface.DEFAULT_BOLD);
+          initial.setGravity(Gravity.CENTER);
+          box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+          final ImageView photo = new ImageView(this);
+          photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+          photo.setVisibility(View.INVISIBLE);
+          photo.setClipToOutline(true);
+          photo.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+          });
+          FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -1);
+          plp.setMargins(dp(7), dp(7), dp(7), dp(7));
+          box.addView(photo, plp);
+          holder.addView(box, new FrameLayout.LayoutParams(dp(214), dp(214), Gravity.CENTER));
+
+          if (video) {
+            FrameLayout badge = new FrameLayout(this);
+            GradientDrawable bgd = new GradientDrawable();
+            bgd.setShape(GradientDrawable.OVAL);
+            bgd.setColor(0xFF2D6BFF);
+            bgd.setStroke(dp(3), 0x88FFFFFF);
+            badge.setBackground(bgd);
+            ImageView cam = new ImageView(this);
+            cam.setImageResource(android.R.drawable.ic_menu_camera);
+            cam.setColorFilter(Color.WHITE);
+            badge.addView(cam, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+            FrameLayout.LayoutParams blp2 = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
+            blp2.rightMargin = dp(34); blp2.bottomMargin = dp(34);
+            holder.addView(badge, blp2);
+          }
+          LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(270), dp(270));
+          hlp.topMargin = dp(14);
+          col.addView(holder, hlp);
+
+          TextView name = new TextView(this);
+          name.setText(callerName);
+          name.setTextColor(Color.WHITE);
+          name.setTextSize(34);
+          name.setTypeface(Typeface.DEFAULT_BOLD);
+          name.setGravity(Gravity.CENTER);
+          name.setMaxLines(2);
+          LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+          nlp.topMargin = dp(8);
+          col.addView(name, nlp);
+
+          TextView sub = new TextView(this);
+          sub.setText(video ? "Incoming video call..." : "Incoming call...");
+          sub.setTextColor(0xD9FFFFFF);
+          sub.setTextSize(18);
+          LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+          slp.topMargin = dp(6);
+          col.addView(sub, slp);
+
+
+          View spacer = new View(this);
+          col.addView(spacer, new LinearLayout.LayoutParams(0, 0, 1f));
+
+          LinearLayout row = new LinearLayout(this);
+          row.setOrientation(LinearLayout.HORIZONTAL);
+          LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+          rlp.leftMargin = dp(8); rlp.rightMargin = dp(8);
+          row.addView(column(0xFFE5334B, false, "Decline", new View.OnClickListener() {
+            public void onClick(View v) { doDecline(); }
+          }), new LinearLayout.LayoutParams(0, -2, 1f));
+          row.addView(column(0xFF1FB45A, true, "Accept", new View.OnClickListener() {
+            public void onClick(View v) { doAccept(); }
+          }), new LinearLayout.LayoutParams(0, -2, 1f));
+          col.addView(row, rlp);
+
+          setContentView(root);
+          /* video call: your own camera is shown live on the ring screen (the avatar steps aside), like WhatsApp */
+          if ("video".equals(callKind) && checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            camView = new android.view.TextureView(this);
+            camView.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+              public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int hh) { startCam(st); }
+              public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int hh) {}
+              public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) { stopCam(); return true; }
+              public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
+            });
+            root.addView(camView, 0, new FrameLayout.LayoutParams(-1, -1));
+            holder.setVisibility(View.GONE);
+          }
+
+          loadPhoto(photo, initial);
+
+              h.postDelayed(new Runnable() {
+                public void run() { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); }
+              }, 43000);
+
+              warmUp();
+              if (in.getBooleanExtra("autoAccept", false)) doAccept();
+              if (in.getBooleanExtra("autoDecline", false)) doDecline();
+            }
+
+            /* own camera for the ring screen preview (front camera); always released before the call page opens it */
+            private android.view.TextureView camView;
+            private android.hardware.Camera camDev;
+            private void startCam(android.graphics.SurfaceTexture st) {
+              try {
+                int idx = 0;
+                android.hardware.Camera.CameraInfo ci = new android.hardware.Camera.CameraInfo();
+                for (int i = 0; i < android.hardware.Camera.getNumberOfCameras(); i++) {
+                  android.hardware.Camera.getCameraInfo(i, ci);
+                  if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) { idx = i; break; }
+                }
+                camDev = android.hardware.Camera.open(idx);
+                camDev.setDisplayOrientation(90);
+                camDev.setPreviewTexture(st);
+                camDev.startPreview();
+              } catch (Exception e) { stopCam(); }
+            }
+            private void stopCam() {
+              try { if (camDev != null) { camDev.stopPreview(); camDev.release(); } } catch (Exception e) {}
+              camDev = null;
+            }
+            private View column(int color, boolean accept, String label, View.OnClickListener l) {
+              LinearLayout c = new LinearLayout(this);
+              c.setOrientation(LinearLayout.VERTICAL);
+              c.setGravity(Gravity.CENTER_HORIZONTAL);
+              FrameLayout f = new FrameLayout(this);
+              GradientDrawable g = new GradientDrawable();
+              g.setShape(GradientDrawable.OVAL);
+              g.setColor(color);
+              f.setBackground(g);
+              f.setElevation(dp(8));
+              ImageView ic = new ImageView(this);
+              ic.setImageResource(android.R.drawable.ic_menu_call);
+              ic.setColorFilter(Color.WHITE);
+              if (!accept) ic.setRotation(135);
+              FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER);
+              f.addView(ic, ilp);
+              f.setOnClickListener(l);
+              c.addView(f, new LinearLayout.LayoutParams(dp(86), dp(86)));
+              TextView t = new TextView(this);
+              t.setText(label);
+              t.setTextColor(Color.WHITE);
+              t.setTextSize(16);
+              LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+              tlp.topMargin = dp(10);
+              c.addView(t, tlp);
+              return c;
+            }
+
+            private void loadPhoto(final ImageView iv, final TextView initial) {
+              if (avatar == null || !avatar.startsWith("http")) return;
+              new Thread(new Runnable() {
+                public void run() {
+                  try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(avatar).openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(6000);
+                    final Bitmap bm = BitmapFactory.decodeStream(c.getInputStream());
+                    c.disconnect();
+                    if (bm != null) {
+                      CallHelper.callerBitmap = bm;
+                      runOnUiThread(new Runnable() {
+                        public void run() { iv.setImageBitmap(bm); iv.setVisibility(View.VISIBLE); initial.setVisibility(View.INVISIBLE); }
+                      });
+                    }
+                  } catch (Exception e) {}
+                }
+              }).start();
+            }
+
+            private void cancelNotif() {
+              try {
+                ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(CallHelper.NOTIF_ID);
+              } catch (Exception e) {}
+            }
+
+            private void doDecline() {
+              stopCam();
+            CallHelper.markDone(callId);
+              CallHelper.stopRing();
+              cancelNotif();
+              CallHelper.sendDecline(getApplicationContext(), callerId, callId);
+              finish();
+            }
+
+            private void doAccept() {
+              stopCam();
+              CallHelper.stopRing();
+              cancelNotif();
+              final Runnable launch = new Runnable() {
+                long waitStart = 0;
+                public void run() {
+                  if (NativeSignal.token != null && NativeSignal.userId != null) {
+                    CallHelper.markDone(callId);
+                    NativeSignal.freshenToken(() -> {
+                      NativeCallActivity.peerName = getIntent().getStringExtra("callerName") == null ? "" : getIntent().getStringExtra("callerName");
+                      NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
+                      Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
+                      ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(ni);
+                      finish();
+                    });
+                    return;
+                  }
+                  /* app was closed: the saved login is being loaded in the background. wait for it and answer natively, so the web page never opens */
+                  if (waitStart == 0) waitStart = System.currentTimeMillis();
+                  if (System.currentTimeMillis() - waitStart < 5000) { h.postDelayed(this, 200); return; }
+                  /* no saved login after waiting: never open the web page for a call */
+                  CallHelper.markDone(callId);
+                  CallHelper.stopRing();
+                  android.widget.Toast.makeText(getApplicationContext(), "Could not connect the call. Open Circle and sign in again.", android.widget.Toast.LENGTH_LONG).show();
+                  finish();
+                }
+              };
+              KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+              if (Build.VERSION.SDK_INT >= 26 && km != null && km.isKeyguardLocked()) {
+                km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+                  @Override public void onDismissSucceeded() { launch.run(); }
+                });
+              } else {
+                launch.run();
+              }
+            }
+
+            @Override
+            protected void onDestroy() {
+              super.onDestroy();
+              if (current == this) current = null;
+              h.removeCallbacksAndMessages(null);
+              /* keep the warm WebView alive a few seconds after Accept, so the app's own WebView can reuse the running Chromium */
+              final android.webkit.WebView w = warm; warm = null;
+              if (w != null) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                public void run() { try { w.destroy(); } catch (Throwable t) {} }
+              }, 6000);
+            }
+          }
+          JAVA
+          sed -i "s#__SITE_URL__#$SITE_URL#g" "$GITHUB_WORKSPACE/app/android/app/src/main/java/com/circle/test/IncomingCallActivity.java"
+
+          cd "$GITHUB_WORKSPACE/app/android/app/src/main"
+          mkdir -p res/xml
+          cat > res/xml/file_paths.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <external-files-path name="updates" path="Download/" />
+          </paths>
+          XML
+          python3 - <<'PY'
+          p = "AndroidManifest.xml"
+          s = open(p).read()
+          comps = """
+              <activity android:name=".NativeCallScreen" android:exported="false"
+                  android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <activity android:name=".IncomingCallActivity" android:exported="false"
+                  android:launchMode="singleTask" android:excludeFromRecents="true"
+                  android:showWhenLocked="true" android:turnScreenOn="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <receiver android:name=".CallHelper$CallDismissReceiver" android:exported="false" />
+              <service android:name=".CallHelper$CallRingService" android:exported="false" android:foregroundServiceType="specialUse">
+                  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Incoming call ringing" />
+              </service>
+              <service android:name=".CircleMessagingService" android:exported="false">
+                  <intent-filter android:priority="100">
+                      <action android:name="com.google.firebase.MESSAGING_EVENT" />
+                  </intent-filter>
+              </service>
+              <receiver android:name=".CallActionReceiver" android:exported="false" />
+              <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider"
+                  android:exported="false" android:grantUriPermissions="true">
+                  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+              </provider>
+          """
+          perms = """
+              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+          """
+
+          # --- background call support: Picture-in-Picture + foreground service ---
+          # the first "<activity" in the manifest is Capacitor's MainActivity (comps is not inserted yet)
+          s = s.replace("<activity", '<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"', 1)
+          comps += """
+              <service android:name=".CallService" android:exported="false"
+                  android:foregroundServiceType="microphone|camera" />
+          """
+          perms += """
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+          """
+
+          s = s.replace("</application>", comps + "</application>", 1)
+          s = s.replace("</manifest>", perms + "</manifest>", 1)
+          open(p, "w").write(s)
+          PY
+          cat AndroidManifest.xml
+
+      - name: Set app icon from repo
         run: |
           ls -la "$GITHUB_WORKSPACE"/icon-*.png
           cd app/android/app/src/main/res
