@@ -880,10 +880,12 @@ jobs:
               final NativeCallScreen cs = NativeCallScreen.inst;
               if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
             }
-            /* floating call window: a small live video box over other apps (like Messenger). Tap = back to the call, End = end the call */
+            /* floating call window over other apps: a small video box, the timer, and three buttons.
+               Drag the box to move it. Double tap = switch camera. End = end the call. Cancel = hide the box (the call stays in the notification bar). Call = back to the call page. */
             public static class FloatingCall {
               static android.view.View view = null;
               static android.view.WindowManager wm = null;
+              static android.view.WindowManager.LayoutParams lpF = null;
               static android.widget.TextView tv = null;
               static org.webrtc.SurfaceViewRenderer vr = null;
               static org.webrtc.VideoTrack attached = null;
@@ -903,7 +905,7 @@ jobs:
                       long sec = (System.currentTimeMillis() - connectedAt) / 1000;
                       t = String.format("%02d:%02d", sec / 60, sec % 60);
                     }
-                    tv.setText((peerName == null || peerName.isEmpty() ? "Circle call" : peerName) + "  " + t);
+                    tv.setText(t);
                   }
                 } catch (Exception e) { }
                 fh.postDelayed(this, 1000);
@@ -911,45 +913,89 @@ jobs:
 
               static int dpc(android.content.Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density); }
 
+              static android.widget.Button btn(android.content.Context c, String t, int color) {
+                android.widget.Button b = new android.widget.Button(c);
+                b.setText(t);
+                b.setAllCaps(false);
+                b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+                b.setTextColor(0xFFFFFFFF);
+                b.setBackgroundColor(color);
+                return b;
+              }
+
               public static void show(final android.content.Context c) {
                 if (view != null || !CallHelper.canOverlay(c)) return;
                 wm = (android.view.WindowManager) c.getSystemService(android.content.Context.WINDOW_SERVICE);
-                android.widget.FrameLayout box = new android.widget.FrameLayout(c);
-                box.setBackgroundColor(0xFF111827);
+                final int W = dpc(c, 170), H = dpc(c, 250);
+
+                android.widget.LinearLayout col = new android.widget.LinearLayout(c);
+                col.setOrientation(android.widget.LinearLayout.VERTICAL);
+                col.setBackgroundColor(0xFF111827);
+
+                android.widget.FrameLayout vid = new android.widget.FrameLayout(c);
                 vr = new org.webrtc.SurfaceViewRenderer(c);
                 vr.init(NativeCall.egl.getEglBaseContext(), null);
                 vr.setMirror(false);
-                box.addView(vr, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                vid.addView(vr, new android.widget.FrameLayout.LayoutParams(-1, -1));
                 tv = new android.widget.TextView(c);
                 tv.setTextColor(0xFFFFFFFF);
-                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
                 tv.setBackgroundColor(0x88000000);
                 tv.setPadding(dpc(c, 6), dpc(c, 3), dpc(c, 6), dpc(c, 3));
                 android.widget.FrameLayout.LayoutParams tl = new android.widget.FrameLayout.LayoutParams(-2, -2);
                 tl.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
-                box.addView(tv, tl);
-                android.widget.Button endB = new android.widget.Button(c);
-                endB.setText("End");
-                endB.setAllCaps(false);
-                endB.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
-                endB.setBackgroundColor(0xFFDC2626);
-                endB.setTextColor(0xFFFFFFFF);
-                android.widget.FrameLayout.LayoutParams el = new android.widget.FrameLayout.LayoutParams(-2, -2);
-                el.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
-                el.bottomMargin = dpc(c, 8);
-                box.addView(endB, el);
-                box.setOnClickListener(v -> {
+                vid.addView(tv, tl);
+                col.addView(vid, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+
+                android.widget.LinearLayout row = new android.widget.LinearLayout(c);
+                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                android.widget.Button endB = btn(c, "End", 0xFFDC2626);
+                android.widget.Button cancelB = btn(c, "Cancel", 0xFF4B5563);
+                android.widget.Button callB = btn(c, "Call", 0xFF2D6BFF);
+                row.addView(endB, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+                row.addView(cancelB, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+                row.addView(callB, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+                col.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+
+                endB.setOnClickListener(v -> { FloatingCall.hide(); MainActivity.endCallFromNative(c); });
+                cancelB.setOnClickListener(v -> FloatingCall.hide());
+                callB.setOnClickListener(v -> {
                   FloatingCall.hide();
                   c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 });
-                endB.setOnClickListener(v -> { FloatingCall.hide(); MainActivity.endCallFromNative(c); });
+
+                /* drag anywhere on the box; double tap = switch camera */
+                final android.view.GestureDetector gd = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
+                  @Override public boolean onDown(android.view.MotionEvent e) { return true; }
+                  @Override public boolean onDoubleTap(android.view.MotionEvent e) { NativeCall.switchCam(); return true; }
+                });
+                final int[] d = new int[4];
+                col.setOnTouchListener(new android.view.View.OnTouchListener() {
+                  @Override public boolean onTouch(android.view.View v, android.view.MotionEvent e) {
+                    gd.onTouchEvent(e);
+                    switch (e.getActionMasked()) {
+                      case android.view.MotionEvent.ACTION_DOWN:
+                        d[0] = (int) e.getRawX(); d[1] = (int) e.getRawY();
+                        d[2] = lpF.x; d[3] = lpF.y;
+                        break;
+                      case android.view.MotionEvent.ACTION_MOVE:
+                        lpF.x = d[2] + (int) e.getRawX() - d[0];
+                        lpF.y = d[3] + (int) e.getRawY() - d[1];
+                        try { wm.updateViewLayout(v, lpF); } catch (Exception ex) { }
+                        break;
+                    }
+                    return true;
+                  }
+                });
+
                 int type = android.os.Build.VERSION.SDK_INT >= 26 ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : android.view.WindowManager.LayoutParams.TYPE_PHONE;
-                android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(dpc(c, 130), dpc(c, 170), type,
+                lpF = new android.view.WindowManager.LayoutParams(W, H, type,
                     android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT);
-                lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
-                lp.x = dpc(c, 12); lp.y = dpc(c, 120);
-                view = box;
-                try { wm.addView(box, lp); } catch (Exception e) { hide(); return; }
+                lpF.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+                lpF.x = c.getResources().getDisplayMetrics().widthPixels - W - dpc(c, 12);
+                lpF.y = dpc(c, 120);
+                view = col;
+                try { wm.addView(col, lpF); } catch (Exception e) { view = null; tv = null; vr = null; return; }
                 fh.post(fTick);
               }
 
@@ -971,8 +1017,8 @@ jobs:
                 tick.postDelayed(this, 1000);
               }
             } };
-            /* the top-left text is only the peer name */
-            static String caption(String label) { return (peerName == null || peerName.isEmpty()) ? "Circle" : peerName; }
+            /* top-left: the peer name, the timer / status under it */
+            static String caption(String label) { return (peerName == null || peerName.isEmpty() ? "Circle" : peerName) + "\n" + label; }
 
             static void status(final String t0) {
               String t = t0;
@@ -1124,7 +1170,7 @@ jobs:
               st.setText(NativeCallActivity.last);
               FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
               slp.gravity = Gravity.TOP | Gravity.START;
-              slp.setMargins(dp(20), dp(196), 0, 0);
+              slp.setMargins(dp(20), dp(24), 0, 0);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
