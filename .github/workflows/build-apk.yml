@@ -846,7 +846,9 @@ jobs:
               else if (t.equals("Calling...") || t.startsWith("Join") || t.startsWith("My channel") || t.startsWith("Peer channel")) t = "Calling";
               else if (t.startsWith("Sent: ring")) t = "Ringing";
               else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.startsWith("Sending") || t.startsWith("Camera") || t.startsWith("Sent: ")) t = "Connecting";
-              if (t.equals("Calling") || t.equals("Ringing")) connectedAt = 0;
+              /* once connected, keep the timer: ignore earlier labels and "Connecting" */
+              if (connectedAt > 0 && !t.equals("Connected")) return;
+              if (t.equals("Connecting")) return;
               if (t.equals("Connected") && connectedAt == 0) connectedAt = System.currentTimeMillis();
               final String shown = caption(t);
               final android.widget.TextView v = statusView;
@@ -960,8 +962,8 @@ jobs:
               st.setTextSize(15);
               st.setText(NativeCallActivity.last);
               FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
-              slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-              slp.setMargins(0, 160, 0, 0);
+              slp.gravity = Gravity.TOP | Gravity.START;
+              slp.setMargins(40, 160, 0, 0);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
