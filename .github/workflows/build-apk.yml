@@ -970,8 +970,6 @@ jobs:
               remote.setOnTouchListener(makeTouch(remote));
               local.setOnTouchListener(makeTouch(local));
               layoutViews();
-              if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
-              if (NativeCallActivity.localTrack != null) NativeCallActivity.localTrack.addSink(local);
             }
 
             boolean muted, videoOn = true, spk = true;
@@ -985,23 +983,28 @@ jobs:
             SurfaceViewRenderer smallView;
             boolean swapped = false;
 
-            /* big = remote once connected (self full screen before that); small = the other one */
+            /* Only the small box can be a media-overlay SurfaceView (it sits above the window).
+               So the big box is always the "remote" renderer and the small box is always "local";
+               switching just moves the video tracks between them. */
             void layoutViews() {
               boolean connected = NativeCallActivity.remoteTrack != null;
-              SurfaceViewRenderer big, small;
-              if (!connected || swapped) { big = local; small = remote; }
-              else { big = remote; small = local; }
-              smallView = small;
-              big.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
-              big.setTranslationX(0); big.setTranslationY(0);
-              big.setVisibility(View.VISIBLE);
+              boolean selfBig = !connected || swapped;
+              VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
+              VideoTrack smallTrack = selfBig ? NativeCallActivity.remoteTrack : NativeCallActivity.localTrack;
+              if (NativeCallActivity.localTrack != null) { NativeCallActivity.localTrack.removeSink(remote); NativeCallActivity.localTrack.removeSink(local); }
+              if (NativeCallActivity.remoteTrack != null) { NativeCallActivity.remoteTrack.removeSink(remote); NativeCallActivity.remoteTrack.removeSink(local); }
+              if (bigTrack != null) bigTrack.addSink(remote);
+              if (smallTrack != null && connected) smallTrack.addSink(local);
+              smallView = local;
+              remote.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+              remote.setTranslationX(0); remote.setTranslationY(0);
+              remote.setVisibility(View.VISIBLE);
               FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(300, 400);
               sp.gravity = Gravity.TOP | Gravity.END;
               sp.setMargins(0, 120, 24, 0);
-              small.setLayoutParams(sp);
-              small.setZOrderMediaOverlay(true);
-              small.setVisibility(connected ? View.VISIBLE : View.GONE);
-              small.bringToFront();
+              local.setLayoutParams(sp);
+              local.setVisibility(connected ? View.VISIBLE : View.GONE);
+              local.bringToFront();
             }
 
             /* small box: drag anywhere, double tap swaps; big box: double tap flips the camera */
