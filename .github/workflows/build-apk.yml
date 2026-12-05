@@ -989,8 +989,8 @@ jobs:
             void layoutViews() {
               boolean connected = NativeCallActivity.remoteTrack != null;
               boolean selfBig = !connected || swapped;
-              VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
-              VideoTrack smallTrack = selfBig ? NativeCallActivity.remoteTrack : NativeCallActivity.localTrack;
+              org.webrtc.VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
+              org.webrtc.VideoTrack smallTrack = selfBig ? NativeCallActivity.remoteTrack : NativeCallActivity.localTrack;
               if (NativeCallActivity.localTrack != null) { NativeCallActivity.localTrack.removeSink(remote); NativeCallActivity.localTrack.removeSink(local); }
               if (NativeCallActivity.remoteTrack != null) { NativeCallActivity.remoteTrack.removeSink(remote); NativeCallActivity.remoteTrack.removeSink(local); }
               if (bigTrack != null) bigTrack.addSink(remote);
