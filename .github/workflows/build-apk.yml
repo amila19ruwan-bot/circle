@@ -46,6 +46,7 @@ jobs:
             "appName": "$APP_NAME",
             "webDir": "www",
             "server": {
+              "url": "$SITE_URL",
               "androidScheme": "https"
             }
           }
@@ -94,7 +95,7 @@ jobs:
       - name: Add camera and mic permissions
         run: |
           cd app/android/app/src/main
-          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n</manifest>#' AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n</manifest>#' AndroidManifest.xml
           cat AndroidManifest.xml
 
       - name: Add native WebRTC engine (stage 1)
@@ -752,6 +753,23 @@ jobs:
             static volatile boolean outAccepted, outAnswered;
             static volatile String pendingOffer;
 
+            /* caller side: ringback tone from the call start until the other person answers */
+            static android.media.ToneGenerator ringback = null;
+            static final android.os.Handler ringH = new android.os.Handler(android.os.Looper.getMainLooper());
+            static final Runnable ringRun = new Runnable() { public void run() {
+              try {
+                if (ringback == null) ringback = new android.media.ToneGenerator(android.media.AudioManager.STREAM_VOICE_CALL, 80);
+                ringback.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE, 3000);
+              } catch (Exception e) { }
+              ringH.postDelayed(this, 4000);
+            } };
+            static void startRingback() { ringH.removeCallbacks(ringRun); ringH.post(ringRun); }
+            static void stopRingback() {
+              ringH.removeCallbacks(ringRun);
+              try { if (ringback != null) { ringback.stopTone(); ringback.release(); } } catch (Exception e) { }
+              ringback = null;
+            }
+
             public static synchronized void startOutgoing(final Context ctx, final String cid, final String peer,
                                                           final String me, final String accessToken, final boolean video) {
               if (accessToken == null) return;
@@ -760,6 +778,7 @@ jobs:
               outAccepted = false; outAnswered = false; pendingOffer = null;
               NativeCallActivity.audioOnly = !video;
               audioMode(ctx, video);
+              startRingback();
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -787,6 +806,7 @@ jobs:
             static void onAccept(final String cid) {
               if (callId == null || !callId.equals(cid) || outAccepted) return;
               outAccepted = true;
+              stopRingback();
               NativeCallActivity.status("Accepted");
               new Thread(() -> {
                 while (callId != null && cid.equals(callId) && !outAnswered) {
@@ -812,6 +832,7 @@ jobs:
             }
 
             public static synchronized void end() {
+              stopRingback();
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
@@ -860,6 +881,69 @@ jobs:
               final NativeCallScreen cs = NativeCallScreen.inst;
               if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
             }
+            /* floating call popup: shown when the call screen is left with Back. Stays over other apps and survives Recents */
+            public static class FloatingCall {
+              static android.view.View view = null;
+              static android.view.WindowManager wm = null;
+              static android.widget.TextView tv = null;
+              static final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
+              static final Runnable fTick = new Runnable() { public void run() {
+                if (view == null || tv == null) return;
+                String t = last == null ? "" : last;
+                if (connectedAt > 0) {
+                  long sec = (System.currentTimeMillis() - connectedAt) / 1000;
+                  t = String.format("%02d:%02d", sec / 60, sec % 60);
+                }
+                tv.setText((peerName == null || peerName.isEmpty() ? "Circle call" : peerName) + "\n" + t);
+                fh.postDelayed(this, 1000);
+              } };
+
+              static int dpc(android.content.Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density); }
+
+              public static void show(final android.content.Context c) {
+                if (view != null || !CallHelper.canOverlay(c)) return;
+                wm = (android.view.WindowManager) c.getSystemService(android.content.Context.WINDOW_SERVICE);
+                android.widget.LinearLayout box = new android.widget.LinearLayout(c);
+                box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                box.setBackgroundColor(0xEE1F2937);
+                box.setPadding(dpc(c, 16), dpc(c, 12), dpc(c, 16), dpc(c, 12));
+                tv = new android.widget.TextView(c);
+                tv.setTextColor(0xFFFFFFFF);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+                box.addView(tv);
+                android.widget.LinearLayout row = new android.widget.LinearLayout(c);
+                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                android.widget.Button openB = new android.widget.Button(c);
+                openB.setText("Open"); openB.setAllCaps(false);
+                android.widget.Button endB = new android.widget.Button(c);
+                endB.setText("End"); endB.setAllCaps(false); endB.setBackgroundColor(0xFFDC2626); endB.setTextColor(0xFFFFFFFF);
+                android.widget.Button hideB = new android.widget.Button(c);
+                hideB.setText("Hide"); hideB.setAllCaps(false);
+                row.addView(openB); row.addView(endB); row.addView(hideB);
+                box.addView(row);
+                openB.setOnClickListener(v -> {
+                  FloatingCall.hide();
+                  c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                });
+                endB.setOnClickListener(v -> { FloatingCall.hide(); MainActivity.endCallFromNative(c); });
+                hideB.setOnClickListener(v -> FloatingCall.hide());
+                int type = android.os.Build.VERSION.SDK_INT >= 26 ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+                android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(-2, -2, type,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT);
+                lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+                lp.x = dpc(c, 12); lp.y = dpc(c, 120);
+                view = box;
+                try { wm.addView(box, lp); } catch (Exception e) { view = null; tv = null; return; }
+                fh.post(fTick);
+              }
+
+              public static void hide() {
+                fh.removeCallbacks(fTick);
+                try { if (view != null && wm != null) wm.removeView(view); } catch (Exception e) { }
+                view = null; tv = null;
+              }
+            }
+
             static final android.os.Handler tick = new android.os.Handler(android.os.Looper.getMainLooper());
             static final Runnable tickRun = new Runnable() { public void run() {
               android.widget.TextView v = statusView;
@@ -895,6 +979,7 @@ jobs:
               connectedAt = 0;
               remoteTrack = null; localTrack = null;
               remoteCamOff = false; localCamOff = false; audioOnly = false;
+              FloatingCall.fh.post(new Runnable() { public void run() { FloatingCall.hide(); } });
               try { ((android.app.NotificationManager) NativeSignal.appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)).cancelAll(); } catch (Exception e) { }
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
@@ -935,6 +1020,11 @@ jobs:
           public class NativeCallScreen extends Activity {
             SurfaceViewRenderer remote, local;
 
+            /* sizes adapt to every screen: dp for spacing, sp for text, the small box is a share of the screen width */
+            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+            int smallW() { return (int) (getResources().getDisplayMetrics().widthPixels * 0.34f); }
+            int smallH() { return smallW() * 4 / 3; }
+
             @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
@@ -942,10 +1032,17 @@ jobs:
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
               getWindow().setStatusBarColor(0xFF0D0D12);
+              /* notch / cutout phones: draw into the short edge only when the phone has one (Android 9+) */
+              if (android.os.Build.VERSION.SDK_INT >= 28) {
+                getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+              }
               NativeCall.factory(getApplicationContext());
+              NativeCallActivity.FloatingCall.hide();
 
               FrameLayout root = new FrameLayout(this);
               root.setBackgroundColor(0xFF0D0D12);
+              /* keep the controls out of the status bar and the navigation bar, on any phone */
+              root.setFitsSystemWindows(true);
 
               remote = new SurfaceViewRenderer(this);
               remote.init(NativeCall.egl.getEglBaseContext(), null);
@@ -953,7 +1050,7 @@ jobs:
               root.addView(remote, new FrameLayout.LayoutParams(-1, -1));
               ph = new TextView(this);
               ph.setGravity(Gravity.CENTER);
-              ph.setTextSize(64);
+              ph.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 64);
               ph.setTextColor(0xFFFFFFFF);
               ph.setBackgroundColor(0xFF1F2937);
               ph.setVisibility(View.GONE);
@@ -963,7 +1060,30 @@ jobs:
               local.init(NativeCall.egl.getEglBaseContext(), null);
               local.setMirror(true);
               local.setZOrderMediaOverlay(true);
-              root.addView(local, new FrameLayout.LayoutParams(300, 400));
+              root.addView(local, new FrameLayout.LayoutParams(smallW(), smallH()));
+
+              /* peer photo, top-left (the name is in the status text) */
+              final android.widget.ImageView pic = new android.widget.ImageView(this);
+              pic.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+              pic.setVisibility(View.GONE);
+              FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(dp(88), dp(88));
+              pl.gravity = Gravity.TOP | Gravity.START;
+              pl.setMargins(dp(20), dp(96), 0, 0);
+              root.addView(pic, pl);
+              final String peerForPic = NativeCall.peerId;
+              new Thread(new Runnable() { public void run() {
+                try {
+                  String[] r = CallHelper.resolveCaller(getApplicationContext(), peerForPic);
+                  String av = r == null ? "" : r[1];
+                  if (av == null || !av.startsWith("http")) return;
+                  java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL(av).openConnection();
+                  hc.setConnectTimeout(4000);
+                  hc.setReadTimeout(4000);
+                  final android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(hc.getInputStream());
+                  hc.disconnect();
+                  if (bm != null) runOnUiThread(new Runnable() { public void run() { pic.setImageBitmap(bm); pic.setVisibility(View.VISIBLE); } });
+                } catch (Exception e) { }
+              } }).start();
 
               Button end = new Button(this);
               end.setText("End");
@@ -972,7 +1092,7 @@ jobs:
               end.setBackgroundColor(0xFFDC2626);
               FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2);
               blp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-              blp.setMargins(0, 0, 0, 96);
+              blp.setMargins(0, 0, 0, dp(96));
               root.addView(end, blp);
               end.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { hangUp(); }
@@ -995,16 +1115,19 @@ jobs:
               bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
               bl.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-              bl.setMargins(0, 0, 0, 260);
+              bl.setMargins(0, 0, 0, dp(260));
               root.addView(bar, bl);
-              NativeCall.setSpeaker(this, true);
+              /* audio call: earpiece by default, speaker only when the user taps it. video call: speaker */
+              spk = !NativeCallActivity.audioOnly;
+              bSpk.setText(spk ? "Earpiece" : "Speaker");
+              NativeCall.setSpeaker(this, spk);
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
-              st.setTextSize(15);
+              st.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
               st.setText(NativeCallActivity.last);
               FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
               slp.gravity = Gravity.TOP | Gravity.START;
-              slp.setMargins(40, 160, 0, 0);
+              slp.setMargins(dp(40), dp(120), 0, 0);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
@@ -1018,7 +1141,7 @@ jobs:
             boolean muted, videoOn = true, spk = true;
             Button mkBtn(String t) {
               Button b = new Button(this);
-              b.setText(t); b.setAllCaps(false); b.setTextSize(13);
+              b.setText(t); b.setAllCaps(false); b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
               b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x66222233);
               return b;
             }
@@ -1043,9 +1166,9 @@ jobs:
               remote.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
               remote.setTranslationX(0); remote.setTranslationY(0);
               remote.setVisibility(View.VISIBLE);
-              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(300, 400);
+              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(smallW(), smallH());
               sp.gravity = Gravity.TOP | Gravity.END;
-              sp.setMargins(0, 120, 24, 0);
+              sp.setMargins(0, dp(96), dp(20), 0);
               local.setLayoutParams(sp);
               local.setVisibility(connected && !NativeCallActivity.audioOnly ? View.VISIBLE : View.GONE);
               boolean bigOff = NativeCallActivity.audioOnly || (selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff);
@@ -1079,8 +1202,8 @@ jobs:
                       float ny = d[3] + e.getRawY() - d[1];
                       View pv = (View) v.getParent();
                       if (pv != null && pv.getWidth() > 0) {
-                        nx = Math.max(-(pv.getWidth() - v.getWidth() - 24), Math.min(24, nx));
-                        ny = Math.max(-120, Math.min(pv.getHeight() - v.getHeight() - 120, ny));
+                        nx = Math.max(-(pv.getWidth() - 60), Math.min(pv.getWidth() - 60, nx));
+                        ny = Math.max(-(pv.getHeight() - 60), Math.min(pv.getHeight() - 60, ny));
                       }
                       v.setTranslationX(nx);
                       v.setTranslationY(ny);
@@ -1090,6 +1213,13 @@ jobs:
                   return true;
                 }
               };
+            }
+
+            /* Back leaves the call running and shows the floating popup */
+            @Override
+            public void onBackPressed() {
+              if (NativeCall.callId != null) { NativeCallActivity.FloatingCall.show(this); finish(); return; }
+              super.onBackPressed();
             }
 
             void hangUp() {
@@ -2162,8 +2292,8 @@ jobs:
               if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
               }
-              Intent open = new Intent(this, MainActivity.class)
-                  .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+              Intent open = new Intent(this, NativeCallScreen.class)
+                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
               int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
               PendingIntent pi = PendingIntent.getActivity(this, 21, open, pf);
               Intent endI = new Intent(this, CallActionReceiver.class).setAction("com.circle.test.END_CALL");
@@ -2463,9 +2593,127 @@ jobs:
             }
 
             @Override
+            /* Facebook-style launch: the app logo on the brand color until the page is ready, then a fade */
+            private void showSplash() {
+              final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
+              ov.setBackgroundColor(0xFF0D0D12);
+              float d = getResources().getDisplayMetrics().density;
+              android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+              col.setOrientation(android.widget.LinearLayout.VERTICAL);
+              col.setGravity(android.view.Gravity.CENTER);
+              android.widget.ImageView logo = new android.widget.ImageView(this);
+              logo.setImageResource(R.mipmap.ic_launcher);
+              col.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (96 * d), (int) (96 * d)));
+              android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
+              android.widget.LinearLayout.LayoutParams pl = new android.widget.LinearLayout.LayoutParams(-2, -2);
+              pl.topMargin = (int) (36 * d);
+              col.addView(pb, pl);
+              ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
+              splash = ov;
+              addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+              /* hide when the page has loaded (progress 100 on a real page), or after 12 seconds at most */
+              final android.os.Handler sh = new android.os.Handler(android.os.Looper.getMainLooper());
+              final long t0 = System.currentTimeMillis();
+              cacheTried = false;
+              sh.post(new Runnable() { public void run() {
+                boolean done = false, failed = false;
+                android.webkit.WebView w = null;
+                try {
+                  w = getBridge().getWebView();
+                  String u = w == null ? null : w.getUrl();
+                  done = w != null && w.getProgress() >= 100 && u != null && !u.startsWith("about:");
+                  failed = u != null && (u.startsWith("chrome-error") || u.startsWith("data:"));
+                } catch (Exception e) { }
+                if (failed || (!done && !online())) {
+                  /* no network: load the last saved copy of the page (Facebook-style), and only then the offline screen */
+                  if (!cacheTried && w != null) {
+                    cacheTried = true;
+                    try { w.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK); w.reload(); } catch (Exception e) { }
+                    sh.postDelayed(this, 1500);
+                    return;
+                  }
+                  showOffline();
+                  return;
+                }
+                if (done) { hideSplash(); return; }
+                if (System.currentTimeMillis() - t0 > 12000L) { showOffline(); return; }
+                sh.postDelayed(this, 200);
+              } });
+            }
+
+            private boolean cacheTried = false;
+
+            private boolean online() {
+              try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+              } catch (Exception e) { return true; }
+            }
+
+            private void showOffline() {
+              final android.view.View old = splash;
+              splash = null;
+              runOnUiThread(() -> {
+                if (old != null) { try { ((android.view.ViewGroup) old.getParent()).removeView(old); } catch (Exception e) { } }
+                final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
+                ov.setBackgroundColor(0xFF0D0D12);
+                float d = getResources().getDisplayMetrics().density;
+                android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+                col.setOrientation(android.widget.LinearLayout.VERTICAL);
+                col.setGravity(android.view.Gravity.CENTER);
+                col.setPadding((int) (24 * d), 0, (int) (24 * d), 0);
+                android.widget.TextView t1 = new android.widget.TextView(this);
+                t1.setText("No internet connection");
+                t1.setTextColor(0xFFFFFFFF);
+                t1.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+                t1.setGravity(android.view.Gravity.CENTER);
+                t1.setTypeface(null, android.graphics.Typeface.BOLD);
+                col.addView(t1);
+                android.widget.TextView t2 = new android.widget.TextView(this);
+                t2.setText("Check your connection and try again.");
+                t2.setTextColor(0xFFB0B8C4);
+                t2.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+                t2.setGravity(android.view.Gravity.CENTER);
+                android.widget.LinearLayout.LayoutParams tp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+                tp.topMargin = (int) (10 * d);
+                col.addView(t2, tp);
+                android.widget.Button retry = new android.widget.Button(this);
+                retry.setText("Try again");
+                retry.setAllCaps(false);
+                retry.setTextColor(0xFFFFFFFF);
+                retry.setBackgroundColor(0xFF2D6BFF);
+                android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+                rp.topMargin = (int) (24 * d);
+                col.addView(retry, rp);
+                retry.setOnClickListener(v -> {
+                  try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
+                  splash = null;
+                  showSplash();
+                  try { getBridge().getWebView().reload(); } catch (Exception e) { }
+                });
+                ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                splash = ov;
+                addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
+              });
+            }
+
+            private void hideSplash() {
+              final android.view.View ov = splash;
+              splash = null;
+              if (ov == null) return;
+              runOnUiThread(() -> ov.animate().alpha(0f).setDuration(300).withEndAction(() -> {
+                try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
+              }).start());
+            }
+
+            private android.view.View splash = null;
+
             protected void onCreate(Bundle b) {
               super.onCreate(b);
               current = this;
+              showSplash();
               /* no black flash: the window and the web view start in the Circle blue, not black/white */
               getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0D0D12));
               if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
