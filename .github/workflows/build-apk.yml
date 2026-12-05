@@ -1269,8 +1269,132 @@ jobs:
           import androidx.activity.OnBackPressedCallback;
           import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
           import com.getcapacitor.BridgeActivity;
+          import android.os.Bundle;
 
           public class MainActivity extends BridgeActivity {
+            /* Facebook-style launch: the app logo on the brand color until the page is ready, then a fade */
+            private void showSplash() {
+              final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
+              ov.setBackgroundColor(0xFF0D0D12);
+              float d = getResources().getDisplayMetrics().density;
+              android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+              col.setOrientation(android.widget.LinearLayout.VERTICAL);
+              col.setGravity(android.view.Gravity.CENTER);
+              android.widget.ImageView logo = new android.widget.ImageView(this);
+              logo.setImageResource(R.mipmap.ic_launcher);
+              col.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (96 * d), (int) (96 * d)));
+              android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
+              android.widget.LinearLayout.LayoutParams pl = new android.widget.LinearLayout.LayoutParams(-2, -2);
+              pl.topMargin = (int) (36 * d);
+              col.addView(pb, pl);
+              ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
+              splash = ov;
+              addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+              /* hide when the page has loaded (progress 100 on a real page), or after 12 seconds at most */
+              final android.os.Handler sh = new android.os.Handler(android.os.Looper.getMainLooper());
+              final long t0 = System.currentTimeMillis();
+              cacheTried = false;
+              sh.post(new Runnable() { public void run() {
+                boolean done = false, failed = false;
+                android.webkit.WebView w = null;
+                try {
+                  w = getBridge().getWebView();
+                  String u = w == null ? null : w.getUrl();
+                  done = w != null && w.getProgress() >= 100 && u != null && !u.startsWith("about:");
+                  failed = u != null && (u.startsWith("chrome-error") || u.startsWith("data:"));
+                } catch (Exception e) { }
+                if (failed || (!done && !online())) {
+                  /* no network: load the last saved copy of the page (Facebook-style), and only then the offline screen */
+                  if (!cacheTried && w != null) {
+                    cacheTried = true;
+                    try { w.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK); w.reload(); } catch (Exception e) { }
+                    sh.postDelayed(this, 1500);
+                    return;
+                  }
+                  showOffline();
+                  return;
+                }
+                if (done) { hideSplash(); return; }
+                if (System.currentTimeMillis() - t0 > 12000L) { showOffline(); return; }
+                sh.postDelayed(this, 200);
+              } });
+            }
+
+            private boolean cacheTried = false;
+
+            private boolean online() {
+              try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+              } catch (Exception e) { return true; }
+            }
+
+            private void showOffline() {
+              final android.view.View old = splash;
+              splash = null;
+              runOnUiThread(() -> {
+                if (old != null) { try { ((android.view.ViewGroup) old.getParent()).removeView(old); } catch (Exception e) { } }
+                final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
+                ov.setBackgroundColor(0xFF0D0D12);
+                float d = getResources().getDisplayMetrics().density;
+                android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+                col.setOrientation(android.widget.LinearLayout.VERTICAL);
+                col.setGravity(android.view.Gravity.CENTER);
+                col.setPadding((int) (24 * d), 0, (int) (24 * d), 0);
+                android.widget.TextView t1 = new android.widget.TextView(this);
+                t1.setText("No internet connection");
+                t1.setTextColor(0xFFFFFFFF);
+                t1.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+                t1.setGravity(android.view.Gravity.CENTER);
+                t1.setTypeface(null, android.graphics.Typeface.BOLD);
+                col.addView(t1);
+                android.widget.TextView t2 = new android.widget.TextView(this);
+                t2.setText("Check your connection and try again.");
+                t2.setTextColor(0xFFB0B8C4);
+                t2.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+                t2.setGravity(android.view.Gravity.CENTER);
+                android.widget.LinearLayout.LayoutParams tp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+                tp.topMargin = (int) (10 * d);
+                col.addView(t2, tp);
+                android.widget.Button retry = new android.widget.Button(this);
+                retry.setText("Try again");
+                retry.setAllCaps(false);
+                retry.setTextColor(0xFFFFFFFF);
+                retry.setBackgroundColor(0xFF2D6BFF);
+                android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+                rp.topMargin = (int) (24 * d);
+                col.addView(retry, rp);
+                retry.setOnClickListener(v -> {
+                  try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
+                  splash = null;
+                  showSplash();
+                  try { getBridge().getWebView().reload(); } catch (Exception e) { }
+                });
+                ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                splash = ov;
+                addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
+              });
+            }
+
+            private void hideSplash() {
+              final android.view.View ov = splash;
+              splash = null;
+              if (ov == null) return;
+              runOnUiThread(() -> ov.animate().alpha(0f).setDuration(300).withEndAction(() -> {
+                try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
+              }).start());
+            }
+
+            private android.view.View splash = null;
+
+            @Override
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              showSplash();
+            }
+
             private boolean backPatched = false;
             private volatile boolean atTop = true;
             private volatile boolean inCall = false;
@@ -2593,127 +2717,9 @@ jobs:
             }
 
             @Override
-            /* Facebook-style launch: the app logo on the brand color until the page is ready, then a fade */
-            private void showSplash() {
-              final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
-              ov.setBackgroundColor(0xFF0D0D12);
-              float d = getResources().getDisplayMetrics().density;
-              android.widget.LinearLayout col = new android.widget.LinearLayout(this);
-              col.setOrientation(android.widget.LinearLayout.VERTICAL);
-              col.setGravity(android.view.Gravity.CENTER);
-              android.widget.ImageView logo = new android.widget.ImageView(this);
-              logo.setImageResource(R.mipmap.ic_launcher);
-              col.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (96 * d), (int) (96 * d)));
-              android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
-              android.widget.LinearLayout.LayoutParams pl = new android.widget.LinearLayout.LayoutParams(-2, -2);
-              pl.topMargin = (int) (36 * d);
-              col.addView(pb, pl);
-              ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
-              splash = ov;
-              addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
-
-              /* hide when the page has loaded (progress 100 on a real page), or after 12 seconds at most */
-              final android.os.Handler sh = new android.os.Handler(android.os.Looper.getMainLooper());
-              final long t0 = System.currentTimeMillis();
-              cacheTried = false;
-              sh.post(new Runnable() { public void run() {
-                boolean done = false, failed = false;
-                android.webkit.WebView w = null;
-                try {
-                  w = getBridge().getWebView();
-                  String u = w == null ? null : w.getUrl();
-                  done = w != null && w.getProgress() >= 100 && u != null && !u.startsWith("about:");
-                  failed = u != null && (u.startsWith("chrome-error") || u.startsWith("data:"));
-                } catch (Exception e) { }
-                if (failed || (!done && !online())) {
-                  /* no network: load the last saved copy of the page (Facebook-style), and only then the offline screen */
-                  if (!cacheTried && w != null) {
-                    cacheTried = true;
-                    try { w.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK); w.reload(); } catch (Exception e) { }
-                    sh.postDelayed(this, 1500);
-                    return;
-                  }
-                  showOffline();
-                  return;
-                }
-                if (done) { hideSplash(); return; }
-                if (System.currentTimeMillis() - t0 > 12000L) { showOffline(); return; }
-                sh.postDelayed(this, 200);
-              } });
-            }
-
-            private boolean cacheTried = false;
-
-            private boolean online() {
-              try {
-                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-                android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
-                return ni != null && ni.isConnected();
-              } catch (Exception e) { return true; }
-            }
-
-            private void showOffline() {
-              final android.view.View old = splash;
-              splash = null;
-              runOnUiThread(() -> {
-                if (old != null) { try { ((android.view.ViewGroup) old.getParent()).removeView(old); } catch (Exception e) { } }
-                final android.widget.FrameLayout ov = new android.widget.FrameLayout(this);
-                ov.setBackgroundColor(0xFF0D0D12);
-                float d = getResources().getDisplayMetrics().density;
-                android.widget.LinearLayout col = new android.widget.LinearLayout(this);
-                col.setOrientation(android.widget.LinearLayout.VERTICAL);
-                col.setGravity(android.view.Gravity.CENTER);
-                col.setPadding((int) (24 * d), 0, (int) (24 * d), 0);
-                android.widget.TextView t1 = new android.widget.TextView(this);
-                t1.setText("No internet connection");
-                t1.setTextColor(0xFFFFFFFF);
-                t1.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
-                t1.setGravity(android.view.Gravity.CENTER);
-                t1.setTypeface(null, android.graphics.Typeface.BOLD);
-                col.addView(t1);
-                android.widget.TextView t2 = new android.widget.TextView(this);
-                t2.setText("Check your connection and try again.");
-                t2.setTextColor(0xFFB0B8C4);
-                t2.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
-                t2.setGravity(android.view.Gravity.CENTER);
-                android.widget.LinearLayout.LayoutParams tp = new android.widget.LinearLayout.LayoutParams(-2, -2);
-                tp.topMargin = (int) (10 * d);
-                col.addView(t2, tp);
-                android.widget.Button retry = new android.widget.Button(this);
-                retry.setText("Try again");
-                retry.setAllCaps(false);
-                retry.setTextColor(0xFFFFFFFF);
-                retry.setBackgroundColor(0xFF2D6BFF);
-                android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(-2, -2);
-                rp.topMargin = (int) (24 * d);
-                col.addView(retry, rp);
-                retry.setOnClickListener(v -> {
-                  try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
-                  splash = null;
-                  showSplash();
-                  try { getBridge().getWebView().reload(); } catch (Exception e) { }
-                });
-                ov.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
-                splash = ov;
-                addContentView(ov, new android.widget.FrameLayout.LayoutParams(-1, -1));
-              });
-            }
-
-            private void hideSplash() {
-              final android.view.View ov = splash;
-              splash = null;
-              if (ov == null) return;
-              runOnUiThread(() -> ov.animate().alpha(0f).setDuration(300).withEndAction(() -> {
-                try { ((android.view.ViewGroup) ov.getParent()).removeView(ov); } catch (Exception e) { }
-              }).start());
-            }
-
-            private android.view.View splash = null;
-
             protected void onCreate(Bundle b) {
               super.onCreate(b);
               current = this;
-              showSplash();
               /* no black flash: the window and the web view start in the Circle blue, not black/white */
               getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0D0D12));
               if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
