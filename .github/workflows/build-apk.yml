@@ -617,7 +617,7 @@ jobs:
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
               callId = cid; peerId = from; myId = me; token = accessToken;
-              audioOnly = !video;
+              NativeCallActivity.audioOnly = !video;
               audioMode(ctx, true);
               new Thread(() -> {
                 loadIce(accessToken);
@@ -686,7 +686,7 @@ jobs:
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
               NativeCallActivity.status("Offer received");
-              buildPc(ctx, !audioOnly);
+              buildPc(ctx, !NativeCallActivity.audioOnly);
               SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
               pc.setRemoteDescription(new SdpObserverAdapter() {
                 public void onSetSuccess() {
@@ -758,7 +758,7 @@ jobs:
               NativeSignal.appCtx = ctx.getApplicationContext();
               callId = cid; peerId = peer; myId = me; token = accessToken;
               outAccepted = false; outAnswered = false; pendingOffer = null;
-              audioOnly = !video;
+              NativeCallActivity.audioOnly = !video;
               audioMode(ctx, video);
               new Thread(() -> {
                 loadIce(accessToken);
