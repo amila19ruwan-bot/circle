@@ -954,17 +954,10 @@ jobs:
               return b;
             }
             void hangUp() {
-              /* send "end" three times (1s apart) so the other phone stops ringing even if one copy is lost */
-              final String cid = NativeCall.callId;
-              final String peer = NativeCall.peerId;
-              final String me = NativeCall.myId;
-              if (cid != null && peer != null) {
-                for (int k = 0; k < 3; k++) {
-                  NativeSignal.h.postDelayed(() -> {
-                    try { NativeSignal.sendTo(peer, new JSONObject().put("type", "end").put("callId", cid).put("from", me)); } catch (Exception e) { }
-                  }, k * 1000L);
-                }
-              }
+              try {
+                if (NativeCall.callId != null)
+                  NativeCall.sendTo(new JSONObject().put("type", "end").put("callId", NativeCall.callId));
+              } catch (Exception e) { }
               NativeCall.end();
               finish();
             }
