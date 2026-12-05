@@ -176,6 +176,7 @@ jobs:
             static WebSocket ws;
             static WebView webRef;
           static android.content.Context appCtx;
+          static volatile boolean foreground = false;
             /* shows a small message on the app screen for a few seconds */
             static void toast(final String msg){ h.post(() -> { if (webRef != null) webRef.evaluateJavascript("(function(t){var d=document.createElement('div');d.textContent=t;d.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:9999;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;font:600 14px system-ui;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},3500);})(" + JSONObject.quote(msg) + ")", null); }); }
             static String token, userId;
@@ -476,7 +477,21 @@ jobs:
             full.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
             full.putExtra("callId", id).putExtra("callerId", from).putExtra("callerName", inner.optString("name", "").isEmpty() ? "Circle call" : inner.optString("name", ""))
                 .putExtra("avatar", "").putExtra("callKind", inner.optString("kind", "audio"));
-            appCtx.startActivity(full);
+            if (NativeSignal.foreground) { appCtx.startActivity(full); return; }
+            android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new android.app.NotificationChannel("calls_ring", "Incoming calls", android.app.NotificationManager.IMPORTANCE_HIGH));
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(appCtx, id.hashCode(), full, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+            androidx.core.app.NotificationCompat.Builder nb = new androidx.core.app.NotificationCompat.Builder(appCtx, "calls_ring")
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle("Incoming call")
+                .setContentText(inner.optString("name", "Circle"))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setFullScreenIntent(pi, true)
+                .setContentIntent(pi);
+            nm.notify(id.hashCode(), nb.build());
           }
 
           static void retry() {
@@ -871,6 +886,7 @@ jobs:
               connectedAt = 0;
               remoteTrack = null; localTrack = null;
               remoteCamOff = false; localCamOff = false;
+              try { ((android.app.NotificationManager) NativeSignal.appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)).cancelAll(); } catch (Exception e) { }
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
             }
@@ -1123,12 +1139,13 @@ jobs:
             @Override
             public void onResume() {
               super.onResume();
+              NativeSignal.foreground = true;
               try { NativeSignal.snapshot(getBridge().getWebView()); NativeSignal.startAutoSnap(); } catch (Exception e) { }
               boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
               if (need && !permAsked) {
                 permAsked = true;
-                requestPermissions(new String[]{android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO}, 77);
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS}, 77);
               }
             }
 
@@ -1604,6 +1621,7 @@ jobs:
             @Override
             public void onPause() {
               super.onPause();
+              NativeSignal.foreground = false;
               try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
             }
 
