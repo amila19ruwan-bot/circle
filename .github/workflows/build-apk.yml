@@ -46,7 +46,6 @@ jobs:
             "appName": "$APP_NAME",
             "webDir": "www",
             "server": {
-              "url": "$SITE_URL",
               "androidScheme": "https"
             }
           }
