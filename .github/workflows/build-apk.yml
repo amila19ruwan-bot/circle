@@ -980,13 +980,6 @@ jobs:
                 rl.bottomMargin = dpc(c, 10);
                 vid.addView(row, rl);
 
-                endB.setOnClickListener(v -> { FloatingCall.hide(); MainActivity.endCallFromNative(c); });
-                cancelB.setOnClickListener(v -> FloatingCall.hide());
-                callB.setOnClickListener(v -> {
-                  FloatingCall.hide();
-                  c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                });
-
                 /* drag anywhere on the box; double tap = switch camera */
                 final android.view.GestureDetector gd = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
                   @Override public boolean onDown(android.view.MotionEvent e) { return true; }
