@@ -473,7 +473,7 @@ jobs:
             CallHelper.nativeSeen.add(id);
             android.content.Intent full = new android.content.Intent(appCtx, IncomingCallActivity.class);
             full.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            full.putExtra("callId", id).putExtra("callerId", from).putExtra("callerName", "Circle call")
+            full.putExtra("callId", id).putExtra("callerId", from).putExtra("callerName", inner.optString("name", "").isEmpty() ? "Circle call" : inner.optString("name", ""))
                 .putExtra("avatar", "").putExtra("callKind", inner.optString("kind", "audio"));
             appCtx.startActivity(full);
           }
@@ -754,7 +754,7 @@ jobs:
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
-                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio")); } catch (Exception e) { }
+                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
               }).start();
@@ -827,12 +827,36 @@ jobs:
             static volatile android.widget.TextView statusView;
             static volatile String last = "Starting...";
 
-            static void status(final String t) {
+            static volatile long connectedAt = 0;
+            static volatile String peerName = "", myName = "";
+            static final android.os.Handler tick = new android.os.Handler(android.os.Looper.getMainLooper());
+            static final Runnable tickRun = new Runnable() { public void run() {
+              android.widget.TextView v = statusView;
+              if (connectedAt > 0 && v != null) {
+                long sec = (System.currentTimeMillis() - connectedAt) / 1000;
+                v.setText(caption("Connected " + String.format("%02d:%02d", sec / 60, sec % 60)));
+                tick.postDelayed(this, 1000);
+              }
+            } };
+            static String caption(String label) { return (peerName == null || peerName.isEmpty()) ? label : peerName + "\n" + label; }
+
+            static void status(final String t0) {
+              String t = t0;
+              if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED") || t.contains("Video received")) t = "Connected";
+              else if (t.equals("Calling...") || t.startsWith("Join") || t.startsWith("My channel") || t.startsWith("Peer channel")) t = "Calling";
+              else if (t.startsWith("Sent: ring")) t = "Ringing";
+              else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.startsWith("Sending") || t.startsWith("Camera") || t.startsWith("Sent: ")) t = "Connecting";
+              if (t.equals("Calling") || t.equals("Ringing")) connectedAt = 0;
+              if (t.equals("Connected") && connectedAt == 0) connectedAt = System.currentTimeMillis();
+              final String shown = caption(t);
               final android.widget.TextView v = statusView;
-              last = t; if (v != null) v.post(new Runnable() { public void run() { v.setText(t); } });
+              last = t;
+              if (v != null) v.post(new Runnable() { public void run() { v.setText(shown); } });
+              if (t.equals("Connected")) tick.post(tickRun);
             }
 
             static void closeScreen() {
+              connectedAt = 0;
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
             }
@@ -1176,7 +1200,9 @@ jobs:
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
-                public boolean startOutgoing(String peer, String cid, boolean video, String myId) {
+                public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName) {
+                  NativeCallActivity.peerName = peerName == null ? "" : peerName;
+                  NativeCallActivity.myName = myName == null ? "" : myName;
                   String tk = NativeSignal.token;
                   try { android.content.SharedPreferences spx = getSharedPreferences("circle_native", 0);
                     if (spx.getLong("exp", 0) * 1000L > System.currentTimeMillis() + 120000L && spx.getString("access", null) != null) tk = spx.getString("access", null);
@@ -2488,6 +2514,7 @@ jobs:
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
                     CallHelper.markDone(callId);
                     NativeSignal.freshenToken(() -> {
+                      NativeCallActivity.peerName = getIntent().getStringExtra("callerName") == null ? "" : getIntent().getStringExtra("callerName");
                       NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
                       Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
                       ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
