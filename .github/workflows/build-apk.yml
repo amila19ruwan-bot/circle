@@ -617,6 +617,7 @@ jobs:
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
               callId = cid; peerId = from; myId = me; token = accessToken;
+              audioOnly = !video;
               audioMode(ctx, true);
               new Thread(() -> {
                 loadIce(accessToken);
@@ -685,7 +686,7 @@ jobs:
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
               NativeCallActivity.status("Offer received");
-              buildPc(ctx, true);
+              buildPc(ctx, !audioOnly);
               SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
               pc.setRemoteDescription(new SdpObserverAdapter() {
                 public void onSetSuccess() {
@@ -757,6 +758,7 @@ jobs:
               NativeSignal.appCtx = ctx.getApplicationContext();
               callId = cid; peerId = peer; myId = me; token = accessToken;
               outAccepted = false; outAnswered = false; pendingOffer = null;
+              audioOnly = !video;
               audioMode(ctx, video);
               new Thread(() -> {
                 loadIce(accessToken);
@@ -851,6 +853,8 @@ jobs:
             static volatile long connectedAt = 0;
             static volatile String peerName = "", myName = "";
             static volatile boolean localCamOff = false, remoteCamOff = false;
+            /* audio-only call: no camera on either side, the peer's name avatar is shown instead */
+            static volatile boolean audioOnly = false;
             static void onRemoteCam(final boolean on) {
               remoteCamOff = !on;
               final NativeCallScreen cs = NativeCallScreen.inst;
@@ -890,7 +894,7 @@ jobs:
               /* forget the old call's state so the next call starts clean (no stale "connected" layout) */
               connectedAt = 0;
               remoteTrack = null; localTrack = null;
-              remoteCamOff = false; localCamOff = false;
+              remoteCamOff = false; localCamOff = false; audioOnly = false;
               try { ((android.app.NotificationManager) NativeSignal.appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)).cancelAll(); } catch (Exception e) { }
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
@@ -1043,9 +1047,9 @@ jobs:
               sp.gravity = Gravity.TOP | Gravity.END;
               sp.setMargins(0, 120, 24, 0);
               local.setLayoutParams(sp);
-              local.setVisibility(connected ? View.VISIBLE : View.GONE);
-              boolean bigOff = selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff;
-              String nm = selfBig ? "" : NativeCallActivity.peerName;
+              local.setVisibility(connected && !NativeCallActivity.audioOnly ? View.VISIBLE : View.GONE);
+              boolean bigOff = NativeCallActivity.audioOnly || (selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff);
+              String nm = NativeCallActivity.peerName;
               ph.setText(nm == null || nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
               ph.setVisibility(bigOff ? View.VISIBLE : View.GONE);
               local.bringToFront();
