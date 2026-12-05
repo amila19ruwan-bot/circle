@@ -1228,7 +1228,6 @@ jobs:
               finish();
             }
 
-            @Override
             /* Home / Recents while in a call: the floating popup shows (the call keeps going) */
             @Override
             protected void onUserLeaveHint() {
