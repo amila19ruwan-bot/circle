@@ -158,7 +158,7 @@ async function startCall(kind){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
     callStarting = false;
     let okN = false;
-    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id); } catch (e) { okN = false; }
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (((window.profCache || {})[peer] || {}).name || ""), (me.name || "")); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;    /* native call did not start: no web fallback in the APK */
