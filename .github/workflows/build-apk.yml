@@ -419,6 +419,7 @@ jobs:
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
             else if ("ring".equals(ty)) NativeSignal.showRing(inner);
+            else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true));
             else if ("answer".equals(ty)) NativeCall.onAnswer(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
@@ -829,6 +830,12 @@ jobs:
 
             static volatile long connectedAt = 0;
             static volatile String peerName = "", myName = "";
+            static volatile boolean localCamOff = false, remoteCamOff = false;
+            static void onRemoteCam(final boolean on) {
+              remoteCamOff = !on;
+              final NativeCallScreen cs = NativeCallScreen.inst;
+              if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
+            }
             static final android.os.Handler tick = new android.os.Handler(android.os.Looper.getMainLooper());
             static final Runnable tickRun = new Runnable() { public void run() {
               android.widget.TextView v = statusView;
@@ -860,7 +867,10 @@ jobs:
             }
 
             static void closeScreen() {
+              /* forget the old call's state so the next call starts clean (no stale "connected" layout) */
               connectedAt = 0;
+              remoteTrack = null; localTrack = null;
+              remoteCamOff = false; localCamOff = false;
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
             }
@@ -916,6 +926,13 @@ jobs:
               remote.init(NativeCall.egl.getEglBaseContext(), null);
               remote.setMirror(false);
               root.addView(remote, new FrameLayout.LayoutParams(-1, -1));
+              ph = new TextView(this);
+              ph.setGravity(Gravity.CENTER);
+              ph.setTextSize(64);
+              ph.setTextColor(0xFFFFFFFF);
+              ph.setBackgroundColor(0xFF1F2937);
+              ph.setVisibility(View.GONE);
+              root.addView(ph, new FrameLayout.LayoutParams(-1, -1));
 
               local = new SurfaceViewRenderer(this);
               local.init(NativeCall.egl.getEglBaseContext(), null);
@@ -947,7 +964,8 @@ jobs:
               final Button bFlip = mkBtn("Flip");
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); bMute.setText(muted ? "Unmute" : "Mute"); } });
               bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); bSpk.setText(spk ? "Earpiece" : "Speaker"); } });
-              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); bVid.setText(videoOn ? "Video off" : "Video on"); } });
+              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn; local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
+                try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn)); } catch (Exception ex) { } bVid.setText(videoOn ? "Video off" : "Video on"); } });
               bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
               bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
@@ -981,6 +999,7 @@ jobs:
             }
             static volatile NativeCallScreen inst;
             SurfaceViewRenderer smallView;
+            TextView ph;
             boolean swapped = false;
 
             /* Only the small box can be a media-overlay SurfaceView (it sits above the window).
@@ -1004,6 +1023,10 @@ jobs:
               sp.setMargins(0, 120, 24, 0);
               local.setLayoutParams(sp);
               local.setVisibility(connected ? View.VISIBLE : View.GONE);
+              boolean bigOff = selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff;
+              String nm = selfBig ? "" : NativeCallActivity.peerName;
+              ph.setText(nm == null || nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+              ph.setVisibility(bigOff ? View.VISIBLE : View.GONE);
               local.bringToFront();
             }
 
@@ -1026,10 +1049,18 @@ jobs:
                     case android.view.MotionEvent.ACTION_DOWN:
                       d[0] = e.getRawX(); d[1] = e.getRawY(); d[2] = v.getTranslationX(); d[3] = v.getTranslationY();
                       break;
-                    case android.view.MotionEvent.ACTION_MOVE:
-                      v.setTranslationX(d[2] + e.getRawX() - d[0]);
-                      v.setTranslationY(d[3] + e.getRawY() - d[1]);
+                    case android.view.MotionEvent.ACTION_MOVE: {
+                      float nx = d[2] + e.getRawX() - d[0];
+                      float ny = d[3] + e.getRawY() - d[1];
+                      View pv = (View) v.getParent();
+                      if (pv != null && pv.getWidth() > 0) {
+                        nx = Math.max(-(pv.getWidth() - v.getWidth() - 24), Math.min(24, nx));
+                        ny = Math.max(-120, Math.min(pv.getHeight() - v.getHeight() - 120, ny));
+                      }
+                      v.setTranslationX(nx);
+                      v.setTranslationY(ny);
                       break;
+                    }
                   }
                   return true;
                 }
