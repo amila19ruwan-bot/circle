@@ -94,7 +94,7 @@ jobs:
       - name: Add camera and mic permissions
         run: |
           cd app/android/app/src/main
-          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>#' AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n</manifest>#' AndroidManifest.xml
           cat AndroidManifest.xml
 
       - name: Add native WebRTC engine (stage 1)
@@ -416,6 +416,7 @@ jobs:
             String ty = inner.optString("type", "");
             NativeCallActivity.status("Got: " + ty);
             sigToast("sig: " + ty);
+            if ("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) NativeSignal.cancelRing(inner.optString("callId", ""));
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
@@ -467,6 +468,23 @@ jobs:
           }
 
           /* a ring from the other phone opens the native incoming-call screen while the app is open */
+          /* the other side ended / cancelled / declined: stop ringing and remove the call notification */
+          static void cancelRing(String id) {
+            if (appCtx == null || id == null || id.isEmpty()) return;
+            CallHelper.markDone(id);
+            CallHelper.stopRing();
+            android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            nm.cancel(CallHelper.NOTIF_ID);
+            nm.cancel(id.hashCode());
+            IncomingCallActivity.dismiss(id);
+          }
+
+          static android.app.PendingIntent ringAction(android.content.Intent base, String extra, int code) {
+            android.content.Intent i = new android.content.Intent(base);
+            i.putExtra(extra, true);
+            return android.app.PendingIntent.getActivity(appCtx, code, i, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+          }
+
           static void showRing(JSONObject inner) {
             String id = inner.optString("callId", "");
             String from = inner.optString("from", "");
@@ -478,20 +496,7 @@ jobs:
             full.putExtra("callId", id).putExtra("callerId", from).putExtra("callerName", inner.optString("name", "").isEmpty() ? "Circle call" : inner.optString("name", ""))
                 .putExtra("avatar", "").putExtra("callKind", inner.optString("kind", "audio"));
             if (NativeSignal.foreground) { appCtx.startActivity(full); return; }
-            android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
-            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new android.app.NotificationChannel("calls_ring", "Incoming calls", android.app.NotificationManager.IMPORTANCE_HIGH));
-            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(appCtx, id.hashCode(), full, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-            androidx.core.app.NotificationCompat.Builder nb = new androidx.core.app.NotificationCompat.Builder(appCtx, "calls_ring")
-                .setSmallIcon(android.R.drawable.sym_call_incoming)
-                .setContentTitle("Incoming call")
-                .setContentText(inner.optString("name", "Circle"))
-                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
-                .setOngoing(true)
-                .setAutoCancel(true)
-                .setFullScreenIntent(pi, true)
-                .setContentIntent(pi);
-            nm.notify(id.hashCode(), nb.build());
+            CallHelper.CallRingService.start(appCtx, id, from, inner.optString("name", ""), inner.optString("kind", "audio"));
           }
 
           static void retry() {
@@ -1718,7 +1723,117 @@ jobs:
           import java.net.URL;
 
           public class CallHelper {
+            /* swiping the call banner away stops the ring (the call itself is not answered) */
+            public static class CallDismissReceiver extends android.content.BroadcastReceiver {
+              @Override public void onReceive(android.content.Context c, android.content.Intent i) { CallHelper.stopRing(); }
+            }
+            public static volatile android.content.Context svcCtx = null;
+            public static volatile String svcCallId = "";
             public static final int NOTIF_ID = 7001;
+            /* the ring notification runs as a foreground service, so it cannot be swiped away.
+               It stops when the call is answered, declined, cancelled or ended. */
+            public static class CallRingService extends android.app.Service {
+              static final String CH = "calls_svc";
+              static final android.os.Handler svcH = new android.os.Handler(android.os.Looper.getMainLooper());
+              static Runnable autoStop = null;
+
+              public static void start(android.content.Context c, String id, String callerId, String name, String kind) {
+                svcCtx = c.getApplicationContext();
+                svcCallId = id == null ? "" : id;
+                try {
+                  android.content.Intent i = new android.content.Intent(c, CallRingService.class);
+                  i.putExtra("callId", id).putExtra("callerId", callerId).putExtra("callerName", name).putExtra("callKind", kind);
+                  if (android.os.Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+                } catch (Exception e) {
+                  /* the system refused a background foreground start: show a normal notification instead */
+                  try {
+                    android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+                    nm.notify(NOTIF_ID, build(c, id, callerId, name, kind));
+                  } catch (Exception e2) {}
+                }
+              }
+
+              public static void stop(android.content.Context c) {
+                svcCallId = "";
+                try { c.stopService(new android.content.Intent(c, CallRingService.class)); } catch (Exception e) {}
+                try {
+                  android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+                  nm.cancel(NOTIF_ID);
+                } catch (Exception e) {}
+              }
+
+              static android.app.Notification build(android.content.Context c, String id, String callerId, String name, String kind) {
+                boolean video = "video".equals(kind);
+                String title = (name == null || name.isEmpty()) ? "Circle call" : name;
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                  android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+                  android.app.NotificationChannel ch = new android.app.NotificationChannel(CH, "Incoming call ring", android.app.NotificationManager.IMPORTANCE_HIGH);
+                  ch.setSound(null, null);
+                  ch.enableVibration(false);
+                  ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+                  nm.createNotificationChannel(ch);
+                }
+                int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+                android.content.Intent full = new android.content.Intent(c, IncomingCallActivity.class);
+                full.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                full.putExtra("callId", id).putExtra("callerId", callerId).putExtra("callerName", title).putExtra("avatar", "").putExtra("callKind", kind);
+                android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(c, 13, full, flags);
+                android.content.Intent acc = new android.content.Intent(full);
+                acc.putExtra("autoAccept", true);
+                android.app.PendingIntent accPi = android.app.PendingIntent.getActivity(c, 11, acc, flags);
+                android.content.Intent dec = new android.content.Intent(c, CallActionReceiver.class);
+                dec.putExtra("callId", id).putExtra("callerId", callerId);
+                android.app.PendingIntent decPi = android.app.PendingIntent.getBroadcast(c, 12, dec, flags);
+                android.app.PendingIntent mutePi = android.app.PendingIntent.getBroadcast(c, 9002, new android.content.Intent(c, CallDismissReceiver.class), flags);
+                return new androidx.core.app.NotificationCompat.Builder(c, CH)
+                    .setSmallIcon(android.R.drawable.sym_action_call)
+                    .setContentTitle(title)
+                    .setContentText(video ? "Incoming video call" : "Incoming voice call")
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+                    .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setFullScreenIntent(fullPi, true)
+                    .setContentIntent(fullPi)
+                    .addAction(android.R.drawable.sym_action_call, "Answer", accPi)
+                    .addAction(android.R.drawable.ic_lock_silent_mode, "Mute ring", mutePi)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End", decPi)
+                    .build();
+              }
+
+              @Override public android.os.IBinder onBind(android.content.Intent i) { return null; }
+
+              @Override public int onStartCommand(android.content.Intent i, int flags, int startId) {
+                String id = i == null ? "" : i.getStringExtra("callId");
+                String callerId = i == null ? "" : i.getStringExtra("callerId");
+                String name = i == null ? "" : i.getStringExtra("callerName");
+                String kind = i == null ? "audio" : i.getStringExtra("callKind");
+                if (id == null) id = "";
+                if (callerId == null) callerId = "";
+                if (name == null) name = "";
+                if (kind == null) kind = "audio";
+                android.app.Notification n = build(this, id, callerId, name, kind);
+                try {
+                  if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, 1073741824);
+                  else startForeground(NOTIF_ID, n);
+                } catch (Exception e) {
+                  try { ((android.app.NotificationManager) getSystemService(android.content.Context.NOTIFICATION_SERVICE)).notify(NOTIF_ID, n); } catch (Exception e2) {}
+                  stopSelf();
+                  return START_NOT_STICKY;
+                }
+                /* never keep a foreground service without a visible ring: stop after the ring window */
+                if (autoStop != null) svcH.removeCallbacks(autoStop);
+                autoStop = new Runnable() { public void run() { stopSelf(); } };
+                svcH.postDelayed(autoStop, 60000L);
+                return START_NOT_STICKY;
+              }
+
+              @Override public void onDestroy() {
+                if (autoStop != null) svcH.removeCallbacks(autoStop);
+                super.onDestroy();
+              }
+            }
             public static volatile boolean foreground = false;
             public static volatile String pendingAcceptId = "";
             public static volatile long pendingAt = 0;
@@ -1729,7 +1844,10 @@ jobs:
             public static volatile android.graphics.Bitmap callerBitmap = null;
 
             private static final java.util.Set<String> doneCalls = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
-            public static void markDone(String id) { if (id != null && !id.isEmpty()) doneCalls.add(id); }
+            public static void markDone(String id) {
+              if (id != null && !id.isEmpty()) doneCalls.add(id);
+              try { if (svcCtx != null && id != null && id.equals(svcCallId)) CallRingService.stop(svcCtx); } catch (Exception e) {}
+            }
             public static final java.util.Set<String> nativeSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
             public static final java.util.Set<String> acceptedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
             /* true when the phone's own ring screen already took this call (the web page must stay silent), unless Accept was tapped and the page has to finish the call */
@@ -2182,20 +2300,7 @@ jobs:
               final boolean isVideo = "video".equals(kind);
               final String fName = name, fKind = kind, fAvatar = avatar;
               final PendingIntent fFull = fullPi, fAcc = accPi, fDec = decPi;
-              nm.notify(CallHelper.NOTIF_ID, buildBanner(fName, isVideo, null, fFull, fAcc, fDec, false));
-              /* load the caller photo, then refresh the banner quietly */
-              if (fAvatar.startsWith("http")) {
-                try {
-                  java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL(fAvatar).openConnection();
-                  hc.setConnectTimeout(3000);
-                  hc.setReadTimeout(3000);
-                  android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(hc.getInputStream());
-                  hc.disconnect();
-                  if (bm != null && CallHelper.isRinging()) {
-                    nm.notify(CallHelper.NOTIF_ID, buildBanner(fName, isVideo, roundBitmap(bm), fFull, fAcc, fDec, true));
-                  }
-                } catch (Exception e) {}
-              }
+              CallHelper.CallRingService.start(this, callId, callerId, fName, fKind);
 
               /* Xiaomi/Redmi often block the full-screen notification. When the phone is locked or the screen is off,
                  and "Display over other apps" is on, open the call screen directly. When the phone is in use,
@@ -2241,6 +2346,11 @@ jobs:
                   .setPriority(NotificationCompat.PRIORITY_MAX)
                   .setCategory(NotificationCompat.CATEGORY_CALL)
                   .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                  .setDeleteIntent(decPi)
+                  .addAction(android.R.drawable.ic_lock_silent_mode, "Mute ring",
+                      android.app.PendingIntent.getBroadcast(this, 9002,
+                          new android.content.Intent(this, CallHelper.CallDismissReceiver.class),
+                          android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE))
                   .setOngoing(true)
                   .setAutoCancel(false)
                   .setOnlyAlertOnce(quiet)
@@ -2525,6 +2635,7 @@ jobs:
 
               warmUp();
               if (in.getBooleanExtra("autoAccept", false)) doAccept();
+              if (in.getBooleanExtra("autoDecline", false)) doDecline();
             }
 
             /* own camera for the ring screen preview (front camera); always released before the call page opens it */
@@ -2685,6 +2796,10 @@ jobs:
                   android:launchMode="singleTask" android:excludeFromRecents="true"
                   android:showWhenLocked="true" android:turnScreenOn="true"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <receiver android:name=".CallHelper$CallDismissReceiver" android:exported="false" />
+              <service android:name=".CallHelper$CallRingService" android:exported="false" android:foregroundServiceType="specialUse">
+                  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Incoming call ringing" />
+              </service>
               <service android:name=".CircleMessagingService" android:exported="false">
                   <intent-filter android:priority="100">
                       <action android:name="com.google.firebase.MESSAGING_EVENT" />
