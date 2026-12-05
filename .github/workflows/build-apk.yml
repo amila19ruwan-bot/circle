@@ -855,6 +855,8 @@ jobs:
               last = t;
               if (v != null) v.post(new Runnable() { public void run() { v.setText(shown); } });
               if (t.equals("Connected")) tick.post(tickRun);
+              final NativeCallScreen cs = NativeCallScreen.inst;
+              if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
             }
 
             static void closeScreen() {
@@ -919,11 +921,7 @@ jobs:
               local.init(NativeCall.egl.getEglBaseContext(), null);
               local.setMirror(true);
               local.setZOrderMediaOverlay(true);
-              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(300, 400);
-              lp.gravity = Gravity.TOP | Gravity.END;
-              lp.setMargins(0, 120, 24, 0);
-              root.addView(local, lp);
-              local.bringToFront();
+              root.addView(local, new FrameLayout.LayoutParams(300, 400));
 
               Button end = new Button(this);
               end.setText("End");
@@ -949,7 +947,7 @@ jobs:
               final Button bFlip = mkBtn("Flip");
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); bMute.setText(muted ? "Unmute" : "Mute"); } });
               bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); bSpk.setText(spk ? "Earpiece" : "Speaker"); } });
-              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); bVid.setText(videoOn ? "Video off" : "Video on"); } });
+              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); bVid.setText(videoOn ? "Video off" : "Video on"); } });
               bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
               bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
@@ -968,6 +966,10 @@ jobs:
               NativeCallActivity.statusView = st;
               NativeCallActivity.screen = this;
               setContentView(root);
+              inst = this; smallView = local;
+              remote.setOnTouchListener(makeTouch(remote));
+              local.setOnTouchListener(makeTouch(local));
+              layoutViews();
               if (NativeCallActivity.remoteTrack != null) NativeCallActivity.remoteTrack.addSink(remote);
               if (NativeCallActivity.localTrack != null) NativeCallActivity.localTrack.addSink(local);
             }
@@ -979,6 +981,58 @@ jobs:
               b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x66222233);
               return b;
             }
+            static volatile NativeCallScreen inst;
+            SurfaceViewRenderer smallView;
+            boolean swapped = false;
+
+            /* big = remote once connected (self full screen before that); small = the other one */
+            void layoutViews() {
+              boolean connected = NativeCallActivity.remoteTrack != null;
+              SurfaceViewRenderer big, small;
+              if (!connected || swapped) { big = local; small = remote; }
+              else { big = remote; small = local; }
+              smallView = small;
+              big.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+              big.setTranslationX(0); big.setTranslationY(0);
+              big.setVisibility(View.VISIBLE);
+              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(300, 400);
+              sp.gravity = Gravity.TOP | Gravity.END;
+              sp.setMargins(0, 120, 24, 0);
+              small.setLayoutParams(sp);
+              small.setZOrderMediaOverlay(true);
+              small.setVisibility(connected ? View.VISIBLE : View.GONE);
+              small.bringToFront();
+            }
+
+            /* small box: drag anywhere, double tap swaps; big box: double tap flips the camera */
+            View.OnTouchListener makeTouch(final SurfaceViewRenderer target) {
+              final android.view.GestureDetector gd = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(android.view.MotionEvent e) { return true; }
+                @Override public boolean onDoubleTap(android.view.MotionEvent e) {
+                  if (target == smallView) { swapped = !swapped; layoutViews(); }
+                  else { NativeCall.switchCam(); }
+                  return true;
+                }
+              });
+              final float[] d = new float[4];
+              return new View.OnTouchListener() {
+                @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                  gd.onTouchEvent(e);
+                  if (target != smallView) return true;
+                  switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                      d[0] = e.getRawX(); d[1] = e.getRawY(); d[2] = v.getTranslationX(); d[3] = v.getTranslationY();
+                      break;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                      v.setTranslationX(d[2] + e.getRawX() - d[0]);
+                      v.setTranslationY(d[3] + e.getRawY() - d[1]);
+                      break;
+                  }
+                  return true;
+                }
+              };
+            }
+
             void hangUp() {
               try {
                 if (NativeCall.callId != null)
