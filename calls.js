@@ -161,10 +161,11 @@ async function startCall(kind){
     try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (((window.profCache || {})[peer] || {}).name || ""), (me.name || "")); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
-      return;    /* native call did not start: no web fallback in the APK */
+      return;    /* native call started: the web call is not used in the APK */
+    }
+    /* native call did not start: no web fallback in the APK */
     soon("Login again to call");
     return;
-  }
   }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
