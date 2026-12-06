@@ -421,7 +421,7 @@ jobs:
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
             else if ("ring".equals(ty)) NativeSignal.showRing(inner);
-            else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true));
+            else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true), inner.optString("avatar", ""));
             else if ("answer".equals(ty)) NativeCall.onAnswer(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
@@ -617,8 +617,9 @@ jobs:
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
               callId = cid; peerId = from; myId = me; token = accessToken;
+              NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video;
-              audioMode(ctx, true);
+              audioMode(ctx, video);
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -726,6 +727,30 @@ jobs:
               } catch (Exception e) { Log.w(TAG, "send ice " + e); }
             }
 
+            /* my own profile photo (from the profiles table), sent to the other side with the camera state */
+            static volatile String myAvatar = "";
+            static void fetchMyAvatar(final String accessToken, final String me) {
+              myAvatar = "";
+              new Thread(() -> {
+                try {
+                  Request req = new Request.Builder()
+                    .url("https://" + HOST + "/rest/v1/profiles?select=avatar_url&id=eq." + me)
+                    .header("apikey", NativeSignal.KEY)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .build();
+                  try (Response r = http.newCall(req).execute()) {
+                    if (!r.isSuccessful() || r.body() == null) return;
+                    JSONArray a = new JSONArray(r.body().string());
+                    if (a.length() == 0) return;
+                    String u = a.getJSONObject(0).optString("avatar_url", "");
+                    if (u.isEmpty()) return;
+                    myAvatar = u;
+                    NativeCallActivity.loadPhoto(u, true);
+                  }
+                } catch (Exception e) { Log.w(TAG, "avatar " + e); }
+              }).start();
+            }
+
             static void sendTo(JSONObject payload) throws Exception {
               payload.put("from", myId);
               NativeSignal.sendTo(peerId, payload);
@@ -738,13 +763,24 @@ jobs:
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-              am.setSpeakerphoneOn(speaker);
+              /* Android 12+: pick the built-in speaker or earpiece explicitly (setSpeakerphoneOn alone is ignored on many phones) */
+              boolean routed = false;
+              if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try {
+                  int want = speaker ? android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                  for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    if (d.getType() == want) { routed = am.setCommunicationDevice(d); break; }
+                  }
+                } catch (Exception e) { }
+              }
+              if (!routed) am.setSpeakerphoneOn(speaker);
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
             static void audioRestore(Context ctx) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
               am.setSpeakerphoneOn(false);
               am.setMode(AudioManager.MODE_NORMAL);
             }
@@ -774,6 +810,7 @@ jobs:
               if (accessToken == null) return;
               NativeSignal.appCtx = ctx.getApplicationContext();
               callId = cid; peerId = peer; myId = me; token = accessToken;
+              NativeCall.fetchMyAvatar(accessToken, me);
               outAccepted = false; outAnswered = false; pendingOffer = null;
               NativeCallActivity.audioOnly = !video;
               audioMode(ctx, video);
@@ -873,9 +910,37 @@ jobs:
             static volatile long connectedAt = 0;
             static volatile String peerName = "", myName = "";
             static volatile boolean localCamOff = false, remoteCamOff = false;
+            /* the speaker choice the user wants; re-applied once the call is connected, because WebRTC resets the route when its audio starts */
+            static volatile boolean spkWanted = true;
+            static void applySpeaker() {
+              try { if (NativeSignal.appCtx != null) NativeCall.setSpeaker(NativeSignal.appCtx, spkWanted); } catch (Exception e) { }
+            }
             /* audio-only call: no camera on either side, the peer's name avatar is shown instead */
             static volatile boolean audioOnly = false;
-            static void onRemoteCam(final boolean on) {
+            /* tells the other side our camera state and our photo */
+            static void sendCamNow() {
+              try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", !localCamOff).put("avatar", NativeCall.myAvatar)); } catch (Exception e) { }
+            }
+            static volatile android.graphics.Bitmap peerPhoto = null, myPhoto = null;
+            static String peerAvatar = "";
+            /* downloads a profile photo; the call screen is redrawn when it arrives */
+            static void loadPhoto(final String url, final boolean mine) {
+              if (url == null || !url.startsWith("http")) return;
+              new Thread(() -> {
+                try {
+                  java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                  c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                  try (java.io.InputStream in = c.getInputStream()) {
+                    android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeStream(in);
+                    if (mine) myPhoto = b; else peerPhoto = b;
+                  }
+                } catch (Exception e) { }
+                final NativeCallScreen cs = NativeCallScreen.inst;
+                if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
+              }).start();
+            }
+            static void onRemoteCam(final boolean on, String avatar) {
+              if (avatar != null && !avatar.isEmpty() && !avatar.equals(peerAvatar)) { peerAvatar = avatar; peerPhoto = null; loadPhoto(avatar, false); }
               remoteCamOff = !on;
               final NativeCallScreen cs = NativeCallScreen.inst;
               if (cs != null) cs.runOnUiThread(new Runnable() { public void run() { cs.layoutViews(); } });
@@ -889,6 +954,8 @@ jobs:
               static android.widget.TextView tv = null;
               static org.webrtc.SurfaceViewRenderer vr = null;
               static org.webrtc.VideoTrack attached = null;
+              static android.widget.TextView phL = null;
+              static android.widget.ImageView phPic = null;
               static final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
               static final Runnable fTick = new Runnable() { public void run() {
                 if (view == null) return;
@@ -898,6 +965,19 @@ jobs:
                     if (attached != null) attached.removeSink(vr);
                     rt.addSink(vr);
                     attached = rt;
+                  }
+                  boolean showVid = remoteTrack != null && !remoteCamOff;
+                  if (vr != null) vr.setVisibility(showVid ? android.view.View.VISIBLE : android.view.View.GONE);
+                  /* no video: the other person's profile photo, or the first letter of the name if there is no photo */
+                  android.graphics.Bitmap pic = NativeCallActivity.peerPhoto;
+                  if (phPic != null) {
+                    phPic.setImageBitmap(pic);
+                    phPic.setVisibility(!showVid && pic != null ? android.view.View.VISIBLE : android.view.View.GONE);
+                  }
+                  if (phL != null) {
+                    String nm = peerName;
+                    phL.setText(nm == null || nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
+                    phL.setVisibility(!showVid && pic == null ? android.view.View.VISIBLE : android.view.View.GONE);
                   }
                   if (tv != null) {
                     String t = last == null ? "" : last;
@@ -921,7 +1001,7 @@ jobs:
                 iv.setBackground(bg);
                 iv.setImageResource(res);
                 iv.setColorFilter(0xFFFFFFFF);
-                iv.setPadding(dpc(c, 10), dpc(c, 10), dpc(c, 10), dpc(c, 10));
+                iv.setPadding(dpc(c, 8), dpc(c, 8), dpc(c, 8), dpc(c, 8));
                 iv.setOnClickListener(l);
                 return iv;
               }
@@ -942,7 +1022,7 @@ jobs:
               public static void show(final android.content.Context c) {
                 if (view != null || !CallHelper.canOverlay(c)) return;
                 wm = (android.view.WindowManager) c.getSystemService(android.content.Context.WINDOW_SERVICE);
-                final int W = dpc(c, 170), H = dpc(c, 250);
+                final int W = dpc(c, 124), H = dpc(c, 176);
 
                 android.widget.LinearLayout col = new android.widget.LinearLayout(c);
                 col.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -953,6 +1033,17 @@ jobs:
                 vr.init(NativeCall.egl.getEglBaseContext(), null);
                 vr.setMirror(false);
                 vid.addView(vr, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                phL = new android.widget.TextView(c);
+                phL.setTextColor(0xFFFFFFFF);
+                phL.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 44);
+                phL.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                phL.setGravity(android.view.Gravity.CENTER);
+                phL.setBackgroundColor(0xFF1F2937);
+                vid.addView(phL, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                phPic = new android.widget.ImageView(c);
+                phPic.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                phPic.setVisibility(android.view.View.GONE);
+                vid.addView(phPic, new android.widget.FrameLayout.LayoutParams(-1, -1));
                 tv = new android.widget.TextView(c);
                 tv.setTextColor(0xFFFFFFFF);
                 tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
@@ -967,8 +1058,8 @@ jobs:
                 row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
                 row.setGravity(android.view.Gravity.CENTER);
                 row.setVisibility(android.view.View.GONE);
-                android.widget.LinearLayout.LayoutParams li = new android.widget.LinearLayout.LayoutParams(dpc(c, 44), dpc(c, 44));
-                li.setMargins(dpc(c, 6), 0, dpc(c, 6), 0);
+                android.widget.LinearLayout.LayoutParams li = new android.widget.LinearLayout.LayoutParams(dpc(c, 36), dpc(c, 36));
+                li.setMargins(dpc(c, 2), 0, dpc(c, 2), 0);
                 row.addView(icon(c, android.R.drawable.ic_menu_close_clear_cancel, 0xFFDC2626, v -> { FloatingCall.hide(); NativeCallActivity.endNow(); }), li);
                 row.addView(icon(c, android.R.drawable.arrow_down_float, 0xFF4B5563, v -> FloatingCall.hide()), li);
                 row.addView(icon(c, android.R.drawable.sym_action_call, 0xFF16A34A, v -> {
@@ -1017,7 +1108,7 @@ jobs:
                     android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT);
                 lpF.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
                 lpF.x = c.getResources().getDisplayMetrics().widthPixels - W - dpc(c, 12);
-                lpF.y = dpc(c, 120);
+                lpF.y = dpc(c, 36);
                 view = col;
                 try { wm.addView(col, lpF); } catch (Exception e) { view = null; tv = null; vr = null; return; }
                 fh.post(fTick);
@@ -1053,7 +1144,7 @@ jobs:
               /* once connected, keep the timer: ignore earlier labels and "Connecting" */
               if (connectedAt > 0 && !t.equals("Connected")) return;
               if (t.equals("Connecting")) return;
-              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); startCallService(); }
+              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); startCallService(); applySpeaker(); sendCamNow(); FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
               final String shown = caption(t);
               final android.widget.TextView v = statusView;
               last = t;
@@ -1090,6 +1181,8 @@ jobs:
               remoteCamOff = false; localCamOff = false; audioOnly = false;
               FloatingCall.fh.post(new Runnable() { public void run() { FloatingCall.hide(); } });
               try { ((android.app.NotificationManager) NativeSignal.appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)).cancelAll(); } catch (Exception e) { }
+              /* the ongoing-call notification belongs to CallService (a foreground service), so cancelAll() does not remove it: stop the service here, for every end path */
+              try { if (NativeSignal.appCtx != null) NativeSignal.appCtx.stopService(new android.content.Intent(NativeSignal.appCtx, CallService.class)); } catch (Exception e) { }
               final android.app.Activity s = screen;
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
             }
@@ -1122,6 +1215,7 @@ jobs:
           import android.widget.LinearLayout;
           import android.widget.TextView;
           import android.widget.FrameLayout;
+          import android.widget.ImageView;
           import org.json.JSONObject;
           import org.webrtc.SurfaceViewRenderer;
 
@@ -1164,6 +1258,10 @@ jobs:
               ph.setBackgroundColor(0xFF1F2937);
               ph.setVisibility(View.GONE);
               root.addView(ph, new FrameLayout.LayoutParams(-1, -1));
+              phImg = new ImageView(this);
+              phImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+              phImg.setVisibility(View.GONE);
+              root.addView(phImg, new FrameLayout.LayoutParams(-1, -1));
 
               local = new SurfaceViewRenderer(this);
               local.init(NativeCall.egl.getEglBaseContext(), null);
@@ -1172,15 +1270,14 @@ jobs:
               root.addView(local, new FrameLayout.LayoutParams(smallW(), smallH()));
 
 
-              Button end = new Button(this);
-              end.setText("End");
-              end.setAllCaps(false);
-              end.setTextColor(0xFFFFFFFF);
-              end.setBackgroundColor(0xFFDC2626);
+              ImageView end = mkIcon(android.R.drawable.ic_menu_close_clear_cancel, 0xFFDC2626, 72);
               FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2);
               blp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
               blp.setMargins(0, 0, 0, dp(96));
               root.addView(end, blp);
+              end.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { hangUp(); }
+              });
               end.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { hangUp(); }
               });
@@ -1190,14 +1287,17 @@ jobs:
               LinearLayout bar = new LinearLayout(this);
               bar.setOrientation(LinearLayout.HORIZONTAL);
               bar.setGravity(Gravity.CENTER);
-              final Button bMute = mkBtn("Mute");
-              final Button bSpk = mkBtn("Earpiece");
-              final Button bVid = mkBtn("Video off");
-              final Button bFlip = mkBtn("Flip");
-              bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); bMute.setText(muted ? "Unmute" : "Mute"); } });
-              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); bSpk.setText(spk ? "Earpiece" : "Speaker"); } });
-              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { videoOn = !videoOn; NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn; local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
-                try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn)); } catch (Exception ex) { } bVid.setText(videoOn ? "Video off" : "Video on"); } });
+              final ImageView bMute = mkIcon(android.R.drawable.ic_btn_speak_now, 0x66222233, 58);
+              final ImageView bSpk = mkIcon(android.R.drawable.ic_audio_vol, 0x66222233, 58);
+              final ImageView bVid = mkIcon(android.R.drawable.ic_menu_camera, 0x66222233, 58);
+              final ImageView bFlip = mkIcon(android.R.drawable.ic_menu_rotate, 0x66222233, 58);
+              bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
+              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, android.R.drawable.ic_audio_vol, spk); } });
+              bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                videoOn = !videoOn; NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
+                local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
+                try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn).put("avatar", NativeCall.myAvatar)); } catch (Exception ex) { }
+                paint(bVid, android.R.drawable.ic_menu_camera, !videoOn); } });
               bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
               bar.addView(bMute); bar.addView(bSpk); bar.addView(bVid); bar.addView(bFlip);
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2);
@@ -1206,7 +1306,8 @@ jobs:
               root.addView(bar, bl);
               /* audio call: earpiece by default, speaker only when the user taps it. video call: speaker */
               spk = !NativeCallActivity.audioOnly;
-              bSpk.setText(spk ? "Earpiece" : "Speaker");
+              NativeCallActivity.spkWanted = spk;
+              paint(bSpk, android.R.drawable.ic_audio_vol, spk);
               NativeCall.setSpeaker(this, spk);
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
@@ -1226,6 +1327,32 @@ jobs:
             }
 
             boolean muted, videoOn = true, spk = true;
+            /* WhatsApp-style round icon button */
+            ImageView mkIcon(int res, int bg, int sizeDp) {
+              ImageView iv = new ImageView(this);
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+              g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              g.setColor(bg);
+              iv.setBackground(g);
+              iv.setImageResource(res);
+              iv.setColorFilter(0xFFFFFFFF);
+              int pad = dp(sizeDp / 4);
+              iv.setPadding(pad, pad, pad, pad);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+              lp.setMargins(dp(8), 0, dp(8), 0);
+              iv.setLayoutParams(lp);
+              return iv;
+            }
+            /* "on" state = white circle with a dark icon */
+            void paint(ImageView v, int res, boolean on) {
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+              g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              g.setColor(on ? 0xFFFFFFFF : 0x66222233);
+              v.setBackground(g);
+              v.setImageResource(res);
+              v.setColorFilter(on ? 0xFF111111 : 0xFFFFFFFF);
+            }
+
             Button mkBtn(String t) {
               Button b = new Button(this);
               b.setText(t); b.setAllCaps(false); b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
@@ -1235,6 +1362,7 @@ jobs:
             static volatile NativeCallScreen inst;
             SurfaceViewRenderer smallView;
             TextView ph;
+            ImageView phImg;
             boolean swapped = false;
 
             /* Only the small box can be a media-overlay SurfaceView (it sits above the window).
@@ -1257,11 +1385,16 @@ jobs:
               sp.gravity = Gravity.TOP | Gravity.END;
               sp.setMargins(0, dp(96), dp(20), 0);
               local.setLayoutParams(sp);
-              local.setVisibility(connected && !NativeCallActivity.audioOnly ? View.VISIBLE : View.GONE);
+              /* our own box hides when our camera is off (unless it shows the remote video because of a swap) */
+              local.setVisibility(connected && !NativeCallActivity.audioOnly && (selfBig || !NativeCallActivity.localCamOff) ? View.VISIBLE : View.GONE);
               boolean bigOff = NativeCallActivity.audioOnly || (selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff);
-              String nm = NativeCallActivity.peerName;
-              ph.setText(nm == null || nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase());
-              ph.setVisibility(bigOff ? View.VISIBLE : View.GONE);
+              /* the box that is shown big: the photo of whoever is shown there (the other side's photo, or ours) */
+              android.graphics.Bitmap bp = selfBig ? NativeCallActivity.myPhoto : NativeCallActivity.peerPhoto;
+              String who = selfBig ? NativeCallActivity.myName : NativeCallActivity.peerName;
+              ph.setText(who == null || who.isEmpty() ? "?" : who.substring(0, 1).toUpperCase());
+              ph.setVisibility(bigOff && bp == null ? View.VISIBLE : View.GONE);
+              phImg.setImageBitmap(bp);
+              phImg.setVisibility(bigOff && bp != null ? View.VISIBLE : View.GONE);
               local.bringToFront();
             }
 
