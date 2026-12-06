@@ -618,7 +618,7 @@ jobs:
                                                    final String me, final String accessToken, final boolean video) {
               callId = cid; peerId = from; myId = me; token = accessToken;
               NativeCall.fetchMyAvatar(accessToken, me);
-              NativeCallActivity.audioOnly = !video;
+              NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               new Thread(() -> {
                 loadIce(accessToken);
@@ -657,8 +657,8 @@ jobs:
               aSrc = pcf.createAudioSource(new MediaConstraints());
               aTrack = pcf.createAudioTrack("circle-audio", aSrc);
               pc.addTrack(aTrack, Collections.singletonList("circle"));
-              /* local camera, only for video calls */
-              if (video) startCamera(ctx);
+              /* local camera: a video call starts it now; an audio call gets a video track that is off until the camera button is tapped */
+              if (video) startCamera(ctx); else prepareVideoTrack();
             }
 
             static void startCamera(Context ctx) {
@@ -768,10 +768,43 @@ jobs:
             static void setVideoOn(boolean on) { if (vTrack != null) vTrack.setEnabled(on); }
             static String lastOfferSdp = "";
             /* camera turned on during an audio call: start it, add the video track and send a new offer (renegotiation) */
+            /* audio call: the video track is part of the connection from the start (no new offer later), but it stays off */
+            static void prepareVideoTrack() {
+              vSrc = pcf.createVideoSource(false);
+              vTrack = pcf.createVideoTrack("circle-video", vSrc);
+              vTrack.setEnabled(false);
+              pc.addTrack(vTrack, Collections.singletonList("circle"));
+              NativeCallActivity.attachLocal(vTrack);
+            }
+
+            /* starts the phone's front camera into the video source that prepareVideoTrack made */
+            static void startCapturer(Context ctx) {
+              Camera2Enumerator en = new Camera2Enumerator(ctx);
+              String front = null;
+              for (String n : en.getDeviceNames()) { if (en.isFrontFacing(n)) { front = n; break; } }
+              if (front == null && en.getDeviceNames().length > 0) front = en.getDeviceNames()[0];
+              if (front == null) { NativeCallActivity.status("No camera found"); return; }
+              cam = en.createCapturer(front, null);
+              camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
+              cam.initialize(camHelper, ctx.getApplicationContext(), vSrc.getCapturerObserver());
+              cam.startCapture(640, 480, 20);
+            }
+
+            /* camera turned on during an audio call: start the camera and turn the already-connected video track on */
             static void enableCameraMidCall(Context ctx) {
+              if (pc == null || vTrack == null || vSrc == null) return;
+              if (cam == null) {
+                try { startCapturer(ctx); } catch (Exception e) { Log.w(TAG, "cam mid " + e); NativeCallActivity.status("Camera error: " + e.getClass().getSimpleName()); return; }
+              }
+              if (cam == null) return;
+              vTrack.setEnabled(true);
+              NativeCallActivity.status("Sending video");
+            }
+
+            static void enableCameraMidCallOld(Context ctx) {
               if (pc == null || vTrack != null) return;
-              try { startCamera(ctx); } catch (Exception e) { Log.w(TAG, "cam mid " + e); return; }
-              if (vTrack == null) return;
+              try { startCamera(ctx); } catch (Exception e) { Log.w(TAG, "cam mid " + e); NativeCallActivity.status("Camera error: " + e.getClass().getSimpleName()); return; }
+              if (vTrack == null) { NativeCallActivity.status("No camera found"); return; }
               pc.createOffer(new SdpObserverAdapter() {
                 public void onCreateSuccess(final SessionDescription o) {
                   pc.setLocalDescription(new SdpObserverAdapter() {
@@ -837,7 +870,7 @@ jobs:
               callId = cid; peerId = peer; myId = me; token = accessToken;
               NativeCall.fetchMyAvatar(accessToken, me);
               outAccepted = false; outAnswered = false; pendingOffer = null;
-              NativeCallActivity.audioOnly = !video;
+              NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               startRingback();
               new Thread(() -> {
@@ -1307,6 +1340,8 @@ jobs:
             /* closes this screen when the call is over */
             android.os.Handler aliveH;
             Runnable aliveR;
+            /* the mute mark shown on the left side of the screen while the mic is off */
+            ImageView muteMarkV;
 
             /* show the bar again and restart its 5-second timer */
             void showBarNow() {
@@ -1411,11 +1446,11 @@ jobs:
               final ImageView bSpk = mkIcon(android.R.drawable.ic_lock_silent_mode_off, 0x66222233, 58);
               final ImageView bVid = mkIcon(R.drawable.ic_video_cam, 0x66222233, 58);
               ImageView bEnd = mkIcon(R.drawable.ic_end_call, 0xFFDC2626, 58);
-              bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
+              bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); if (muteMarkV != null) muteMarkV.setVisibility(muted ? View.VISIBLE : View.GONE); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
               bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 videoOn = !videoOn;
-                if (videoOn && NativeCallActivity.audioOnly) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); }
+                if (videoOn && NativeCallActivity.audioOnly) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); if (flipColV != null) flipColV.setVisibility(View.VISIBLE); }
                 NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
                 local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
                 try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn).put("avatar", NativeCall.myAvatar)); } catch (Exception ex) { }
@@ -1425,6 +1460,9 @@ jobs:
               ImageView bFlip = mkIcon(R.drawable.ic_flip_cam, 0x66222233, 58);
               bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
               LinearLayout flipCol = ctl(bFlip, "Flip");
+              /* the flip button is only for video: hidden in an audio call until the camera is turned on */
+              flipColV = flipCol;
+              flipCol.setVisibility(NativeCallActivity.audioOnly ? View.GONE : View.VISIBLE);
               bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2);
               bl.gravity = Gravity.BOTTOM;
@@ -1438,6 +1476,49 @@ jobs:
                 barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
               } };
               barH.postDelayed(hideBarR, 5000L);
+              /* the flip button's column, so it can be shown when the camera turns on in an audio call */
+            LinearLayout flipColV;
+            /* the neon ring around the centred profile photo, and the "Audio call in progress" pill */
+            View ringV;
+            TextView pillV;
+            /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
+              muteMarkV = new ImageView(this);
+              muteMarkV.setImageResource(R.drawable.ic_mic_off);
+              muteMarkV.setPadding(dp(12), dp(12), dp(12), dp(12));
+              android.graphics.drawable.GradientDrawable mmBg = new android.graphics.drawable.GradientDrawable();
+              mmBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              mmBg.setColor(0xCC1F2937);
+              muteMarkV.setBackground(mmBg);
+              muteMarkV.setVisibility(muted ? View.VISIBLE : View.GONE);
+              FrameLayout.LayoutParams mml = new FrameLayout.LayoutParams(dp(56), dp(56));
+              mml.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
+              mml.setMargins(dp(14), 0, 0, 0);
+              root.addView(muteMarkV, mml);
+              /* centred profile circle with a neon ring, and the audio pill under it (like the reference) */
+              ringV = new View(this);
+              android.graphics.drawable.GradientDrawable rg = new android.graphics.drawable.GradientDrawable();
+              rg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              rg.setColor(0x00000000);
+              rg.setStroke(dp(3), 0xFF38BDF8);
+              ringV.setBackground(rg);
+              ringV.setVisibility(View.GONE);
+              root.addView(ringV, new FrameLayout.LayoutParams(dp(236), dp(236), Gravity.CENTER));
+              pillV = new TextView(this);
+              pillV.setText("Audio call in progress");
+              pillV.setTextColor(0xFFFFFFFF);
+              pillV.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+              pillV.setGravity(Gravity.CENTER);
+              android.graphics.drawable.GradientDrawable pg = new android.graphics.drawable.GradientDrawable();
+              pg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+              pg.setCornerRadius(dp(30));
+              pg.setColor(0x661E3A8A);
+              pg.setStroke(dp(2), 0xFF38BDF8);
+              pillV.setBackground(pg);
+              pillV.setPadding(dp(20), dp(12), dp(20), dp(12));
+              pillV.setVisibility(View.GONE);
+              FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+              pl.setMargins(0, dp(230), 0, 0);
+              root.addView(pillV, pl);
               /* the call has ended (the other side hung up, declined or cancelled): close this screen instead of staying on "Calling" */
               aliveH = new android.os.Handler(android.os.Looper.getMainLooper());
               aliveR = new Runnable() { public void run() {
@@ -1487,7 +1568,7 @@ jobs:
 
             /* audio call starts with the camera off, so the first tap turns it on */
             /* the camera state is taken from the real camera track, so a screen that is opened again (after the popup) matches it */
-            boolean muted, videoOn = NativeCall.vTrack != null ? !NativeCallActivity.localCamOff : !NativeCallActivity.audioOnly, spk = true;
+            boolean muted, videoOn = NativeCall.vTrack != null ? NativeCall.vTrack.enabled() : !NativeCallActivity.audioOnly, spk = true;
             /* WhatsApp-style round icon button */
             /* deep blue to black disc with a bright blue ring; "on" = white */
             android.graphics.drawable.GradientDrawable discD(boolean on) {
@@ -1620,6 +1701,20 @@ jobs:
               ph.setVisibility(bigOff && bp == null ? View.VISIBLE : View.GONE);
               phImg.setImageBitmap(bp);
               phImg.setVisibility(bigOff && bp != null ? View.VISIBLE : View.GONE);
+              /* the photo (or letter) is a centred circle with the neon ring while the other side is shown as a photo */
+              FrameLayout.LayoutParams circleLp = new FrameLayout.LayoutParams(dp(220), dp(220), Gravity.CENTER);
+              ph.setLayoutParams(circleLp);
+              phImg.setLayoutParams(new FrameLayout.LayoutParams(dp(220), dp(220), Gravity.CENTER));
+              android.graphics.drawable.GradientDrawable phBg = new android.graphics.drawable.GradientDrawable();
+              phBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              phBg.setColor(0xFF1F2937);
+              ph.setBackground(phBg);
+              ph.setClipToOutline(true);
+              ph.setOutlineProvider(new android.view.ViewOutlineProvider() { public void getOutline(android.view.View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); } });
+              phImg.setClipToOutline(true);
+              phImg.setOutlineProvider(new android.view.ViewOutlineProvider() { public void getOutline(android.view.View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); } });
+              if (ringV != null) ringV.setVisibility(bigOff ? View.VISIBLE : View.GONE);
+              if (pillV != null) pillV.setVisibility(NativeCallActivity.audioOnly ? View.VISIBLE : View.GONE);
               if (selfBorder != null) {
                 FrameLayout.LayoutParams borderLp = new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4));
                 borderLp.gravity = Gravity.TOP | Gravity.END;
@@ -2482,6 +2577,14 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M4,9 L4,4 L9,4 M15,4 L20,4 L20,9 M20,15 L20,20 L15,20 M9,20 L4,20 L4,15" />
+          </vector>
+          XML
+          cat > drawable/ic_mic_off.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M12,14 A3,3 0 0,0 15,11 L15,6 A3,3 0 0,0 9,6 L9,11 A3,3 0 0,0 12,14 Z" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M6,11 A6,6 0 0,0 18,11 M12,17 L12,20 M9,20 L15,20" />
+            <path android:strokeColor="#FFEF4444" android:strokeWidth="2.2" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M4,4 L20,20" />
           </vector>
           XML
           cat > drawable/ic_end_call.xml <<'XML'
