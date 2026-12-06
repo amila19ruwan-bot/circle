@@ -919,7 +919,7 @@ jobs:
             static volatile boolean audioOnly = false;
             /* tells the other side our camera state and our photo */
             static void sendCamNow() {
-              try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", !localCamOff).put("avatar", NativeCall.myAvatar)); } catch (Exception e) { }
+              try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "cam").put("on", !localCamOff).put("avatar", NativeCall.myAvatar)); } catch (Exception e) { }
             }
             static volatile android.graphics.Bitmap peerPhoto = null, myPhoto = null;
             static String peerAvatar = "";
