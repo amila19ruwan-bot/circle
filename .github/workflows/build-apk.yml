@@ -681,13 +681,19 @@ jobs:
 
             /* called from NativeSignal when the caller's offer arrives */
             public static synchronized void onOffer(final Context ctx, JSONObject p) {
-              if (pc != null || callId == null) return;
+              if (callId == null) return;
               { String oc = p.optString("callId", ""); if (!oc.isEmpty() && !oc.equals(callId)) { Log.w(TAG, "offer for another call ignored: " + oc); return; } }
               final String sdp;
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
-              NativeCallActivity.status("Offer received");
-              buildPc(ctx, !NativeCallActivity.audioOnly);
+              /* the same offer again (the caller resends it until answered) is ignored */
+              if (sdp.equals(lastOfferSdp)) return;
+              lastOfferSdp = sdp;
+              /* first offer: build the connection. A later offer in the same call is a renegotiation (camera turned on mid-call) */
+              if (pc == null) {
+                NativeCallActivity.status("Offer received");
+                buildPc(ctx, !NativeCallActivity.audioOnly);
+              }
               SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
               pc.setRemoteDescription(new SdpObserverAdapter() {
                 public void onSetSuccess() {
@@ -758,6 +764,23 @@ jobs:
 
             static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
             static void setVideoOn(boolean on) { if (vTrack != null) vTrack.setEnabled(on); }
+            static String lastOfferSdp = "";
+            /* camera turned on during an audio call: start it, add the video track and send a new offer (renegotiation) */
+            static void enableCameraMidCall(Context ctx) {
+              if (pc == null || vTrack != null) return;
+              try { startCamera(ctx); } catch (Exception e) { Log.w(TAG, "cam mid " + e); return; }
+              if (vTrack == null) return;
+              pc.createOffer(new SdpObserverAdapter() {
+                public void onCreateSuccess(final SessionDescription o) {
+                  pc.setLocalDescription(new SdpObserverAdapter() {
+                    public void onSetSuccess() {
+                      try { sendTo(new JSONObject().put("type", "offer").put("callId", callId)
+                            .put("sdp", new JSONObject().put("type", "offer").put("sdp", o.description))); } catch (Exception e) { Log.w(TAG, "reneg " + e); }
+                    }
+                  }, o);
+                }
+              }, new MediaConstraints());
+            }
             static void switchCam() { if (cam != null) cam.switchCamera(null); }
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
@@ -858,7 +881,8 @@ jobs:
 
             /* the answer from the other phone */
             static synchronized void onAnswer(JSONObject p) {
-              if (pc == null || callId == null || outAnswered) return;
+              /* an answer is taken once per offer: the first one, or the answer to a renegotiation offer */
+              if (pc == null || callId == null || pc.signalingState() != PeerConnection.SignalingState.HAVE_LOCAL_OFFER) return;
               try {
                 String sdp = p.getJSONObject("sdp").getString("sdp");
                 outAnswered = true;
@@ -919,7 +943,7 @@ jobs:
             static volatile boolean audioOnly = false;
             /* tells the other side our camera state and our photo */
             static void sendCamNow() {
-              try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "cam").put("on", !localCamOff).put("avatar", NativeCall.myAvatar)); } catch (Exception e) { }
+              try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "cam").put("on", !localCamOff && !audioOnly).put("avatar", NativeCall.myAvatar)); } catch (Exception e) { }
             }
             static volatile android.graphics.Bitmap peerPhoto = null, myPhoto = null;
             static String peerAvatar = "";
@@ -1229,6 +1253,9 @@ jobs:
             static void attachRemote(VideoTrack t) {
               remoteTrack = t;
               if (remoteView != null) t.addSink(remoteView);
+              /* a video track that arrives later (the other side turned its camera on) redraws the call screen */
+              final NativeCallScreen rs = NativeCallScreen.inst;
+              if (rs != null) rs.runOnUiThread(new Runnable() { public void run() { rs.layoutViews(); } });
             }
 
             static void attachLocal(VideoTrack t) {
@@ -1349,12 +1376,20 @@ jobs:
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
               bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, android.R.drawable.ic_lock_silent_mode_off, spk); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                videoOn = !videoOn; NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
+                videoOn = !videoOn;
+                if (videoOn && NativeCallActivity.audioOnly) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); }
+                NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
                 local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
                 try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn).put("avatar", NativeCall.myAvatar)); } catch (Exception ex) { }
                 paint(bVid, android.R.drawable.ic_menu_camera, !videoOn); } });
               bEnd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hangUp(); } });
-              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
+              /* flip camera: a bar button now (the small-box corner button is hidden) */
+              TextView bFlip = mkIconText("⟳", 0x00000000, 58);
+              bFlip.setBackground(discD(false));
+              bFlip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24);
+              bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
+              LinearLayout flipCol = ctl(bFlip, "Flip");
+              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2);
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
@@ -1492,7 +1527,8 @@ jobs:
                switching just moves the video tracks between them. */
             void layoutViews() {
               boolean connected = NativeCallActivity.remoteTrack != null;
-              boolean selfBig = !connected || swapped;
+              /* video call while dialing: our own camera is big. audio call: the other person's photo/letter is big from the start */
+              boolean selfBig = swapped || (!connected && !NativeCallActivity.audioOnly);
               org.webrtc.VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
               org.webrtc.VideoTrack smallTrack = selfBig ? NativeCallActivity.remoteTrack : NativeCallActivity.localTrack;
               if (NativeCallActivity.localTrack != null) { NativeCallActivity.localTrack.removeSink(remote); NativeCallActivity.localTrack.removeSink(local); }
@@ -1508,7 +1544,7 @@ jobs:
               sp.setMargins(0, dp(8), dp(8), 0);
               local.setLayoutParams(sp);
               if (flipSmall != null) {
-                boolean showFlip = connected && !NativeCallActivity.audioOnly && !selfBig && !NativeCallActivity.localCamOff;
+                boolean showFlip = false; /* the flip button moved to the bottom bar */
                 FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(34), dp(34));
                 fp.gravity = Gravity.TOP | Gravity.END;
                 /* the button's centre sits on the bottom-right corner of the self box (the video overlay hides the inside part) */
@@ -1521,7 +1557,8 @@ jobs:
               }
               /* our own box hides when our camera is off (unless it shows the remote video because of a swap) */
               local.setVisibility(connected && !NativeCallActivity.audioOnly && (selfBig || !NativeCallActivity.localCamOff) ? View.VISIBLE : View.GONE);
-              boolean bigOff = NativeCallActivity.audioOnly || (selfBig ? NativeCallActivity.localCamOff : NativeCallActivity.remoteCamOff);
+              /* our big box: off when audio-only or our camera is off. The other side's box: off when there is no video track or it is off */
+              boolean bigOff = selfBig ? (NativeCallActivity.audioOnly || NativeCallActivity.localCamOff) : (NativeCallActivity.remoteTrack == null || NativeCallActivity.remoteCamOff);
               /* the box that is shown big: the photo of whoever is shown there (the other side's photo, or ours) */
               android.graphics.Bitmap bp = selfBig ? NativeCallActivity.myPhoto : NativeCallActivity.peerPhoto;
               String who = selfBig ? NativeCallActivity.myName : NativeCallActivity.peerName;
