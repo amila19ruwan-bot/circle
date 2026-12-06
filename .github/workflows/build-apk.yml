@@ -1129,11 +1129,21 @@ jobs:
                 android.widget.FrameLayout.LayoutParams aLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
                 aLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
                 aLp.setMargins(0, 0, dpc(c, 8), dpc(c, 8));
-                /* bottom-right: the expand box, back to the call page */
-                row.addView(icon(c, android.R.drawable.arrow_up_float, 0xCC1F2937, v -> {
+                /* bottom-right: the expand mark (four corners in a dark rounded square), back to the call page */
+                android.widget.ImageView expT = new android.widget.ImageView(c);
+                expT.setImageResource(R.drawable.ic_expand_box);
+                expT.setPadding(dpc(c, 6), dpc(c, 6), dpc(c, 6), dpc(c, 6));
+                android.graphics.drawable.GradientDrawable expBg = new android.graphics.drawable.GradientDrawable();
+                expBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+                expBg.setCornerRadius(dpc(c, 8));
+                expBg.setColor(0xCC1F2937);
+                expBg.setStroke(dpc(c, 1), 0x66FFFFFF);
+                expT.setBackground(expBg);
+                expT.setOnClickListener(v -> {
                   FloatingCall.hide();
                   c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                }), aLp);
+                });
+                row.addView(expT, aLp);
                 vid.addView(row, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
                 /* drag anywhere on the box; double tap = switch camera */
@@ -1290,6 +1300,31 @@ jobs:
 
           /* Stage 4: native in-call screen (video + hang up). Opened from IncomingCallActivity when the native path is used. */
           public class NativeCallScreen extends Activity {
+            /* bottom bar auto-hide: barView is the bar, barH/hideBarR the 5-second timer */
+            LinearLayout barView;
+            android.os.Handler barH;
+            Runnable hideBarR;
+            /* closes this screen when the call is over */
+            android.os.Handler aliveH;
+            Runnable aliveR;
+
+            /* show the bar again and restart its 5-second timer */
+            void showBarNow() {
+              if (barView == null || barH == null || hideBarR == null) return;
+              barH.removeCallbacks(hideBarR);
+              barView.animate().cancel();
+              barView.setVisibility(View.VISIBLE);
+              barView.animate().alpha(1f).translationY(0f).setDuration(200).start();
+              barH.postDelayed(hideBarR, 5000L);
+            }
+
+            /* the activity sees every touch first, so a tap on the video or a button still brings the bar back */
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+              if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) showBarNow();
+              return super.dispatchTouchEvent(e);
+            }
+
             SurfaceViewRenderer remote, local;
 
             /* sizes adapt to every screen: dp for spacing, sp for text, the small box is a share of the screen width */
@@ -1395,24 +1430,21 @@ jobs:
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
               root.addView(bar, bl);
-              /* the bottom bar hides after 5 seconds; a tap on the screen shows it again for another 5 seconds */
-              final android.os.Handler barH = new android.os.Handler(android.os.Looper.getMainLooper());
-              final Runnable hideBarR = new Runnable() { public void run() {
-                bar.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { bar.setVisibility(View.INVISIBLE); } }).start();
+              /* the bottom bar hides after 5 seconds; a tap anywhere on the screen shows it again for another 5 seconds */
+              barView = bar;
+              barH = new android.os.Handler(android.os.Looper.getMainLooper());
+              hideBarR = new Runnable() { public void run() {
+                if (barView == null) return;
+                barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
               } };
-              root.setOnTouchListener(new View.OnTouchListener() {
-                public boolean onTouch(View v, android.view.MotionEvent e) {
-                  if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                    barH.removeCallbacks(hideBarR);
-                    bar.animate().cancel();
-                    bar.setVisibility(View.VISIBLE);
-                    bar.animate().alpha(1f).translationY(0f).setDuration(200).start();
-                    barH.postDelayed(hideBarR, 5000L);
-                  }
-                  return false;
-                }
-              });
               barH.postDelayed(hideBarR, 5000L);
+              /* the call has ended (the other side hung up, declined or cancelled): close this screen instead of staying on "Calling" */
+              aliveH = new android.os.Handler(android.os.Looper.getMainLooper());
+              aliveR = new Runnable() { public void run() {
+                if (NativeCall.callId == null) { finish(); return; }
+                aliveH.postDelayed(aliveR, 1000L);
+              } };
+              aliveH.postDelayed(aliveR, 2000L);
               /* audio call: earpiece by default, speaker only when the user taps it. video call: speaker */
               spk = !NativeCallActivity.audioOnly;
               NativeCallActivity.spkWanted = spk;
@@ -1454,7 +1486,8 @@ jobs:
             }
 
             /* audio call starts with the camera off, so the first tap turns it on */
-            boolean muted, videoOn = !NativeCallActivity.audioOnly, spk = true;
+            /* the camera state is taken from the real camera track, so a screen that is opened again (after the popup) matches it */
+            boolean muted, videoOn = NativeCall.vTrack != null ? !NativeCallActivity.localCamOff : !NativeCallActivity.audioOnly, spk = true;
             /* WhatsApp-style round icon button */
             /* deep blue to black disc with a bright blue ring; "on" = white */
             android.graphics.drawable.GradientDrawable discD(boolean on) {
@@ -2443,6 +2476,12 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,4.5 A7.5,7.5 0 1,1 12,19.5 A7.5,7.5 0 1,1 12,4.5 Z" />
             <path android:fillColor="#FFFFFFFF" android:pathData="M12,8 A4,4 0 1,0 12,16 A4,4 0 1,0 12,8 Z" />
+          </vector>
+          XML
+          cat > drawable/ic_expand_box.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M4,9 L4,4 L9,4 M15,4 L20,4 L20,9 M20,15 L20,20 L15,20 M9,20 L4,20 L4,15" />
           </vector>
           XML
           cat > drawable/ic_end_call.xml <<'XML'
