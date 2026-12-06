@@ -752,6 +752,8 @@ jobs:
                     if (u.isEmpty()) return;
                     myAvatar = u;
                     NativeCallActivity.loadPhoto(u, true);
+                    /* our photo may load after the call connected: send it to the other side now */
+                    try { if (callId != null) NativeCallActivity.sendCamNow(); } catch (Exception e) { }
                   }
                 } catch (Exception e) { Log.w(TAG, "avatar " + e); }
               }).start();
@@ -1036,7 +1038,7 @@ jobs:
                   lpF.width = boxW + dw; lpF.height = boxH + dh;
                   wm.updateViewLayout(view, lpF);
                   fh.removeCallbacks(popShrinkR);
-                  fh.postDelayed(popShrinkR, 2500L);
+                  fh.postDelayed(popShrinkR, 7000L);
                 } catch (Exception e) { }
               }
 
@@ -1127,6 +1129,7 @@ jobs:
                 android.widget.FrameLayout.LayoutParams aLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
                 aLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
                 aLp.setMargins(0, 0, dpc(c, 8), dpc(c, 8));
+                /* bottom-right: the expand box, back to the call page */
                 row.addView(icon(c, android.R.drawable.arrow_up_float, 0xCC1F2937, v -> {
                   FloatingCall.hide();
                   c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
@@ -1371,22 +1374,20 @@ jobs:
               bar.setPadding(dp(8), dp(12), dp(8), dp(12));
               final ImageView bMute = mkIcon(android.R.drawable.ic_btn_speak_now, 0x66222233, 58);
               final ImageView bSpk = mkIcon(android.R.drawable.ic_lock_silent_mode_off, 0x66222233, 58);
-              final ImageView bVid = mkIcon(android.R.drawable.ic_menu_camera, 0x66222233, 58);
-              ImageView bEnd = mkIcon(android.R.drawable.ic_menu_close_clear_cancel, 0xFFDC2626, 58);
+              final ImageView bVid = mkIcon(R.drawable.ic_video_cam, 0x66222233, 58);
+              ImageView bEnd = mkIcon(R.drawable.ic_end_call, 0xFFDC2626, 58);
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
-              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, android.R.drawable.ic_lock_silent_mode_off, spk); } });
+              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 videoOn = !videoOn;
                 if (videoOn && NativeCallActivity.audioOnly) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); }
                 NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
                 local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
                 try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn).put("avatar", NativeCall.myAvatar)); } catch (Exception ex) { }
-                paint(bVid, android.R.drawable.ic_menu_camera, !videoOn); } });
+                paint(bVid, R.drawable.ic_video_cam, !videoOn); } });
               bEnd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hangUp(); } });
               /* flip camera: a bar button now (the small-box corner button is hidden) */
-              TextView bFlip = mkIconText("⟳", 0x00000000, 58);
-              bFlip.setBackground(discD(false));
-              bFlip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24);
+              ImageView bFlip = mkIcon(R.drawable.ic_flip_cam, 0x66222233, 58);
               bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
               LinearLayout flipCol = ctl(bFlip, "Flip");
               bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
@@ -1394,10 +1395,28 @@ jobs:
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
               root.addView(bar, bl);
+              /* the bottom bar hides after 5 seconds; a tap on the screen shows it again for another 5 seconds */
+              final android.os.Handler barH = new android.os.Handler(android.os.Looper.getMainLooper());
+              final Runnable hideBarR = new Runnable() { public void run() {
+                bar.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { bar.setVisibility(View.INVISIBLE); } }).start();
+              } };
+              root.setOnTouchListener(new View.OnTouchListener() {
+                public boolean onTouch(View v, android.view.MotionEvent e) {
+                  if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    barH.removeCallbacks(hideBarR);
+                    bar.animate().cancel();
+                    bar.setVisibility(View.VISIBLE);
+                    bar.animate().alpha(1f).translationY(0f).setDuration(200).start();
+                    barH.postDelayed(hideBarR, 5000L);
+                  }
+                  return false;
+                }
+              });
+              barH.postDelayed(hideBarR, 5000L);
               /* audio call: earpiece by default, speaker only when the user taps it. video call: speaker */
               spk = !NativeCallActivity.audioOnly;
               NativeCallActivity.spkWanted = spk;
-              paint(bSpk, android.R.drawable.ic_lock_silent_mode_off, spk);
+              paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false);
               NativeCall.setSpeaker(this, spk);
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
@@ -1434,7 +1453,8 @@ jobs:
               layoutViews();
             }
 
-            boolean muted, videoOn = true, spk = true;
+            /* audio call starts with the camera off, so the first tap turns it on */
+            boolean muted, videoOn = !NativeCallActivity.audioOnly, spk = true;
             /* WhatsApp-style round icon button */
             /* deep blue to black disc with a bright blue ring; "on" = white */
             android.graphics.drawable.GradientDrawable discD(boolean on) {
@@ -1526,7 +1546,8 @@ jobs:
                So the big box is always the "remote" renderer and the small box is always "local";
                switching just moves the video tracks between them. */
             void layoutViews() {
-              boolean connected = NativeCallActivity.remoteTrack != null;
+              /* connected = the call has connected (not "the other video arrived"), so coming back from the popup keeps the other side big */
+              boolean connected = NativeCallActivity.connectedAt > 0;
               /* video call while dialing: our own camera is big. audio call: the other person's photo/letter is big from the start */
               boolean selfBig = swapped || (!connected && !NativeCallActivity.audioOnly);
               org.webrtc.VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
@@ -2422,6 +2443,28 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,4.5 A7.5,7.5 0 1,1 12,19.5 A7.5,7.5 0 1,1 12,4.5 Z" />
             <path android:fillColor="#FFFFFFFF" android:pathData="M12,8 A4,4 0 1,0 12,16 A4,4 0 1,0 12,8 Z" />
+          </vector>
+          XML
+          cat > drawable/ic_end_call.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M12,9c-1.6,0 -3.15,0.25 -4.6,0.72v3.1c0,0.39 -0.23,0.74 -0.56,0.9 -0.98,0.49 -1.87,1.12 -2.66,1.85 -0.18,0.18 -0.43,0.28 -0.7,0.28 -0.28,0 -0.53,-0.11 -0.71,-0.29L0.29,13.08c-0.18,-0.17 -0.29,-0.42 -0.29,-0.7 0,-0.28 0.11,-0.53 0.29,-0.71C3.34,8.78 7.46,7 12,7s8.66,1.78 11.71,4.67c0.18,0.18 0.29,0.43 0.29,0.71 0,0.28 -0.11,0.53 -0.29,0.71l-2.48,2.48c-0.18,0.18 -0.43,0.29 -0.71,0.29 -0.27,0 -0.52,-0.11 -0.7,-0.28 -0.79,-0.74 -1.69,-1.36 -2.67,-1.85 -0.33,-0.16 -0.56,-0.5 -0.56,-0.9v-3.1C15.15,9.25 13.6,9 12,9z" />
+          </vector>
+          XML
+          cat > drawable/ic_video_cam.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M3,6 L14,6 Q16,6 16,8 L16,16 Q16,18 14,18 L3,18 Q1,18 1,16 L1,8 Q1,6 3,6 Z" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M17,10 L22,7 L22,17 L17,14 Z" />
+          </vector>
+          XML
+          cat > drawable/ic_flip_cam.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M4,8 L8,8 L9.5,5.5 L14.5,5.5 L16,8 L20,8 L20,17 L4,17 Z" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:fillColor="#00000000" android:pathData="M12,9.5 A2.5,2.5 0 1,0 12,14.5 A2.5,2.5 0 1,0 12,9.5 Z" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M3,20.5 A9,9 0 0,0 21,20.5" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M21,17.5 L17.5,20.5 L21,21.5 Z" />
           </vector>
           XML
           cat > layout/notif_call.xml <<'XML'
