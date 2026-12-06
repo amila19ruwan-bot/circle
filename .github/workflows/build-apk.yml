@@ -1288,11 +1288,11 @@ jobs:
               bar.setOrientation(LinearLayout.HORIZONTAL);
               bar.setGravity(Gravity.CENTER);
               final ImageView bMute = mkIcon(android.R.drawable.ic_btn_speak_now, 0x66222233, 58);
-              final ImageView bSpk = mkIcon(android.R.drawable.ic_audio_vol, 0x66222233, 58);
+              final ImageView bSpk = mkIcon(android.R.drawable.ic_lock_silent_mode_off, 0x66222233, 58);
               final ImageView bVid = mkIcon(android.R.drawable.ic_menu_camera, 0x66222233, 58);
-              final ImageView bFlip = mkIcon(android.R.drawable.ic_menu_rotate, 0x66222233, 58);
+              final TextView bFlip = mkIconText("\u27F3", 0x66222233, 58);
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
-              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, android.R.drawable.ic_audio_vol, spk); } });
+              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, android.R.drawable.ic_lock_silent_mode_off, spk); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 videoOn = !videoOn; NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
                 local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
@@ -1307,7 +1307,7 @@ jobs:
               /* audio call: earpiece by default, speaker only when the user taps it. video call: speaker */
               spk = !NativeCallActivity.audioOnly;
               NativeCallActivity.spkWanted = spk;
-              paint(bSpk, android.R.drawable.ic_audio_vol, spk);
+              paint(bSpk, android.R.drawable.ic_lock_silent_mode_off, spk);
               NativeCall.setSpeaker(this, spk);
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
@@ -1342,6 +1342,22 @@ jobs:
               lp.setMargins(dp(8), 0, dp(8), 0);
               iv.setLayoutParams(lp);
               return iv;
+            }
+            /* round button with a text symbol (for the flip button) */
+            TextView mkIconText(String sym, int bg, int sizeDp) {
+              TextView tv = new TextView(this);
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+              g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              g.setColor(bg);
+              tv.setBackground(g);
+              tv.setText(sym);
+              tv.setTextColor(0xFFFFFFFF);
+              tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 26);
+              tv.setGravity(Gravity.CENTER);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+              lp.setMargins(dp(8), 0, dp(8), 0);
+              tv.setLayoutParams(lp);
+              return tv;
             }
             /* "on" state = white circle with a dark icon */
             void paint(ImageView v, int res, boolean on) {
