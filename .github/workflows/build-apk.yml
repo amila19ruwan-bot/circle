@@ -1342,6 +1342,11 @@ jobs:
             Runnable aliveR;
             /* the mute mark shown on the left side of the screen while the mic is off */
             ImageView muteMarkV;
+            /* the flip button's column, so it can be shown when the camera turns on in an audio call */
+            LinearLayout flipColV;
+            /* the neon ring around the centred profile photo, and the "Audio call in progress" pill */
+            View ringV;
+            TextView pillV;
 
             /* show the bar again and restart its 5-second timer */
             void showBarNow() {
@@ -1476,12 +1481,7 @@ jobs:
                 barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
               } };
               barH.postDelayed(hideBarR, 5000L);
-              /* the flip button's column, so it can be shown when the camera turns on in an audio call */
-            LinearLayout flipColV;
-            /* the neon ring around the centred profile photo, and the "Audio call in progress" pill */
-            View ringV;
-            TextView pillV;
-            /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
+              /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
               muteMarkV = new ImageView(this);
               muteMarkV.setImageResource(R.drawable.ic_mic_off);
               muteMarkV.setPadding(dp(12), dp(12), dp(12), dp(12));
