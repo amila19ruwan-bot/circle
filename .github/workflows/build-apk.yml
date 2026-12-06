@@ -902,7 +902,7 @@ jobs:
             static volatile VideoTrack remoteTrack;
             static volatile VideoTrack localTrack;
             static SurfaceViewRenderer remoteView;
-            static org.webrtc.TextureViewRenderer localView;
+            static SurfaceViewRenderer localView;
             static volatile android.app.Activity screen;
             static volatile android.widget.TextView statusView;
             static volatile String last = "Starting...";
@@ -1260,8 +1260,7 @@ jobs:
 
           /* Stage 4: native in-call screen (video + hang up). Opened from IncomingCallActivity when the native path is used. */
           public class NativeCallScreen extends Activity {
-            SurfaceViewRenderer remote;
-            org.webrtc.TextureViewRenderer local;
+            SurfaceViewRenderer remote, local;
 
             /* sizes adapt to every screen: dp for spacing, sp for text, the small box is a share of the screen width */
             int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -1303,10 +1302,10 @@ jobs:
               phImg.setVisibility(View.GONE);
               root.addView(phImg, new FrameLayout.LayoutParams(-1, -1));
 
-              /* small self box is a normal view (not a media overlay), so the flip button and border draw on top of it */
-              local = new org.webrtc.TextureViewRenderer(this);
+              local = new SurfaceViewRenderer(this);
               local.init(NativeCall.egl.getEglBaseContext(), null);
               local.setMirror(true);
+              local.setZOrderMediaOverlay(true);
               root.addView(local, new FrameLayout.LayoutParams(smallW(), smallH()));
               selfBorder = new View(this);
               android.graphics.drawable.GradientDrawable bd = new android.graphics.drawable.GradientDrawable();
@@ -1480,7 +1479,7 @@ jobs:
               return b;
             }
             static volatile NativeCallScreen inst;
-            org.webrtc.TextureViewRenderer smallView;
+            SurfaceViewRenderer smallView;
             TextView ph;
             ImageView phImg;
             TextView flipSmall;
@@ -1512,7 +1511,8 @@ jobs:
                 boolean showFlip = connected && !NativeCallActivity.audioOnly && !selfBig && !NativeCallActivity.localCamOff;
                 FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(34), dp(34));
                 fp.gravity = Gravity.TOP | Gravity.END;
-                fp.setMargins(0, dp(8) + smallH() - dp(34) - dp(6), dp(8) + dp(6), 0);
+                /* the button's centre sits on the bottom-right corner of the self box (the video overlay hides the inside part) */
+                fp.setMargins(0, dp(8) + smallH() - dp(17), dp(8) - dp(17), 0);
                 flipSmall.setLayoutParams(fp);
                 flipSmall.setVisibility(showFlip ? View.VISIBLE : View.GONE);
                 flipSmall.setTranslationX(local.getTranslationX());
