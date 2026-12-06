@@ -1797,7 +1797,7 @@ jobs:
               super.onResume();
               NativeSignal.foreground = true;
               /* a call is still going but its screen is closed (swiped away): opening the app brings the call page back */
-              try { if (NativeCall.callId != null && NativeCallActivity.screen == null) startActivity(new Intent(this, NativeCallScreen.class)); } catch (Exception e) { }
+              try { if (NativeCall.callId != null && NativeCallActivity.screen == null) startActivity(new android.content.Intent(this, NativeCallScreen.class)); } catch (Exception e) { }
               try { NativeSignal.snapshot(getBridge().getWebView()); NativeSignal.startAutoSnap(); } catch (Exception e) { }
               boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
