@@ -1529,10 +1529,10 @@ jobs:
               phImg.setImageBitmap(bp);
               phImg.setVisibility(bigOff && bp != null ? View.VISIBLE : View.GONE);
               if (selfBorder != null) {
-                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4));
-                bp.gravity = Gravity.TOP | Gravity.END;
-                bp.setMargins(0, dp(8) - dp(2), dp(8) - dp(2), 0);
-                selfBorder.setLayoutParams(bp);
+                FrameLayout.LayoutParams borderLp = new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4));
+                borderLp.gravity = Gravity.TOP | Gravity.END;
+                borderLp.setMargins(0, dp(8) - dp(2), dp(8) - dp(2), 0);
+                selfBorder.setLayoutParams(borderLp);
                 selfBorder.setVisibility(local.getVisibility());
                 selfBorder.setTranslationX(local.getTranslationX());
                 selfBorder.setTranslationY(local.getTranslationY());
