@@ -1029,7 +1029,7 @@ jobs:
                 return iv;
               }
 
-              static android.widget.LinearLayout row = null;
+              static android.widget.FrameLayout row = null;
               static final Runnable hideRowR = new Runnable() { public void run() { if (row != null) row.setVisibility(android.view.View.GONE); } };
 
               static android.widget.Button btn(android.content.Context c, String t, int color) {
@@ -1050,7 +1050,17 @@ jobs:
 
                 android.widget.LinearLayout col = new android.widget.LinearLayout(c);
                 col.setOrientation(android.widget.LinearLayout.VERTICAL);
-                col.setBackgroundColor(0xFF111827);
+                /* rounded box with a thin white edge, like the reference */
+                android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
+                cbg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+                cbg.setColor(0xFF111827);
+                cbg.setCornerRadius(dpc(c, 18));
+                cbg.setStroke(dpc(c, 2), 0xE6FFFFFF);
+                col.setBackground(cbg);
+                col.setClipToOutline(true);
+                col.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                  @Override public void getOutline(android.view.View v, android.graphics.Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dpc(c, 18)); }
+                });
 
                 android.widget.FrameLayout vid = new android.widget.FrameLayout(c);
                 vr = new org.webrtc.SurfaceViewRenderer(c);
@@ -1077,23 +1087,27 @@ jobs:
                 vid.addView(tv, tl);
                 col.addView(vid, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
 
-                /* three round icons (End, Cancel, Call page): they show only after a tap on the box */
-                row = new android.widget.LinearLayout(c);
-                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-                row.setGravity(android.view.Gravity.CENTER);
+                /* corner icons, shown after a tap on the box: X = hide the box (top right), red phone = end the call (bottom left),
+                   arrow = back to the call page (bottom right) */
+                row = new android.widget.FrameLayout(c);
                 row.setVisibility(android.view.View.GONE);
-                android.widget.LinearLayout.LayoutParams li = new android.widget.LinearLayout.LayoutParams(dpc(c, 36), dpc(c, 36));
-                li.setMargins(dpc(c, 2), 0, dpc(c, 2), 0);
-                row.addView(icon(c, android.R.drawable.ic_menu_close_clear_cancel, 0xFFDC2626, v -> { FloatingCall.hide(); NativeCallActivity.endNow(); }), li);
-                row.addView(icon(c, android.R.drawable.arrow_down_float, 0xFF4B5563, v -> FloatingCall.hide()), li);
-                row.addView(icon(c, android.R.drawable.sym_action_call, 0xFF16A34A, v -> {
+                int ic = dpc(c, 34);
+                android.widget.FrameLayout.LayoutParams xLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
+                xLp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+                xLp.setMargins(0, dpc(c, 8), dpc(c, 8), 0);
+                row.addView(icon(c, android.R.drawable.ic_menu_close_clear_cancel, 0xCC1F2937, v -> FloatingCall.hide()), xLp);
+                android.widget.FrameLayout.LayoutParams eLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
+                eLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
+                eLp.setMargins(dpc(c, 8), 0, 0, dpc(c, 8));
+                row.addView(icon(c, android.R.drawable.sym_action_call, 0xFFDC2626, v -> { FloatingCall.hide(); NativeCallActivity.endNow(); }), eLp);
+                android.widget.FrameLayout.LayoutParams aLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
+                aLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
+                aLp.setMargins(0, 0, dpc(c, 8), dpc(c, 8));
+                row.addView(icon(c, android.R.drawable.arrow_up_float, 0xCC1F2937, v -> {
                   FloatingCall.hide();
                   c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-                }), li);
-                android.widget.FrameLayout.LayoutParams rl = new android.widget.FrameLayout.LayoutParams(-2, -2);
-                rl.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
-                rl.bottomMargin = dpc(c, 10);
-                vid.addView(row, rl);
+                }), aLp);
+                vid.addView(row, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
                 /* drag anywhere on the box; double tap = switch camera */
                 final android.view.GestureDetector gd = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
@@ -1293,8 +1307,17 @@ jobs:
               local.setMirror(true);
               local.setZOrderMediaOverlay(true);
               root.addView(local, new FrameLayout.LayoutParams(smallW(), smallH()));
+              selfBorder = new View(this);
+              android.graphics.drawable.GradientDrawable bd = new android.graphics.drawable.GradientDrawable();
+              bd.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+              bd.setCornerRadius(dp(12));
+              bd.setColor(0x00000000);
+              bd.setStroke(dp(2), 0xCCBFDBFE);
+              selfBorder.setBackground(bd);
+              root.addView(selfBorder, new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4)));
               /* small round flip button at the bottom-right corner of our own box (double tap also flips) */
               flipSmall = mkIconText("\u27F3", 0xB3111827, 34);
+              flipSmall.setBackground(discD(false));
               flipSmall.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
               flipSmall.setVisibility(View.GONE);
               flipSmall.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
@@ -1317,6 +1340,7 @@ jobs:
               barBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
               barBg.setCornerRadius(dp(28));
               barBg.setColor(0xB3111827);
+              barBg.setStroke(dp(1), 0x553B82F6);
               bar.setBackground(barBg);
               bar.setPadding(dp(8), dp(12), dp(8), dp(12));
               final ImageView bMute = mkIcon(android.R.drawable.ic_btn_speak_now, 0x66222233, 58);
@@ -1344,12 +1368,30 @@ jobs:
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
               st.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
-              st.setText(NativeCallActivity.last);
+              /* the name is always on top; the timer keeps running when the screen is opened again */
+              st.setText(NativeCallActivity.caption(NativeCallActivity.last == null ? "" : NativeCallActivity.last));
               FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2);
               slp.gravity = Gravity.TOP | Gravity.START;
-              slp.setMargins(dp(20), dp(24), 0, 0);
+              slp.setMargins(dp(20), dp(72), 0, 0);
+              /* the Circle mark above the name: a blue ring with a white dot */
+              android.graphics.drawable.GradientDrawable ringD = new android.graphics.drawable.GradientDrawable();
+              ringD.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              ringD.setColor(0x00000000);
+              ringD.setStroke(dp(4), 0xFF3B82F6);
+              android.graphics.drawable.GradientDrawable dotD = new android.graphics.drawable.GradientDrawable();
+              dotD.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+              dotD.setColor(0xFFFFFFFF);
+              android.graphics.drawable.LayerDrawable markD = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{ringD, dotD});
+              markD.setLayerInset(1, dp(13), dp(13), dp(13), dp(13));
+              View mark = new View(this);
+              mark.setBackground(markD);
+              FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(40), dp(40));
+              mlp.gravity = Gravity.TOP | Gravity.START;
+              mlp.setMargins(dp(20), dp(20), 0, 0);
+              root.addView(mark, mlp);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
+              if (NativeCallActivity.connectedAt > 0) { NativeCallActivity.tick.removeCallbacks(NativeCallActivity.tickRun); NativeCallActivity.tick.post(NativeCallActivity.tickRun); }
               NativeCallActivity.screen = this;
               setContentView(root);
               inst = this; smallView = local;
@@ -1360,12 +1402,28 @@ jobs:
 
             boolean muted, videoOn = true, spk = true;
             /* WhatsApp-style round icon button */
-            ImageView mkIcon(int res, int bg, int sizeDp) {
-              ImageView iv = new ImageView(this);
+            /* deep blue to black disc with a bright blue ring; "on" = white */
+            android.graphics.drawable.GradientDrawable discD(boolean on) {
               android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
               g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-              g.setColor(bg);
-              g.setStroke(dp(2), bg == 0xFFDC2626 ? 0xFFDC2626 : 0xFF2D6BFF);
+              if (on) {
+                g.setColor(0xFFFFFFFF);
+              } else {
+                g.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+                g.setGradientRadius(dp(40));
+                g.setColors(new int[]{0xFF1E3A8A, 0xFF0A1330});
+              }
+              g.setStroke(dp(2), 0xFF3B82F6);
+              return g;
+            }
+            ImageView mkIcon(int res, int bg, int sizeDp) {
+              ImageView iv = new ImageView(this);
+              android.graphics.drawable.GradientDrawable g = bg == 0xFFDC2626 ? new android.graphics.drawable.GradientDrawable() : discD(false);
+              if (bg == 0xFFDC2626) {
+                g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                g.setColor(bg);
+                g.setStroke(dp(2), 0xFFDC2626);
+              }
               iv.setBackground(g);
               iv.setImageResource(res);
               iv.setColorFilter(0xFFFFFFFF);
@@ -1409,11 +1467,7 @@ jobs:
             }
             /* "on" state = white circle with a dark icon */
             void paint(ImageView v, int res, boolean on) {
-              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-              g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-              g.setColor(on ? 0xFFFFFFFF : 0x66222233);
-              g.setStroke(dp(2), 0xFF2D6BFF);
-              v.setBackground(g);
+              v.setBackground(discD(on));
               v.setImageResource(res);
               v.setColorFilter(on ? 0xFF111111 : 0xFFFFFFFF);
             }
@@ -1430,6 +1484,7 @@ jobs:
             ImageView phImg;
             TextView flipSmall;
             TextView edgeTab;
+            View selfBorder;
             boolean swapped = false;
 
             /* Only the small box can be a media-overlay SurfaceView (it sits above the window).
@@ -1473,6 +1528,15 @@ jobs:
               ph.setVisibility(bigOff && bp == null ? View.VISIBLE : View.GONE);
               phImg.setImageBitmap(bp);
               phImg.setVisibility(bigOff && bp != null ? View.VISIBLE : View.GONE);
+              if (selfBorder != null) {
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4));
+                bp.gravity = Gravity.TOP | Gravity.END;
+                bp.setMargins(0, dp(8) - dp(2), dp(8) - dp(2), 0);
+                selfBorder.setLayoutParams(bp);
+                selfBorder.setVisibility(local.getVisibility());
+                selfBorder.setTranslationX(local.getTranslationX());
+                selfBorder.setTranslationY(local.getTranslationY());
+              }
               local.bringToFront();
             }
 
@@ -1492,6 +1556,7 @@ jobs:
               if (offRight) v.setTranslationX(pw - v.getLeft()); else v.setTranslationX(-v.getRight());
               v.setTranslationY(v.getTranslationY());
               if (flipSmall != null) flipSmall.setVisibility(View.GONE);
+              if (selfBorder != null) { selfBorder.setTranslationX(v.getTranslationX()); selfBorder.setTranslationY(v.getTranslationY()); selfBorder.setVisibility(View.GONE); }
               edgeTab.setText(offRight ? "\u25C0" : "\u25B6");
               FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(dp(30), dp(56));
               tp.gravity = (offRight ? Gravity.END : Gravity.START) | Gravity.TOP;
@@ -1521,6 +1586,7 @@ jobs:
                       local.setTranslationX(nx); local.setTranslationY(ny);
                       if (flipSmall != null) { flipSmall.setTranslationX(nx); flipSmall.setTranslationY(ny); }
                       edgeTab.setTranslationX(nx); edgeTab.setTranslationY(ny);
+                      if (selfBorder != null) { selfBorder.setTranslationX(nx); selfBorder.setTranslationY(ny); }
                       View pv = (View) local.getParent();
                       int left = local.getLeft() + (int) nx;
                       if (pv != null && left + local.getWidth() / 2 >= 0 && left + local.getWidth() / 2 <= pv.getWidth()) edgeTab.setVisibility(View.GONE);
@@ -1582,6 +1648,7 @@ jobs:
                       v.setTranslationX(nx);
                       v.setTranslationY(ny);
                       if (flipSmall != null && v == local) { flipSmall.setTranslationX(nx); flipSmall.setTranslationY(ny); }
+                      if (selfBorder != null && v == local) { selfBorder.setTranslationX(nx); selfBorder.setTranslationY(ny); }
                       break;
                     }
                     case android.view.MotionEvent.ACTION_UP:
@@ -2312,6 +2379,13 @@ jobs:
             <corners android:radius="30dp" />
           </shape>
           XML
+          cat > drawable/ic_circle_mark.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,4.5 A7.5,7.5 0 1,1 12,19.5 A7.5,7.5 0 1,1 12,4.5 Z" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M12,8 A4,4 0 1,0 12,16 A4,4 0 1,0 12,8 Z" />
+          </vector>
+          XML
           cat > layout/notif_call.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -2438,7 +2512,7 @@ jobs:
                 again.putExtra("callId", id).putExtra("callerId", callerId).putExtra("callerName", title).putExtra("callKind", kind);
                 android.app.PendingIntent againPi = android.app.PendingIntent.getService(c, 14, again, flags);
                 android.app.Notification noClearN = new androidx.core.app.NotificationCompat.Builder(c, CH)
-                    .setSmallIcon(android.R.drawable.sym_action_call)
+                    .setSmallIcon(R.drawable.ic_circle_mark)
                     .setContentTitle(title)
                     .setContentText(video ? "Incoming video call" : "Incoming voice call")
                     .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
@@ -2824,13 +2898,13 @@ jobs:
                   .putExtra("name", name).putExtra("video", video);
               PendingIntent repostPi = PendingIntent.getService(this, 23, repostI, pf);
               Notification n = new NotificationCompat.Builder(this, "ongoing_call")
-                  .setSmallIcon(android.R.drawable.sym_action_call)
+                  .setSmallIcon(R.drawable.ic_circle_mark)
                   .setContentTitle(name)
                   .setContentText(video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return")
                   .setOngoing(true)
                   .setUsesChronometer(true)
-                  .setColor(0xFF2D6BFF)
-                  .setColorized(true)
+                  .setColor(0xFFDC2626)
+                  .setColorized(false)
                   .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End call", endPi)
                   .setCategory(NotificationCompat.CATEGORY_CALL)
                   .setContentIntent(pi)
@@ -2997,7 +3071,7 @@ jobs:
               rv.setOnClickPendingIntent(R.id.nc_decline, decPi);
               rv.setOnClickPendingIntent(R.id.nc_accept, accPi);
               android.app.Notification noClearN = new NotificationCompat.Builder(this, "incoming_calls")
-                  .setSmallIcon(android.R.drawable.sym_action_call)
+                  .setSmallIcon(R.drawable.ic_circle_mark)
                   .setContentTitle(name)
                   .setContentText(video ? "Incoming video call" : "Incoming voice call")
                   .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
