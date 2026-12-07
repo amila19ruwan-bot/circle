@@ -855,29 +855,44 @@ jobs:
                 }
               } catch (Exception e) { }
               audioH.removeCallbacksAndMessages(null);
-              /* every request starts from a clean state so nothing is left over from the previous call or the previous button press */
               try { if (android.os.Build.VERSION.SDK_INT >= 31) fam.clearCommunicationDevice(); } catch (Exception e) { }
               lvl = 0;
               applyRoute(ctx, speaker, 0);
-              /* if the phone ignored it, escalate to a stronger method each time (levels 1..3) until the route is really what was asked */
-              long[] delays = {500L, 1200L, 2500L, 4000L, 6000L, 9000L, 13000L, 18000L};
-              for (final long d : delays) {
+              /* Samsung ignores a route change while WebRTC's audio is running (it only works while no audio track is open).
+                 So if the route is still wrong, pause WebRTC playout+recording, change the route, then resume. */
+              long[] delays = {500L, 2500L, 5000L, 9000L, 14000L};
+              for (int i = 0; i < delays.length; i++) {
+                final int lv = (i == 1) ? 3 : 2;
                 audioH.postDelayed(new Runnable() { public void run() {
-                  if (!routeOk(ctx, speaker)) { lvl = Math.min(lvl + 1, 3); applyRoute(ctx, speaker, lvl); }
-                } }, d);
+                  if (!routeOk(ctx, speaker)) restartAudioAndRoute(ctx, speaker, lv);
+                } }, delays[i]);
               }
-              audioH.postDelayed(new Runnable() { public void run() { verifyRoute(ctx, speaker); } }, 1800L);
-              audioH.postDelayed(new Runnable() { public void run() { if (!routeOk(ctx, speaker)) verifyRoute(ctx, speaker); } }, 18500L);
+              audioH.postDelayed(new Runnable() { public void run() { verifyRoute(ctx, speaker); } }, 2300L);
+              audioH.postDelayed(new Runnable() { public void run() { if (!routeOk(ctx, speaker)) verifyRoute(ctx, speaker); } }, 15500L);
             }
+            static void restartAudioAndRoute(final Context ctx, final boolean speaker, final int level) {
+              lvl = level;
+              final PeerConnection p = pc;
+              try { if (p != null) { p.setAudioPlayout(false); p.setAudioRecording(false); } } catch (Throwable e) { Log.w("CircleAudio", "pause audio: " + e); }
+              audioH.postDelayed(new Runnable() { public void run() {
+                applyRoute(ctx, speaker, level);
+                audioH.postDelayed(new Runnable() { public void run() {
+                  try { if (p != null && pc == p) { p.setAudioPlayout(true); p.setAudioRecording(true); } } catch (Throwable e) { Log.w("CircleAudio", "resume audio: " + e); }
+                } }, 500L);
+              } }, 250L);
+            }
+            /* the device Android REPORTS and the speakerphone flag must both agree (on Samsung the reported device can say earpiece while the sound still comes from the speaker) */
             static boolean routeOk(Context ctx, boolean speaker) {
               try {
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                boolean flagOk = am.isSpeakerphoneOn() == speaker;
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                   android.media.AudioDeviceInfo cur = am.getCommunicationDevice();
                   int t = cur == null ? -1 : cur.getType();
-                  return speaker ? t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : t != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                  boolean devOk = speaker ? t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : t != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                  return devOk && flagOk;
                 }
-                return am.isSpeakerphoneOn() == speaker;
+                return flagOk;
               } catch (Exception e) { return false; }
             }
             /* only reports the result (debug toast); L = which method level was in use */
