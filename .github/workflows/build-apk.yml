@@ -657,6 +657,10 @@ jobs:
                     NativeCallActivity.attachRemote((VideoTrack) tr);
                     NativeCallActivity.status("Video received");
                   }
+                  /* the other side's voice is quiet on the earpiece: boost the remote audio gain (0..10, 1 = normal); reflection, so a build never fails if this SDK lacks it */
+                  if ("audio".equals(tr.kind())) {
+                    try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { }
+                  }
                 }
               });
               /* local mic */
@@ -843,7 +847,7 @@ jobs:
               /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
               am.setMode(AudioManager.MODE_IN_CALL);
               am.setSpeakerphoneOn(speaker);
-              try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
+              /* the call volume is left as the phone's own volume setting (the volume buttons / slider) */
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
             static void audioRestore(Context ctx) {
@@ -1400,8 +1404,14 @@ jobs:
             int smallH() { return smallW() * 4 / 3; }
 
             @Override
+            android.os.PowerManager.WakeLock proxLock;
             protected void onCreate(Bundle b) {
               super.onCreate(b);
+              /* audio call: when the phone is held to the ear, the screen turns off (proximity lock, like a normal phone call) */
+              try {
+                android.os.PowerManager pmx = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                if (pmx != null && NativeCallActivity.audioOnly) { proxLock = pmx.newWakeLock(0x00000020, "circle:prox"); proxLock.setReferenceCounted(false); proxLock.acquire(); }
+              } catch (Throwable e) { }
               getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
@@ -1911,6 +1921,7 @@ jobs:
             }
 
             protected void onDestroy() {
+              try { if (proxLock != null && proxLock.isHeld()) proxLock.release(); } catch (Throwable e) { }
               if (NativeCallActivity.screen == this) NativeCallActivity.screen = null;
               /* only clear the shared views if they still belong to this screen: a new call's screen may already own them */
               if (NativeCallActivity.remoteView == remote) NativeCallActivity.remoteView = null;
