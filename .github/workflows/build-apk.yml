@@ -576,6 +576,7 @@ jobs:
                 PeerConnectionFactory.initialize(
                   PeerConnectionFactory.InitializationOptions.builder(ctx.getApplicationContext()).createInitializationOptions());
                 pcf = PeerConnectionFactory.builder()
+                  .setAudioDeviceModule(org.webrtc.audio.JavaAudioDeviceModule.builder(ctx.getApplicationContext()).createAudioDeviceModule())
                   .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
                   .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                   .createPeerConnectionFactory();
@@ -837,40 +838,60 @@ jobs:
                 public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
               });
             }
-            static void audioMode(Context ctx, boolean speaker) {
+            static final android.os.Handler audioH = new android.os.Handler(android.os.Looper.getMainLooper());
+            static void audioMode(final Context ctx, final boolean speaker) {
               if (ctx == null) return;
+              applyRoute(ctx, speaker);
+              /* some phones (Samsung, Android 12) ignore the first request, and WebRTC resets the route when its audio starts: repeat it */
+              audioH.removeCallbacksAndMessages(null);
+              audioH.postDelayed(new Runnable() { public void run() { applyRoute(ctx, speaker); } }, 400L);
+              audioH.postDelayed(new Runnable() { public void run() { applyRoute(ctx, speaker); } }, 1500L);
+            }
+            static void applyRoute(final Context ctx, boolean speaker) {
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-              if (android.os.Build.VERSION.SDK_INT >= 31) {
-                /* Android 12+: pick the output device explicitly (speaker, or headset / bluetooth / earpiece) */
-                try {
+              String why = null;
+              try {
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
                   am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                  android.media.AudioDeviceInfo pick = null, ear = null;
+                  android.media.AudioDeviceInfo spk = null, other = null, ear = null;
+                  StringBuilder names = new StringBuilder();
                   for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
                     int t = d.getType();
-                    if (speaker) {
-                      if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
-                    } else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    names.append(t).append(' ');
+                    if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) spk = d;
+                    else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
                         || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                         || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
-                        || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                      pick = d;
-                    } else if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-                      ear = d;
-                    }
+                        || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) other = d;
+                    else if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) ear = d;
                   }
-                  if (!speaker && pick == null) pick = ear;
-                  if (pick != null) am.setCommunicationDevice(pick); else am.clearCommunicationDevice();
-                } catch (Exception e) { }
-              } else {
-                /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
-                am.setMode(AudioManager.MODE_IN_CALL);
-                am.setSpeakerphoneOn(speaker);
+                  android.media.AudioDeviceInfo pick = speaker ? spk : (other != null ? other : ear);
+                  boolean ok = false;
+                  if (pick != null) ok = am.setCommunicationDevice(pick);
+                  if (!ok) {
+                    /* fallback: the old flag, in the mode that works on Samsung */
+                    why = "route failed (" + (speaker ? "speaker" : "earpiece") + "), devices: " + names;
+                    if (!speaker) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
+                    try { am.setMode(AudioManager.MODE_IN_CALL); } catch (Exception e) { }
+                    am.setSpeakerphoneOn(speaker);
+                  }
+                } else {
+                  /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
+                  am.setMode(AudioManager.MODE_IN_CALL);
+                  am.setSpeakerphoneOn(speaker);
+                }
+              } catch (Exception e) { why = "audio route error: " + e; }
+              if (why != null) {
+                Log.w("CircleAudio", why);
+                final String msg = why;
+                audioH.post(new Runnable() { public void run() { try { android.widget.Toast.makeText(ctx.getApplicationContext(), msg, android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { } } });
               }
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
             static void audioRestore(Context ctx) {
               if (ctx == null) return;
+              audioH.removeCallbacksAndMessages(null);
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
               am.setSpeakerphoneOn(false);
