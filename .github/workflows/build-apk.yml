@@ -825,7 +825,7 @@ jobs:
               cam.switchCamera(new CameraVideoCapturer.CameraSwitchHandler() {
                 public void onCameraSwitchDone(boolean isFront) {
                   camFront = isFront;
-                  final SurfaceViewRenderer lv = NativeCallActivity.localView;
+                  final org.webrtc.SurfaceViewRenderer lv = NativeCallActivity.localView;
                   if (lv != null) lv.post(() -> lv.setMirror(isFront));
                 }
                 public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
