@@ -840,7 +840,8 @@ jobs:
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-              am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+              /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
+              am.setMode(AudioManager.MODE_IN_CALL);
               am.setSpeakerphoneOn(speaker);
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
