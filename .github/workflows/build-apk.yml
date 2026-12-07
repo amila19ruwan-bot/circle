@@ -836,17 +836,10 @@ jobs:
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-              /* Android 12+: pick the built-in speaker or earpiece explicitly (setSpeakerphoneOn alone is ignored on many phones) */
-              boolean routed = false;
-              if (android.os.Build.VERSION.SDK_INT >= 31) {
-                try {
-                  int want = speaker ? android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
-                  for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
-                    if (d.getType() == want) { routed = am.setCommunicationDevice(d); break; }
-                  }
-                } catch (Exception e) { }
-              }
-              if (!routed) am.setSpeakerphoneOn(speaker);
+              /* Samsung (Android 12): a forced communication device is reported as set but the route does not change,
+                 and it blocks setSpeakerphoneOn. So drop any forced device first, then use the speakerphone flag. */
+              if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
+              try { am.setSpeakerphoneOn(speaker); } catch (Exception e) { }
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
