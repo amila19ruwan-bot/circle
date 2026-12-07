@@ -840,9 +840,32 @@ jobs:
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-              /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
-              am.setMode(AudioManager.MODE_IN_CALL);
-              am.setSpeakerphoneOn(speaker);
+              if (android.os.Build.VERSION.SDK_INT >= 31) {
+                /* Android 12+: pick the output device explicitly (speaker, or headset / bluetooth / earpiece) */
+                try {
+                  am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                  android.media.AudioDeviceInfo pick = null, ear = null;
+                  for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    int t = d.getType();
+                    if (speaker) {
+                      if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
+                    } else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                        || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                      pick = d;
+                    } else if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                      ear = d;
+                    }
+                  }
+                  if (!speaker && pick == null) pick = ear;
+                  if (pick != null) am.setCommunicationDevice(pick); else am.clearCommunicationDevice();
+                } catch (Exception e) { }
+              } else {
+                /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
+                am.setMode(AudioManager.MODE_IN_CALL);
+                am.setSpeakerphoneOn(speaker);
+              }
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
