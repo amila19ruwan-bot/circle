@@ -3393,6 +3393,15 @@ jobs:
           import java.net.URL;
 
           public class IncomingCallActivity extends Activity {
+            /* volume up or down while the call rings = silence the ring only; the key is used up here, so the ringer volume does not go down */
+            @Override public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+              if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+                CallHelper.silenceRing();
+                return true;
+              }
+              return super.onKeyDown(keyCode, event);
+            }
+
             private static IncomingCallActivity current;
             private String callId = "", callerId = "", callerName = "Circle", avatar = "", callKind = "audio";
             private final Handler h = new Handler(Looper.getMainLooper());
