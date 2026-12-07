@@ -840,6 +840,12 @@ jobs:
                  and it blocks setSpeakerphoneOn. So drop any forced device first, then use the speakerphone flag. */
               if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
               try { am.setSpeakerphoneOn(speaker); } catch (Exception e) { }
+              /* diagnostic: what the phone reports after the switch */
+              try {
+                String cd = "-";
+                if (android.os.Build.VERSION.SDK_INT >= 31 && am.getCommunicationDevice() != null) cd = String.valueOf(am.getCommunicationDevice().getType());
+                NativeSignal.sigToast("route want=" + (speaker ? "speaker" : "earpiece") + " flagSpk=" + am.isSpeakerphoneOn() + " commDev=" + cd);
+              } catch (Exception e) { }
               try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
