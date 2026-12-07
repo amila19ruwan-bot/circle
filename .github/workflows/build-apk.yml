@@ -489,6 +489,7 @@ jobs:
             String id = inner.optString("callId", "");
             String from = inner.optString("from", "");
             if (id.isEmpty() || from.isEmpty() || appCtx == null) return;
+            CallHelper.lastRing = new String[]{id, from, inner.optString("name", ""), inner.optString("kind", "audio")};
             if (CallHelper.nativeSeen.contains(id) || CallHelper.isNativeHandling(id)) return;
             CallHelper.nativeSeen.add(id);
             android.content.Intent full = new android.content.Intent(appCtx, IncomingCallActivity.class);
@@ -887,6 +888,13 @@ jobs:
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               startRingback();
+              /* the call notification from the start, so a dialing call can be found from the top bar and recents */
+              try {
+                androidx.core.content.ContextCompat.startForegroundService(NativeSignal.appCtx,
+                    new android.content.Intent(NativeSignal.appCtx, CallService.class)
+                        .putExtra("name", (peer == null || peer.isEmpty()) ? "Circle" : peer)
+                        .putExtra("video", video).putExtra("dialing", true));
+              } catch (Exception e) { }
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -1363,12 +1371,21 @@ jobs:
             TextView pillV;
 
             /* show the bar again and restart its 5-second timer */
+            /* the name and timer at the top fade out with the bottom bar, and come back with it; the Circle mark stays */
+            TextView topTxtV;
+            void setTopShown(boolean on) {
+              if (topTxtV == null) return;
+              topTxtV.animate().cancel();
+              if (on) { topTxtV.setVisibility(View.VISIBLE); topTxtV.animate().alpha(1f).setDuration(200).start(); }
+              else { topTxtV.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { if (topTxtV != null) topTxtV.setVisibility(View.INVISIBLE); } }).start(); }
+            }
             void showBarNow() {
               if (barView == null || barH == null || hideBarR == null) return;
               barH.removeCallbacks(hideBarR);
               barView.animate().cancel();
               barView.setVisibility(View.VISIBLE);
               barView.animate().alpha(1f).translationY(0f).setDuration(200).start();
+              setTopShown(true);
               barH.postDelayed(hideBarR, 5000L);
             }
 
@@ -1493,6 +1510,7 @@ jobs:
               hideBarR = new Runnable() { public void run() {
                 if (barView == null) return;
                 barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
+                setTopShown(false);
               } };
               barH.postDelayed(hideBarR, 5000L);
               /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
@@ -1571,6 +1589,7 @@ jobs:
               root.addView(mark, mlp);
               root.addView(st, slp);
               NativeCallActivity.statusView = st;
+              topTxtV = st;
               if (NativeCallActivity.connectedAt > 0) { NativeCallActivity.tick.removeCallbacks(NativeCallActivity.tickRun); NativeCallActivity.tick.post(NativeCallActivity.tickRun); }
               NativeCallActivity.screen = this;
               setContentView(root);
@@ -1680,6 +1699,8 @@ jobs:
               boolean selfBig = swapped || (!connected && !NativeCallActivity.audioOnly);
               org.webrtc.VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
               org.webrtc.VideoTrack smallTrack = selfBig ? NativeCallActivity.remoteTrack : NativeCallActivity.localTrack;
+              /* our own camera shown big is mirrored, like a mirror: the left hand goes up on the left side; the other side still gets the normal picture */
+              remote.setMirror(selfBig && NativeCall.camFront);
               if (NativeCallActivity.localTrack != null) { NativeCallActivity.localTrack.removeSink(remote); NativeCallActivity.localTrack.removeSink(local); }
               if (NativeCallActivity.remoteTrack != null) { NativeCallActivity.remoteTrack.removeSink(remote); NativeCallActivity.remoteTrack.removeSink(local); }
               if (bigTrack != null) bigTrack.addSink(remote);
@@ -1895,8 +1916,9 @@ jobs:
 
             protected void onDestroy() {
               if (NativeCallActivity.screen == this) NativeCallActivity.screen = null;
-              NativeCallActivity.remoteView = null;
-              NativeCallActivity.localView = null;
+              /* only clear the shared views if they still belong to this screen: a new call's screen may already own them */
+              if (NativeCallActivity.remoteView == remote) NativeCallActivity.remoteView = null;
+              if (NativeCallActivity.localView == local) NativeCallActivity.localView = null;
               NativeCallActivity.statusView = null;
               try {
                 if (NativeCallActivity.remoteTrack != null && remote != null) NativeCallActivity.remoteTrack.removeSink(remote);
@@ -2063,7 +2085,10 @@ jobs:
             @Override
             public void onResume() {
               super.onResume();
+              try { CallHelper.CallRingService.stop(getApplicationContext()); } catch (Exception e) { }
               NativeSignal.foreground = true;
+              /* diagnostic: shows the call socket state every time the app is opened */
+              NativeSignal.sigToast("app open: ws=" + NativeSignal.wsOpen + " joined=" + NativeSignal.ownJoined + " uid=" + (NativeSignal.userId == null ? "none" : "ok"));
               /* a call is still going but its screen is closed (swiped away): opening the app brings the call page back */
               try { if (NativeCall.callId != null && NativeCallActivity.screen == null) startActivity(new android.content.Intent(this, NativeCallScreen.class)); } catch (Exception e) { }
               try { NativeSignal.snapshot(getBridge().getWebView()); NativeSignal.startAutoSnap(); } catch (Exception e) { }
@@ -2543,6 +2568,12 @@ jobs:
             public void onPause() {
               super.onPause();
               NativeSignal.foreground = false;
+              /* the app's own ring (no notification) is still going: show the call notification so it can be answered from outside */
+              try {
+                String[] lr = CallHelper.lastRing;
+                if (CallHelper.isRinging() && lr != null && !CallHelper.isDone(lr[0]) && !CallHelper.isAccepted(lr[0]))
+                  CallHelper.CallRingService.start(getApplicationContext(), lr[0], lr[1], lr[2], lr[3]);
+              } catch (Exception e) { }
               try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
             }
 
@@ -2835,6 +2866,8 @@ jobs:
               try { if (svcCtx != null && id != null && id.equals(svcCallId)) CallRingService.stop(svcCtx); } catch (Exception e) {}
             }
             public static final java.util.Set<String> nativeSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            /* the last incoming call (id, from, name, kind): used to show its notification when the app goes to the background */
+            public static volatile String[] lastRing = null;
             public static final java.util.Set<String> acceptedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
             /* true when the phone's own ring screen already took this call (the web page must stay silent), unless Accept was tapped and the page has to finish the call */
             public static boolean isNativeHandling(String id) { return id != null && !id.isEmpty() && nativeSeen.contains(id) && !acceptedIds.contains(id); }
@@ -3140,6 +3173,7 @@ jobs:
             public int onStartCommand(Intent i, int f, int s) {
               String name = (i != null && i.getStringExtra("name") != null) ? i.getStringExtra("name") : "Circle";
               boolean video = i != null && i.getBooleanExtra("video", false);
+              boolean dialing = i != null && i.getBooleanExtra("dialing", false);
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
@@ -3173,7 +3207,7 @@ jobs:
                   .setSmallIcon(R.drawable.ic_circle_mark)
                   .setLargeIcon(bigBm)
                   .setContentTitle(name)
-                  .setContentText(video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return")
+                  .setContentText(dialing ? "Calling\u2026 \u00B7 tap to return" : (video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return"))
                   .setOngoing(true)
                   .setUsesChronometer(true)
                   .setColor(0xFFE11D1D)
@@ -3408,6 +3442,20 @@ jobs:
 
           public class IncomingCallActivity extends Activity {
             /* volume up or down while the call rings = silence the ring only; the key is used up here, so the ringer volume does not go down */
+            private String extraOr(String k, String d) { String v = getIntent().getStringExtra(k); return v == null || v.isEmpty() ? d : v; }
+            @Override protected void onStop() {
+              super.onStop();
+              try {
+                String id = extraOr("callId", "");
+                if (id.isEmpty() || isFinishing()) return;
+                if (CallHelper.isRinging() && !CallHelper.isAccepted(id) && !CallHelper.isDone(id))
+                  CallHelper.CallRingService.start(getApplicationContext(), id, extraOr("callerId", ""), extraOr("callerName", "Circle call"), extraOr("callKind", "audio"));
+              } catch (Exception e) { }
+            }
+            @Override protected void onStart() {
+              super.onStart();
+              try { CallHelper.CallRingService.stop(getApplicationContext()); } catch (Exception e) { }
+            }
             @Override public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
               if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
                 CallHelper.silenceRing();
