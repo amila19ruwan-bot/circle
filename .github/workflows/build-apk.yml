@@ -839,11 +839,14 @@ jobs:
               });
             }
             static final android.os.Handler audioH = new android.os.Handler(android.os.Looper.getMainLooper());
-            static android.media.AudioFocusRequest focusReq;
+            /* ONE AudioManager from the application context for every route request: Android 12 remembers who asked for the speaker per AudioManager object, so a request made through one Activity can never be undone through another */
+          static AudioManager AM;
+          static synchronized AudioManager amOf(Context c) { if (AM == null) AM = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE); return AM; }
+          static android.media.AudioFocusRequest focusReq;
             static volatile int lvl = 0;
             static void audioMode(final Context ctx, final boolean speaker) {
               if (ctx == null) return;
-              AudioManager fam = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              AudioManager fam = amOf(ctx);
               try {
                 if (focusReq == null && android.os.Build.VERSION.SDK_INT >= 26) {
                   focusReq = new android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -858,33 +861,20 @@ jobs:
               try { if (android.os.Build.VERSION.SDK_INT >= 31) fam.clearCommunicationDevice(); } catch (Exception e) { }
               lvl = 0;
               applyRoute(ctx, speaker, 0);
-              /* Samsung ignores a route change while WebRTC's audio is running (it only works while no audio track is open).
-                 So if the route is still wrong, pause WebRTC playout+recording, change the route, then resume. */
-              long[] delays = {500L, 2500L, 5000L, 9000L, 14000L};
-              for (int i = 0; i < delays.length; i++) {
-                final int lv = (i == 1) ? 3 : 2;
-                audioH.postDelayed(new Runnable() { public void run() {
-                  if (!routeOk(ctx, speaker)) restartAudioAndRoute(ctx, speaker, lv);
-                } }, delays[i]);
-              }
-              audioH.postDelayed(new Runnable() { public void run() { verifyRoute(ctx, speaker); } }, 2300L);
-              audioH.postDelayed(new Runnable() { public void run() { if (!routeOk(ctx, speaker)) verifyRoute(ctx, speaker); } }, 15500L);
-            }
-            static void restartAudioAndRoute(final Context ctx, final boolean speaker, final int level) {
-              lvl = level;
-              final PeerConnection p = pc;
-              try { if (p != null) { p.setAudioPlayout(false); p.setAudioRecording(false); } } catch (Throwable e) { Log.w("CircleAudio", "pause audio: " + e); }
+              /* if the phone ignored the request, retry with a stronger method each time until the route is really what was asked */
+            long[] delays = {500L, 1200L, 2500L, 4000L, 6000L, 9000L};
+            for (final long d : delays) {
               audioH.postDelayed(new Runnable() { public void run() {
-                applyRoute(ctx, speaker, level);
-                audioH.postDelayed(new Runnable() { public void run() {
-                  try { if (p != null && pc == p) { p.setAudioPlayout(true); p.setAudioRecording(true); } } catch (Throwable e) { Log.w("CircleAudio", "resume audio: " + e); }
-                } }, 500L);
-              } }, 250L);
+                if (!routeOk(ctx, speaker)) { lvl = Math.min(lvl + 1, 3); applyRoute(ctx, speaker, lvl); }
+              } }, d);
             }
+            audioH.postDelayed(new Runnable() { public void run() { verifyRoute(ctx, speaker); } }, 2000L);
+            audioH.postDelayed(new Runnable() { public void run() { if (!routeOk(ctx, speaker)) verifyRoute(ctx, speaker); } }, 10000L);
+          }
             /* the device Android REPORTS and the speakerphone flag must both agree (on Samsung the reported device can say earpiece while the sound still comes from the speaker) */
             static boolean routeOk(Context ctx, boolean speaker) {
               try {
-                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                AudioManager am = amOf(ctx);
                 boolean flagOk = am.isSpeakerphoneOn() == speaker;
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                   android.media.AudioDeviceInfo cur = am.getCommunicationDevice();
@@ -899,7 +889,7 @@ jobs:
             static void verifyRoute(final Context ctx, boolean speaker) {
               String msg;
               try {
-                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                AudioManager am = amOf(ctx);
                 int t = -1;
                 if (android.os.Build.VERSION.SDK_INT >= 31) { android.media.AudioDeviceInfo cur = am.getCommunicationDevice(); t = cur == null ? -1 : cur.getType(); }
                 msg = "route want=" + (speaker ? "speaker" : "earpiece") + " now=" + t + " mode=" + am.getMode() + " spkOn=" + am.isSpeakerphoneOn() + " L" + lvl + (routeOk(ctx, speaker) ? " OK" : " FAILED");
@@ -909,7 +899,7 @@ jobs:
               audioH.post(new Runnable() { public void run() { try { android.widget.Toast.makeText(ctx.getApplicationContext(), m, android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { } } });
             }
             static void applyRoute(final Context ctx, boolean speaker, int level) {
-              AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              AudioManager am = amOf(ctx);
               try {
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                   android.media.AudioDeviceInfo spk = null, other = null, ear = null;
@@ -963,7 +953,7 @@ jobs:
             static void audioRestore(Context ctx) {
               if (ctx == null) return;
               audioH.removeCallbacksAndMessages(null);
-              AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              AudioManager am = amOf(ctx);
               /* release audio focus so the NEXT call asks for it again (otherwise every second call skips it and the route fails) */
               try { if (focusReq != null && android.os.Build.VERSION.SDK_INT >= 26) am.abandonAudioFocusRequest(focusReq); } catch (Exception e) { }
               focusReq = null;
@@ -2428,9 +2418,7 @@ jobs:
                 public void resetAudio() {
                   runOnUiThread(() -> {
                     try {
-                      android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                      if (android.os.Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice(); else am.setSpeakerphoneOn(false);
-                      am.setMode(android.media.AudioManager.MODE_NORMAL);
+                      NativeCall.audioRestore(getApplicationContext());
                     } catch (Exception e) {}
                   });
                 }
