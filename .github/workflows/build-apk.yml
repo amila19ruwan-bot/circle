@@ -489,6 +489,11 @@ jobs:
             String id = inner.optString("callId", "");
             String from = inner.optString("from", "");
             if (id.isEmpty() || from.isEmpty() || appCtx == null) return;
+            /* already in a call: a second caller is told "busy" (decline) and this call's state stays untouched */
+            if (NativeCall.callId != null && !id.equals(NativeCall.callId)) {
+              try { sendTo(from, new org.json.JSONObject().put("type", "decline").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
+              return;
+            }
             CallHelper.lastRing = new String[]{id, from, inner.optString("name", ""), inner.optString("kind", "audio")};
             if (CallHelper.nativeSeen.contains(id) || CallHelper.isNativeHandling(id)) return;
             CallHelper.nativeSeen.add(id);
@@ -846,7 +851,19 @@ jobs:
                 if (android.os.Build.VERSION.SDK_INT >= 31 && am.getCommunicationDevice() != null) cd = String.valueOf(am.getCommunicationDevice().getType());
                 NativeSignal.sigToast("route want=" + (speaker ? "speaker" : "earpiece") + " flagSpk=" + am.isSpeakerphoneOn() + " commDev=" + cd);
               } catch (Exception e) { }
-              try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 3 / 4, 0); } catch (Exception e) { }
+              /* Samsung applies the route late: apply it again shortly after, then show what the phone reports */
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                  am.setSpeakerphoneOn(speaker);
+                  if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    int want2 = speaker ? android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                    for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) { if (d.getType() == want2) { am.setCommunicationDevice(d); break; } }
+                  }
+                  String cd2 = "-";
+                  if (android.os.Build.VERSION.SDK_INT >= 31 && am.getCommunicationDevice() != null) cd2 = String.valueOf(am.getCommunicationDevice().getType());
+                  NativeSignal.sigToast("retry want=" + (speaker ? "speaker" : "earpiece") + " flagSpk=" + am.isSpeakerphoneOn() + " commDev=" + cd2);
+                } catch (Exception e) { }
+              }, 600L);
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
             static void audioRestore(Context ctx) {
