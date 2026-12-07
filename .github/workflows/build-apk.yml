@@ -1403,8 +1403,8 @@ jobs:
             int smallW() { return (int) (getResources().getDisplayMetrics().widthPixels * 0.26f); }
             int smallH() { return smallW() * 4 / 3; }
 
-            @Override
             android.os.PowerManager.WakeLock proxLock;
+            @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
               /* audio call: when the phone is held to the ear, the screen turns off (proximity lock, like a normal phone call) */
