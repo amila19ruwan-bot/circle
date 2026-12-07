@@ -846,6 +846,28 @@ jobs:
               audioH.removeCallbacksAndMessages(null);
               audioH.postDelayed(new Runnable() { public void run() { applyRoute(ctx, speaker); } }, 400L);
               audioH.postDelayed(new Runnable() { public void run() { applyRoute(ctx, speaker); } }, 1500L);
+              audioH.postDelayed(new Runnable() { public void run() { verifyRoute(ctx, speaker); } }, 3000L);
+            }
+            static void verifyRoute(final Context ctx, boolean speaker) {
+              String msg = "route check failed";
+              try {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                  android.media.AudioDeviceInfo cur = am.getCommunicationDevice();
+                  int t = cur == null ? -1 : cur.getType();
+                  boolean ok = speaker ? t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : t != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                  msg = "route want=" + (speaker ? "speaker" : "earpiece") + " now=" + t + " mode=" + am.getMode() + " spkOn=" + am.isSpeakerphoneOn() + (ok ? " OK" : " FORCING");
+                  if (!ok) {
+                    try { am.clearCommunicationDevice(); } catch (Exception e) { }
+                    try { am.setMode(AudioManager.MODE_IN_CALL); } catch (Exception e) { }
+                    am.setSpeakerphoneOn(speaker);
+                  }
+                } else {
+                  msg = "route want=" + (speaker ? "speaker" : "earpiece") + " mode=" + am.getMode() + " spkOn=" + am.isSpeakerphoneOn();
+                }
+              } catch (Exception e) { msg = "route check error: " + e; }
+              final String m = msg;
+              audioH.post(new Runnable() { public void run() { try { android.widget.Toast.makeText(ctx.getApplicationContext(), m, android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { } } });
             }
             static void applyRoute(final Context ctx, boolean speaker) {
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
