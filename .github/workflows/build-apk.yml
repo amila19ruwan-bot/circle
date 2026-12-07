@@ -667,6 +667,7 @@ jobs:
               for (String n : en.getDeviceNames()) { if (en.isFrontFacing(n)) { front = n; break; } }
               if (front == null && en.getDeviceNames().length > 0) front = en.getDeviceNames()[0];
               if (front == null) return;
+              camFront = en.isFrontFacing(front);
               cam = en.createCapturer(front, null);
               camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
               vSrc = pcf.createVideoSource(false);
@@ -778,12 +779,15 @@ jobs:
             }
 
             /* starts the phone's front camera into the video source that prepareVideoTrack made */
+            /* true while the front camera is in use: only the front preview is mirrored (like a mirror); the back camera is shown as it is */
+            static volatile boolean camFront = true;
             static void startCapturer(Context ctx) {
               Camera2Enumerator en = new Camera2Enumerator(ctx);
               String front = null;
               for (String n : en.getDeviceNames()) { if (en.isFrontFacing(n)) { front = n; break; } }
               if (front == null && en.getDeviceNames().length > 0) front = en.getDeviceNames()[0];
               if (front == null) { NativeCallActivity.status("No camera found"); return; }
+              camFront = en.isFrontFacing(front);
               cam = en.createCapturer(front, null);
               camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
               cam.initialize(camHelper, ctx.getApplicationContext(), vSrc.getCapturerObserver());
@@ -816,7 +820,17 @@ jobs:
                 }
               }, new MediaConstraints());
             }
-            static void switchCam() { if (cam != null) cam.switchCamera(null); }
+            static void switchCam() {
+              if (cam == null) return;
+              cam.switchCamera(new CameraVideoCapturer.CameraSwitchHandler() {
+                public void onCameraSwitchDone(boolean isFront) {
+                  camFront = isFront;
+                  final SurfaceViewRenderer lv = NativeCallActivity.localView;
+                  if (lv != null) lv.post(() -> lv.setMirror(isFront));
+                }
+                public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
+              });
+            }
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -1409,7 +1423,7 @@ jobs:
 
               local = new SurfaceViewRenderer(this);
               local.init(NativeCall.egl.getEglBaseContext(), null);
-              local.setMirror(true);
+              local.setMirror(NativeCall.camFront);
               local.setZOrderMediaOverlay(true);
               root.addView(local, new FrameLayout.LayoutParams(smallW(), smallH()));
               selfBorder = new View(this);
