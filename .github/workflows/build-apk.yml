@@ -622,10 +622,11 @@ jobs:
             /* the callee side: accept, then wait for the caller's offer */
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
-              callId = cid; peerId = from; myId = me; token = accessToken;
+              callId = cid; peerId = from; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
+              diagRoute("start");
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -659,6 +660,7 @@ jobs:
                   }
                   /* the other side's voice is quiet on the earpiece: boost the remote audio gain (0..10, 1 = normal); reflection, so a build never fails if this SDK lacks it */
                   if ("audio".equals(tr.kind())) {
+                    NativeCall.diagRoute("audio-in");
                     try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { }
                   }
                 }
@@ -747,7 +749,12 @@ jobs:
             /* my own profile photo (from the profiles table), sent to the other side with the camera state */
             static volatile String myAvatar = "";
             static void fetchMyAvatar(final String accessToken, final String me) {
-              myAvatar = "";
+              /* the last known photo URL is kept on the phone, so a slow or failed request does not leave our photo out */
+              String cached = "";
+              try { if (NativeSignal.appCtx != null) cached = NativeSignal.appCtx.getSharedPreferences("circle_native", 0).getString("myAvatarUrl", ""); } catch (Exception e) { }
+              final String cachedAv = cached == null ? "" : cached;
+              myAvatar = cachedAv;
+              if (!cachedAv.isEmpty()) NativeCallActivity.loadPhoto(cachedAv, true);
               new Thread(() -> {
                 try {
                   Request req = new Request.Builder()
@@ -762,7 +769,8 @@ jobs:
                     String u = a.getJSONObject(0).optString("avatar_url", "");
                     if (u.isEmpty()) return;
                     myAvatar = u;
-                    NativeCallActivity.loadPhoto(u, true);
+                    try { if (NativeSignal.appCtx != null) NativeSignal.appCtx.getSharedPreferences("circle_native", 0).edit().putString("myAvatarUrl", u).apply(); } catch (Exception e) { }
+                    if (!u.equals(cachedAv)) NativeCallActivity.loadPhoto(u, true);
                     /* our photo may load after the call connected: send it to the other side now */
                     try { if (callId != null) NativeCallActivity.sendCamNow(); } catch (Exception e) { }
                   }
@@ -841,6 +849,13 @@ jobs:
                 public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
               });
             }
+            /* diagnostic: the speaker state at each step of a call */
+            static void diagRoute(String tag) {
+              try {
+                AudioManager am = (AudioManager) NativeSignal.appCtx.getSystemService(Context.AUDIO_SERVICE);
+                NativeSignal.sigToast(tag + " spk=" + am.isSpeakerphoneOn() + " mode=" + am.getMode());
+              } catch (Exception e) { }
+            }
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -882,11 +897,12 @@ jobs:
                                                           final String me, final String accessToken, final boolean video) {
               if (accessToken == null) return;
               NativeSignal.appCtx = ctx.getApplicationContext();
-              callId = cid; peerId = peer; myId = me; token = accessToken;
+              callId = cid; peerId = peer; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               outAccepted = false; outAnswered = false; pendingOffer = null;
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
+              diagRoute("start");
               startRingback();
               /* the call notification from the start, so a dialing call can be found from the top bar and recents */
               try {
@@ -912,7 +928,7 @@ jobs:
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
-                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName)); } catch (Exception e) { }
+                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
               }).start();
@@ -992,7 +1008,7 @@ jobs:
             static volatile String peerName = "", myName = "";
             static volatile boolean localCamOff = false, remoteCamOff = false;
             /* the speaker choice the user wants; re-applied once the call is connected, because WebRTC resets the route when its audio starts */
-            static volatile boolean spkWanted = true;
+            static volatile boolean spkWanted = false; /* audio calls start on the earpiece unless the user turns the speaker on */
             static void applySpeaker() {
               try { if (NativeSignal.appCtx != null) NativeCall.setSpeaker(NativeSignal.appCtx, spkWanted); } catch (Exception e) { }
             }
@@ -1275,7 +1291,10 @@ jobs:
               /* once connected, keep the timer: ignore earlier labels and "Connecting" */
               if (connectedAt > 0 && !t.equals("Connected")) return;
               if (t.equals("Connecting")) return;
-              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); startCallService(); applySpeaker(); sendCamNow(); try { CallHelper.CallRingService.stop(NativeSignal.appCtx); } catch (Exception e) { } FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
+              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); spkWanted = !audioOnly; startCallService(); applySpeaker();
+                  /* WebRTC starts its audio a moment later and resets the route to the speaker: re-apply the user's choice after that */
+                  for (long d : new long[]{1200L, 2500L, 4000L}) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(NativeCallActivity::applySpeaker, d);
+                  sendCamNow(); try { CallHelper.CallRingService.stop(NativeSignal.appCtx); } catch (Exception e) { } FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
               final String shown = caption(t);
               final android.widget.TextView v = statusView;
               last = t;
@@ -2307,33 +2326,9 @@ jobs:
 
                 @JavascriptInterface
                 public void setSpeaker(final boolean on) {
-                  runOnUiThread(() -> {
-                    try {
-                      android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                      am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
-                      if (android.os.Build.VERSION.SDK_INT >= 31) {
-                        /* Android 12+: pick the output explicitly (loudspeaker, or headset / bluetooth / earpiece) */
-                        android.media.AudioDeviceInfo pick = null, ear = null;
-                        for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
-                          int t = d.getType();
-                          if (on) {
-                            if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
-                          } else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
-                              || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-                              || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
-                              || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                            pick = d;
-                          } else if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-                            ear = d;
-                          }
-                        }
-                        if (!on && pick == null) pick = ear;
-                        if (pick != null) am.setCommunicationDevice(pick); else am.clearCommunicationDevice();
-                      } else {
-                        am.setSpeakerphoneOn(on);
-                      }
-                    } catch (Exception e) {}
-                  });
+                  /* one routing owner: the same NativeCall.audioMode the native call screen uses (MODE_IN_CALL + speakerphone flag) */
+                  NativeCallActivity.spkWanted = on;
+                  runOnUiThread(() -> { try { NativeCall.setSpeaker(getApplicationContext(), on); } catch (Exception e) {} });
                 }
 
                 /* the phone's own ringtone + vibration while the app is open (same as when the app is closed) */
