@@ -626,7 +626,6 @@ jobs:
               NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
-              diagRoute("start");
               new Thread(() -> {
                 loadIce(accessToken);
                 factory(ctx);
@@ -660,7 +659,6 @@ jobs:
                   }
                   /* the other side's voice is quiet on the earpiece: boost the remote audio gain (0..10, 1 = normal); reflection, so a build never fails if this SDK lacks it */
                   if ("audio".equals(tr.kind())) {
-                    NativeCall.diagRoute("audio-in");
                     try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { }
                   }
                 }
@@ -843,13 +841,6 @@ jobs:
                 public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
               });
             }
-            /* diagnostic: the speaker state at each step of a call */
-            static void diagRoute(String tag) {
-              try {
-                AudioManager am = (AudioManager) NativeSignal.appCtx.getSystemService(Context.AUDIO_SERVICE);
-                NativeSignal.sigToast(tag + " spk=" + am.isSpeakerphoneOn() + " mode=" + am.getMode());
-              } catch (Exception e) { }
-            }
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -896,7 +887,6 @@ jobs:
               outAccepted = false; outAnswered = false; pendingOffer = null;
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
-              diagRoute("start");
               startRingback();
               /* the call notification from the start, so a dialing call can be found from the top bar and recents */
               try {
@@ -1285,10 +1275,7 @@ jobs:
               /* once connected, keep the timer: ignore earlier labels and "Connecting" */
               if (connectedAt > 0 && !t.equals("Connected")) return;
               if (t.equals("Connecting")) return;
-              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); startCallService(); applySpeaker();
-                  /* WebRTC starts its audio a moment later and resets the route to the speaker: re-apply the user's choice after that */
-                  for (long d : new long[]{1200L, 2500L, 4000L}) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(NativeCallActivity::applySpeaker, d);
-                  sendCamNow(); try { CallHelper.CallRingService.stop(NativeSignal.appCtx); } catch (Exception e) { } FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
+              if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); startCallService(); applySpeaker(); sendCamNow(); try { CallHelper.CallRingService.stop(NativeSignal.appCtx); } catch (Exception e) { } FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
               final String shown = caption(t);
               final android.widget.TextView v = statusView;
               last = t;
