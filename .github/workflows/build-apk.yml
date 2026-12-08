@@ -844,9 +844,24 @@ jobs:
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-              /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
-              am.setMode(AudioManager.MODE_IN_CALL);
-              am.setSpeakerphoneOn(speaker);
+              /* MODE_IN_COMMUNICATION is the mode for app (VoIP) calls; MODE_IN_CALL is reserved for the phone's own calls */
+              am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+              boolean routed = false;
+              if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try {
+                  int want = speaker ? android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                  android.media.AudioDeviceInfo pick = null, headset = null;
+                  for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    int t = d.getType();
+                    if (t == want) pick = d;
+                    if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) headset = d;
+                  }
+                  if (!speaker && headset != null) pick = headset;
+                  if (pick != null) routed = am.setCommunicationDevice(pick);
+                } catch (Exception e) { }
+              }
+              if (!routed) am.setSpeakerphoneOn(speaker);
               /* the call volume is left as the phone's own volume setting (the volume buttons / slider) */
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
@@ -1564,6 +1579,7 @@ jobs:
               aliveH = new android.os.Handler(android.os.Looper.getMainLooper());
               aliveR = new Runnable() { public void run() {
                 if (NativeCall.callId == null) { finish(); return; }
+                try { NativeCall.setSpeaker(getApplicationContext(), NativeCallActivity.spkWanted); } catch (Exception e) { }
                 aliveH.postDelayed(aliveR, 1000L);
               } };
               aliveH.postDelayed(aliveR, 2000L);
