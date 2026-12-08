@@ -489,6 +489,11 @@ jobs:
             String id = inner.optString("callId", "");
             String from = inner.optString("from", "");
             if (id.isEmpty() || from.isEmpty() || appCtx == null) return;
+            /* our own ring echoed back to us (we joined the friend's channel to send): never ring ourselves */
+            if (from.equals(NativeSignal.userId)) return;
+            /* we also hear the calls sent to friends whose channel we joined earlier: only a ring addressed to us rings us */
+            String to = inner.optString("to", "");
+            if (!to.isEmpty() && NativeSignal.userId != null && !to.equals(NativeSignal.userId)) return;
             /* already in a call: a second caller is told "busy" (decline) and this call's state stays untouched */
             if (NativeCall.callId != null && !id.equals(NativeCall.callId)) {
               try { sendTo(from, new org.json.JSONObject().put("type", "decline").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
@@ -928,7 +933,7 @@ jobs:
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
-                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
+                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
               }).start();
