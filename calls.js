@@ -158,14 +158,11 @@ async function startCall(kind){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
     callStarting = false;
     let okN = false;
-    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (((window.profCache || {})[peer] || {}).name || ""), (me.name || "")); } catch (e) { okN = false; }
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
-      return;    /* native call started: the web call is not used in the APK */
+      return;
     }
-    /* native call did not start: no web fallback in the APK */
-    soon("Login again to call");
-    return;
   }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
@@ -227,7 +224,7 @@ async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
     /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
-    try { if (window.CircleNative) return; /* in the APK the native ring screen is the only incoming UI */ } catch (e) {}
+    try { if (window.CircleNative && window.CircleNative.isNativeHandling) return; } catch (e) {}
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
@@ -326,7 +323,20 @@ function makePc(){
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
   const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting…"); };
-  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt(); };
+  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt();
+    /* TEMP diagnostic (this phone only): ICE state with seconds since start, then the path used (host / srflx / relay) */
+    try {
+      if (call === c && c.state === "connecting") { const t0 = c.iceT0 || (c.iceT0 = Date.now()); setSt("ICE " + pc.iceConnectionState + " " + Math.round((Date.now() - t0) / 1000) + "s"); }
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        pc.getStats().then(rep => {
+          let pair = null, loc = null;
+          rep.forEach(r => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r; });
+          if (pair) rep.forEach(r => { if (r.id === pair.localCandidateId) loc = r; });
+          if (loc && call === c) setSt("Path: " + (loc.candidateType || "?") + " / " + (loc.protocol || "?"));
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  };
   pc.onicegatheringstatechange = dbgSt;
   c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
   pc.ontrack = e => {
