@@ -221,6 +221,7 @@
     if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
     if (typeof call !== "undefined" && call) return;             /* the ring signal already built it */
     seenCalls.add(pid);
+    try { touchRecent(info.callerId); } catch (e) {} /* their chat moves to the top of the list */
     let nm = info.name, av = info.avatar || "";
     if (!nm || nm === "Circle") {                                /* the push had no name: use the saved profile */
       const pc = (window.profCache || {})[info.callerId];
