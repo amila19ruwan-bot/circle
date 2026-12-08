@@ -120,7 +120,7 @@ function clStyle(){
 
 /* ---------- signalling ---------- */
 function callsInit(){
-  if (callCh || !me) return;
+  if (callCh || !me || window.CircleNative) return; /* the Android app uses only the native call engine */
   clStyle();
   ensureIce(); /* TURN credentials ready before any call */
   try {
@@ -158,12 +158,14 @@ async function startCall(kind){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
     callStarting = false;
     let okN = false;
-    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id); } catch (e) { okN = false; }
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || ""); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;
     }
   }
+  /* the Android app never falls back to the web call (the native call engine is the only one) */
+  if (window.CircleNative){ callStarting = false; return soon("Could not start the call"); }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
   c0.state = "starting";
