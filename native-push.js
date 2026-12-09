@@ -221,7 +221,6 @@
     if (!info.callerId || info.callId !== pid) return;           /* old push without caller data: the ring signal path below handles it */
     if (typeof call !== "undefined" && call) return;             /* the ring signal already built it */
     seenCalls.add(pid);
-    try { touchRecent(info.callerId); } catch (e) {} /* their chat moves to the top of the list */
     let nm = info.name, av = info.avatar || "";
     if (!nm || nm === "Circle") {                                /* the push had no name: use the saved profile */
       const pc = (window.profCache || {})[info.callerId];
@@ -452,8 +451,14 @@
     d.id = "upd-bar";
     d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
     d.innerHTML = '<span id="upd-txt" style="flex:1">A new version of Circle is available</span>' +
-      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>';
+      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
+      '<button id="upd-x" aria-label="Close" style="border:0;background:transparent;color:#fff;font:700 20px system-ui,sans-serif;padding:0 4px">×</button>';
     document.body.appendChild(d);
+    /* close: hides the banner and stays hidden for 6 hours */
+    document.getElementById("upd-x").onclick = () => {
+      try { localStorage.setItem("circle_upd_hide", String(Date.now() + 6 * 3600000)); } catch (e) {}
+      d.remove();
+    };
     document.getElementById("upd-go").onclick = () => {
       const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
       try {
@@ -472,6 +477,7 @@
     const N = window.CircleNative;
     if (!N || !N.getVersionCode || !N.openUrl) return;
     if (Date.now() - lastCheck < 3600000) return;
+    try { if (Date.now() < Number(localStorage.getItem("circle_upd_hide") || 0)) return; } catch (e) {}
     lastCheck = Date.now();
     try {
       const cur = Number(N.getVersionCode());
