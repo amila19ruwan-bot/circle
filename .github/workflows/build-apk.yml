@@ -667,6 +667,8 @@ jobs:
                   }
                   if ("audio".equals(tr.kind())) {
                     NativeCall.diagRoute("audio-in");
+                    /* other phones (not Samsung) have a quiet earpiece: boost the other side's voice there only */
+                    if (!android.os.Build.MANUFACTURER.toLowerCase().contains("samsung")) { try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { } }
                   }
                 }
               });
@@ -864,6 +866,8 @@ jobs:
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+              /* after a video call the phone can keep the speaker route: for an earpiece call, go back to a normal mode first, then start the call mode again */
+              if (!speaker) { am.setSpeakerphoneOn(false); am.setMode(AudioManager.MODE_NORMAL); }
               /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
               am.setMode(AudioManager.MODE_IN_CALL);
               am.setSpeakerphoneOn(speaker);
@@ -2961,6 +2965,8 @@ jobs:
             public static synchronized boolean isRinging() { return ringing; }
 
             public static synchronized void startRing(Context ctx) {
+              /* already ringing: keep the ringtone going (a repeated start used to cut it and begin it again) */
+              if (ringing) return;
               stopRing();
               ringing = true;
               ringAt = System.currentTimeMillis();
