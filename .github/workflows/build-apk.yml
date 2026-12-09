@@ -866,14 +866,26 @@ jobs:
             static void audioMode(Context ctx, boolean speaker) {
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-              /* after a video call the phone can keep the speaker route: for an earpiece call, go back to a normal mode first, then start the call mode again */
-              if (!speaker) {
-                if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
-                am.setSpeakerphoneOn(false); am.setMode(AudioManager.MODE_NORMAL);
+              /* MODE_IN_CALL is ignored for normal apps on new Android (the video showed mode=0 after it); MODE_IN_COMMUNICATION is the mode a VoIP app may set */
+              try { am.setMode(AudioManager.MODE_IN_COMMUNICATION); } catch (Exception e) { }
+              if (android.os.Build.VERSION.SDK_INT >= 31) {
+                /* Android 12+: setSpeakerphoneOn(false) does not undo a speaker device that an earlier call selected; choose the device explicitly */
+                try {
+                  if (speaker) {
+                    android.media.AudioDeviceInfo target = null;
+                    for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                      if (d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { target = d; break; }
+                    }
+                    if (target != null) am.setCommunicationDevice(target); else am.setSpeakerphoneOn(true);
+                  } else {
+                    /* no explicit device: the phone's default (earpiece, or a connected headset / bluetooth) */
+                    am.clearCommunicationDevice();
+                    am.setSpeakerphoneOn(false);
+                  }
+                } catch (Exception e) { try { am.setSpeakerphoneOn(speaker); } catch (Exception e2) { } }
+              } else {
+                am.setSpeakerphoneOn(speaker);
               }
-              /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
-              am.setMode(AudioManager.MODE_IN_CALL);
-              am.setSpeakerphoneOn(speaker);
               /* the call volume is left as the phone's own volume setting (the volume buttons / slider) */
             }
             static void setSpeaker(Context ctx, boolean speaker) { audioMode(ctx, speaker); }
