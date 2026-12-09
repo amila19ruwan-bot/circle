@@ -861,6 +861,11 @@ jobs:
               try {
                 AudioManager am = (AudioManager) NativeSignal.appCtx.getSystemService(Context.AUDIO_SERVICE);
                 NativeSignal.sigToast(tag + " spk=" + am.isSpeakerphoneOn() + " mode=" + am.getMode());
+                /* the route changes a moment after the call above: read it again so the first reading is not mistaken for the real state */
+                if (!tag.endsWith("+2s")) {
+                  final String t2 = tag + "+2s";
+                  new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { diagRoute(t2); } }, 2000L);
+                }
               } catch (Exception e) { }
             }
             static void audioMode(Context ctx, boolean speaker) {
@@ -878,9 +883,17 @@ jobs:
                     }
                     if (target != null) am.setCommunicationDevice(target); else am.setSpeakerphoneOn(true);
                   } else {
-                    /* no explicit device: the phone's default (earpiece, or a connected headset / bluetooth) */
-                    am.clearCommunicationDevice();
-                    am.setSpeakerphoneOn(false);
+                    /* headset / bluetooth if one is connected, otherwise the earpiece: chosen explicitly, because "no device" can stay on the old speaker route */
+                    android.media.AudioDeviceInfo pick = null, ear = null;
+                    for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                      int t = d.getType();
+                      if (t == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) ear = d;
+                      else if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                          || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                          || t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET || t == android.media.AudioDeviceInfo.TYPE_HEARING_AID) { if (pick == null) pick = d; }
+                    }
+                    if (pick == null) pick = ear;
+                    if (pick != null) am.setCommunicationDevice(pick); else { am.clearCommunicationDevice(); am.setSpeakerphoneOn(false); }
                   }
                 } catch (Exception e) { try { am.setSpeakerphoneOn(speaker); } catch (Exception e2) { } }
               } else {
