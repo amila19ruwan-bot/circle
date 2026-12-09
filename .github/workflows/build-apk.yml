@@ -663,10 +663,8 @@ jobs:
                     NativeCallActivity.attachRemote((VideoTrack) tr);
                     NativeCallActivity.status("Video received");
                   }
-                  /* the other side's voice is quiet on the earpiece: boost the remote audio gain (0..10, 1 = normal); reflection, so a build never fails if this SDK lacks it */
                   if ("audio".equals(tr.kind())) {
                     NativeCall.diagRoute("audio-in");
-                    try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { }
                   }
                 }
               });
@@ -874,8 +872,9 @@ jobs:
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
-              am.setSpeakerphoneOn(false);
+              /* back to the normal route first, then the speaker flag off: the next call starts on the earpiece */
               am.setMode(AudioManager.MODE_NORMAL);
+              am.setSpeakerphoneOn(false);
             }
             /* ---- outgoing call (we ring; when the other phone accepts we send the offer) ---- */
             static volatile boolean outAccepted, outAnswered;
@@ -2284,7 +2283,7 @@ jobs:
               /* bridge between the web page (native-push.js) and the app */
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
-                public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName) {
+                public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName, String peerAvatarUrl) {
                   NativeCallActivity.peerName = peerName == null ? "" : peerName;
                   NativeCallActivity.myName = myName == null ? "" : myName;
                   String tk = NativeSignal.token;
@@ -2300,6 +2299,8 @@ jobs:
                   if (NativeSignal.ws == null) NativeSignal.connect();
                   NativeCall.end();
                   NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, tk, video);
+                  /* show the friend's photo while it rings (set after the start, which clears the old photo) */
+                  if (peerAvatarUrl != null && peerAvatarUrl.startsWith("http")) { NativeCallActivity.peerAvatar = peerAvatarUrl; NativeCallActivity.loadPhoto(peerAvatarUrl, false); }
                   android.content.Intent oi = new android.content.Intent(MainActivity.this, NativeCallScreen.class);
                   oi.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
                   startActivity(oi);
@@ -2331,6 +2332,8 @@ jobs:
 
                 @JavascriptInterface
                 public void setSpeaker(final boolean on) {
+                  /* only while a native call is running: a late speaker message must not switch the next call's route */
+                  if (NativeCall.callId == null) return;
                   /* one routing owner: the same NativeCall.audioMode the native call screen uses (MODE_IN_CALL + speakerphone flag) */
                   NativeCallActivity.spkWanted = on;
                   runOnUiThread(() -> { try { NativeCall.setSpeaker(getApplicationContext(), on); } catch (Exception e) {} });
