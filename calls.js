@@ -158,7 +158,7 @@ async function startCall(kind){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
     callStarting = false;
     let okN = false;
-    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || ""); } catch (e) { okN = false; }
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || "", (window.profCache || {})[peer] && window.profCache[peer].avatar_url || ""); } catch (e) { okN = false; }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;
@@ -254,6 +254,7 @@ async function onSig(p){
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
     try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
+    try { if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     ensureIce();
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
@@ -1192,3 +1193,6 @@ document.addEventListener("click", e => {
 /* after a tap-swap, put the position on whichever box is the small one now */
 document.addEventListener("click", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
 window.addEventListener("resize", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
+
+/* a call came or went while the app was in the background: re-draw the list so that chat is at the top */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {} } });
