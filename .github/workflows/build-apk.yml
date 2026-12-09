@@ -2294,6 +2294,8 @@ jobs:
               launchDone = true;
               final WebView webView = getBridge().getWebView();
               NativeSignal.start(webView);
+              /* let Android autofill (Google Password Manager) fill the login form: email + password fields are marked in the page */
+              try { if (android.os.Build.VERSION.SDK_INT >= 26) { webView.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES); webView.getSettings().setSaveFormData(true); } } catch (Exception e) { }
               webView.setBackgroundColor(0xFF0D0D12);
 
               /* bridge between the web page (native-push.js) and the app */
