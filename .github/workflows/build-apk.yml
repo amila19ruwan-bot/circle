@@ -499,6 +499,8 @@ jobs:
               try { sendTo(from, new org.json.JSONObject().put("type", "decline").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
               return;
             }
+            /* set the call type now: the call screen reads it on open, and a leftover value from the last call made it start on the speaker */
+            NativeCallActivity.audioOnly = !"video".equals(inner.optString("kind", "audio"));
             CallHelper.lastRing = new String[]{id, from, inner.optString("name", ""), inner.optString("kind", "audio")};
             if (CallHelper.nativeSeen.contains(id) || CallHelper.isNativeHandling(id)) return;
             CallHelper.nativeSeen.add(id);
@@ -1409,13 +1411,25 @@ jobs:
               barView.setVisibility(View.VISIBLE);
               barView.animate().alpha(1f).translationY(0f).setDuration(200).start();
               setTopShown(true);
-              barH.postDelayed(hideBarR, 5000L);
+              barH.postDelayed(hideBarR, 10000L);
             }
 
             /* the activity sees every touch first, so a tap on the video or a button still brings the bar back */
             @Override
             public boolean dispatchTouchEvent(android.view.MotionEvent e) {
-              if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) showBarNow();
+              if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                boolean barShown = barView != null && barView.getVisibility() == View.VISIBLE && barView.getAlpha() > 0.5f;
+                int[] loc = new int[2];
+                if (barView != null) barView.getLocationOnScreen(loc);
+                boolean onBar = barView != null && e.getRawY() >= loc[1];
+                if (barShown && !onBar && NativeCallActivity.connectedAt != 0 && barH != null && hideBarR != null) {
+                  /* answered: a tap on the screen (not on the bar) hides the bar at once */
+                  barH.removeCallbacks(hideBarR);
+                  hideBarR.run();
+                } else {
+                  showBarNow();
+                }
+              }
               return super.dispatchTouchEvent(e);
             }
 
@@ -1538,10 +1552,12 @@ jobs:
               barH = new android.os.Handler(android.os.Looper.getMainLooper());
               hideBarR = new Runnable() { public void run() {
                 if (barView == null) return;
+                /* before the call is answered the bar stays on screen */
+                if (NativeCallActivity.connectedAt == 0) { barH.postDelayed(hideBarR, 10000L); return; }
                 barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
                 setTopShown(false);
               } };
-              barH.postDelayed(hideBarR, 5000L);
+              barH.postDelayed(hideBarR, 10000L);
               /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
               muteMarkV = new ImageView(this);
               muteMarkV.setImageResource(R.drawable.ic_mic_off);
@@ -1872,10 +1888,9 @@ jobs:
             View.OnTouchListener makeTouch(final View target) {
               final android.view.GestureDetector gd = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDown(android.view.MotionEvent e) { return true; }
-                @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) { if (target == smallView) pulseSelf(target); return true; }
+                @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) { if (target == smallView) { swapped = !swapped; layoutViews(); } return true; }
                 @Override public boolean onDoubleTap(android.view.MotionEvent e) {
-                  if (target == smallView) { swapped = !swapped; layoutViews(); }
-                  else { NativeCall.switchCam(); }
+                  if (target != smallView) { NativeCall.switchCam(); }
                   return true;
                 }
               });
@@ -1894,7 +1909,8 @@ jobs:
                       View pv = (View) v.getParent();
                       if (pv != null && pv.getWidth() > 0) {
                         nx = Math.max(-(pv.getWidth() - 60), Math.min(pv.getWidth(), nx));
-                        ny = Math.max(-(pv.getHeight() - 60), Math.min(pv.getHeight() - 60, ny));
+                        /* up/down: keep the whole box on screen, so it can always be grabbed again */
+                        ny = Math.max(-v.getTop(), Math.min(pv.getHeight() - v.getHeight() - v.getTop(), ny));
                       }
                       v.setTranslationX(nx);
                       v.setTranslationY(ny);
