@@ -1479,4 +1479,73 @@ function effStatus(p){
 function statusBlockMsg(p){
   const s = effStatus(p), why = p && p.status_reason ? " Reason: " + p.status_reason : "";
   if (s === "blocked") return "Your account has been blocked by an admin." + why;
-  if (s === "banned") return "Your account has
+  if (s === "banned") return "Your account has been permanently banned." + why;
+  if (s === "disabled") return "Your account has been disabled." + why;
+  if (s === "suspended") return "Your account is suspended until " + new Date(p.suspended_until).toLocaleString() + "." + why;
+  return null;
+}
+async function forceLogout(msg){
+  try { sessionStorage.setItem("circle_block_msg", msg); } catch (e) {}
+  try { await sb.auth.signOut(); } catch (e) {}
+  try { history.replaceState(null, ""); } catch (e) {}
+  location.reload();
+}
+async function checkStatus(){
+  if (!me) return;
+  const { data, error } = await sb.from("profiles").select("status,suspended_until,status_reason").eq("id", me.id).maybeSingle();
+  if (error || !data) return;
+  me.status = data.status; me.suspended_until = data.suspended_until; me.status_reason = data.status_reason;
+  const m = statusBlockMsg(me);
+  if (m) forceLogout(m);
+}
+function canAct(){
+  if (me && effStatus(me) === "restricted"){ alert("Your account is restricted by an admin. You can browse, but you cannot post, comment or send messages." + (me.status_reason ? "\nReason: " + me.status_reason : "")); return false; }
+  return true;
+}
+let noticeOpen = false;
+async function checkNotices(){
+  if (!me || noticeOpen) return;
+  const { data, error } = await sb.from("admin_notices").select("id,kind,message,created_at").eq("user_id", me.id).eq("read", false).order("created_at").limit(1);
+  if (error || !data || !data.length) return;
+  const n = data[0]; noticeOpen = true;
+  const d = document.createElement("div"); d.className = "sheet"; d.id = "notice-box"; d.style.alignItems = "center"; d.style.justifyContent = "center";
+  const title = n.kind === "warning" ? "⚠️ Warning from admin" : n.kind === "status" ? "🔔 Account update" : "📢 Message from admin";
+  d.innerHTML = `<div class="sheet-in" style="border-radius:26px;max-width:420px;margin:0 16px"><b style="font-size:19px">${title}</b><div style="white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.45">${esc(n.message)}</div><small style="color:var(--mute)">${esc(new Date(n.created_at).toLocaleString())}</small><button id="notice-ok" style="text-align:center;background:linear-gradient(135deg,#1F5CF0,#7C4DFF);color:#fff">OK</button></div>`;
+  document.body.appendChild(d);
+  $("notice-ok").onclick = async () => {
+    await sb.from("admin_notices").update({ read: true }).eq("id", n.id);
+    d.remove(); noticeOpen = false; setTimeout(checkNotices, 300);
+  };
+}
+
+/* login form: fill in the saved email and the "Remember me" tick */
+try {
+  const se = localStorage.getItem("circle_email"), sr = localStorage.getItem(REM_KEY);
+  if (se && $("a-email") && !$("a-email").value) $("a-email").value = se;
+  if ($("a-rem")) $("a-rem").checked = sr !== "0";
+} catch (e) {}
+
+/* ---------- network banner: "Offline" while there is no internet, "Back online" when it returns ---------- */
+(function netBanner(){
+  let bar = null, hideT = null;
+  function show(text, color){
+    if (!bar){
+      bar = document.createElement("div");
+      bar.setAttribute("role", "status");
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;padding:8px 14px;text-align:center;font:600 14px/1.3 system-ui,sans-serif;color:#fff;transition:transform .3s;transform:translateY(-100%)";
+      document.body.appendChild(bar);
+    }
+    clearTimeout(hideT);
+    bar.textContent = text;
+    bar.style.background = color;
+    requestAnimationFrame(() => { bar.style.transform = "translateY(0)"; });
+  }
+  function hide(){ if (bar) bar.style.transform = "translateY(-100%)"; }
+  window.addEventListener("offline", () => show("You are offline. Showing saved content.", "#b45309"));
+  window.addEventListener("online", () => {
+    show("Back online", "#15803d");
+    hideT = setTimeout(hide, 2000);
+    if (typeof me !== "undefined" && me && tab === "home" && typeof loadFeed === "function") loadFeed().catch(() => {});
+  });
+  if (!navigator.onLine) show("You are offline. Showing saved content.", "#b45309");
+})();
