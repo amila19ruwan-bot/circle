@@ -5,7 +5,8 @@ const REM_KEY = "circle_remember";
 /* "Remember me" ticked = stay logged in on this phone; unticked = log out when the app is closed */
 const authStore = {
   getItem: k => { try { return localStorage.getItem(k) ?? sessionStorage.getItem(k); } catch (e) { return null; } },
-  setItem: (k, v) => { try { (localStorage.getItem(REM_KEY) === "0" ? sessionStorage : localStorage).setItem(k, v); } catch (e) {} },
+  /* the login always stays on the phone (no auto log-out when the app closes or updates) */
+  setItem: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
   removeItem: k => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) {} }
 };
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
