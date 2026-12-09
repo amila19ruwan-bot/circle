@@ -867,7 +867,10 @@ jobs:
               if (ctx == null) return;
               AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
               /* after a video call the phone can keep the speaker route: for an earpiece call, go back to a normal mode first, then start the call mode again */
-              if (!speaker) { am.setSpeakerphoneOn(false); am.setMode(AudioManager.MODE_NORMAL); }
+              if (!speaker) {
+                if (android.os.Build.VERSION.SDK_INT >= 31) { try { am.clearCommunicationDevice(); } catch (Exception e) { } }
+                am.setSpeakerphoneOn(false); am.setMode(AudioManager.MODE_NORMAL);
+              }
               /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
               am.setMode(AudioManager.MODE_IN_CALL);
               am.setSpeakerphoneOn(speaker);
@@ -1020,7 +1023,7 @@ jobs:
             /* the speaker choice the user wants; re-applied once the call is connected, because WebRTC resets the route when its audio starts */
             static volatile boolean spkWanted = false; /* audio calls start on the earpiece unless the user turns the speaker on */
             static void applySpeaker() {
-              try { if (NativeSignal.appCtx != null) NativeCall.setSpeaker(NativeSignal.appCtx, spkWanted); } catch (Exception e) { }
+              try { if (NativeSignal.appCtx != null && NativeCall.callId != null) NativeCall.setSpeaker(NativeSignal.appCtx, spkWanted); } catch (Exception e) { }
             }
             /* audio-only call: no camera on either side, the peer's name avatar is shown instead */
             static volatile boolean audioOnly = false;
@@ -1303,7 +1306,7 @@ jobs:
               if (t.equals("Connecting")) return;
               if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); spkWanted = !audioOnly; startCallService(); applySpeaker();
                   /* WebRTC starts its audio a moment later and resets the route to the speaker: re-apply the user's choice after that */
-                  for (long d : new long[]{1200L, 2500L, 4000L}) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(NativeCallActivity::applySpeaker, d);
+                  for (long d : new long[]{1200L, 2500L, 4000L}) FloatingCall.fh.postDelayed(NativeCallActivity::applySpeaker, d);
                   sendCamNow(); try { CallHelper.CallRingService.stop(NativeSignal.appCtx); } catch (Exception e) { } FloatingCall.fh.postDelayed(new Runnable() { public void run() { applySpeaker(); } }, 1500L); }
               final String shown = caption(t);
               final android.widget.TextView v = statusView;
@@ -1337,6 +1340,8 @@ jobs:
             static void closeScreen() {
               /* forget the old call's state so the next call starts clean (no stale "connected" layout) */
               connectedAt = 0;
+              spkWanted = false;
+              try { FloatingCall.fh.removeCallbacksAndMessages(null); } catch (Exception e) { }
               remoteTrack = null; localTrack = null;
               remoteCamOff = false; localCamOff = false; audioOnly = false;
               FloatingCall.fh.post(new Runnable() { public void run() { FloatingCall.hide(); } });
