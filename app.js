@@ -24,6 +24,20 @@ function offlineSession(){
 function recentMap(){ try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "{}") || {}; } catch (e) { return {}; } }
 function touchRecent(id){ try { const r = recentMap(); r[id] = Date.now(); localStorage.setItem(RECENT_KEY, JSON.stringify(r)); } catch (e) {} }
 const BUCKET = "post-images";
+/* photos, voice notes and videos go to Cloudflare R2 (through the r2-upload function).
+   If R2 is not set up yet, the file goes to Supabase storage as before, so uploads never break. */
+async function uploadMedia(bucket, path, blob, contentType){
+  try {
+    const { data, error } = await sb.functions.invoke("r2-upload", { body: { key: path, contentType } });
+    if (!error && data && data.uploadUrl){
+      const r = await fetch(data.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: blob });
+      if (r.ok) return data.publicUrl;
+    }
+  } catch (e) { /* fall back below */ }
+  const { error: ue } = await sb.storage.from(bucket).upload(path, blob, { contentType, cacheControl: "31536000" });
+  if (ue) throw ue;
+  return sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+}
 
 let me = null, tab = "home", signup = false;
 const TABS = ["home","friends","reels","market","me"];
@@ -565,9 +579,8 @@ async function addPost(){
   if (pickedFile){
     const blob = await shrink(pickedFile);
     const path = `${me.id}/${Date.now()}.jpg`;
-    const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-    if (ue){ btn.disabled = false; return alert("Photo upload failed: " + ue.message); }
-    image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+    catch (ue){ btn.disabled = false; return alert("Photo upload failed: " + ue.message); }
   }
   const { error } = await sb.from("posts").insert({ user_id: me.id, body, image_url });
   if (error){ btn.disabled = false; return alert(error.message); }
@@ -786,9 +799,9 @@ async function setImage(input, kind){
   const msg = $("av-msg"); msg.textContent = "Uploading…";
   const blob = kind === "avatar" ? await cropTo(f, 480, 480) : await cropTo(f, 1280, 540);
   const path = `${me.id}/${kind}-${Date.now()}.jpg`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-  if (ue){ msg.textContent = "Upload failed: " + ue.message; return; }
-  const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let url;
+  try { url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+  catch (ue){ msg.textContent = "Upload failed: " + ue.message; return; }
   const col = kind === "avatar" ? "avatar_url" : "cover_url", old = me[col];
   const { data, error } = await sb.from("profiles").update({ [col]: url }).eq("id", me.id).select("*").single();
   if (error){
@@ -1249,9 +1262,9 @@ async function sendChatPhoto(input){
   chatPending.push(tmp); if (el){ el.value = ""; el.style.height = "46px"; } drawChat(true);
   const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); drawChat(true); alert(msg); };
   const blob = await shrink(f), path = `${me.id}/chat-${Date.now()}.jpg`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-  if (ue) return fail("Photo upload failed: " + ue.message);
-  const image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let image_url;
+  try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+  catch (ue) { return fail("Photo upload failed: " + ue.message); }
   const { data, error } = await sb.from("messages").insert({ sender: me.id, receiver: chatId, body: cap, image_url }).select("*").single();
   chatPending = chatPending.filter(m => m !== tmp);
   if (error) return fail(msgErr(error.message));
@@ -1318,9 +1331,9 @@ async function uploadVoice(v){
   if (here()){ chatPending.push(tmp); drawChat(true); }
   const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); if (here()) drawChat(true); alert(msg); };
   const path = `${me.id}/voice-${Date.now()}.${ext}`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: v.mime.split(";")[0] });
-  if (ue) return fail("Voice upload failed: " + ue.message);
-  const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let url;
+  try { url = await uploadMedia(BUCKET, path, blob, v.mime.split(";")[0]); }
+  catch (ue) { return fail("Voice upload failed: " + ue.message); }
   const { data, error } = await sb.from("messages").insert({ sender: me.id, receiver: to, body: label, image_url: url }).select("*").single();
   chatPending = chatPending.filter(m => m !== tmp);
   if (error) return fail(msgErr(error.message));
@@ -1353,9 +1366,8 @@ async function submitCompose(){
   let image_url = null;
   if (composeFile){
     const blob = await shrink(composeFile), path = `${me.id}/${Date.now()}.jpg`;
-    const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-    if (ue){ btn.disabled = false; btn.textContent = "Post"; return alert("Photo upload failed: " + ue.message); }
-    image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+    catch (ue){ btn.disabled = false; btn.textContent = "Post"; return alert("Photo upload failed: " + ue.message); }
   }
   const { error } = await sb.from("posts").insert({ user_id: me.id, body, image_url });
   if (error){ btn.disabled = false; btn.textContent = "Post"; return alert(error.message); }
