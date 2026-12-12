@@ -190,22 +190,6 @@ function avatarHtml(name, url){
 }
 
 /* ---------- users ---------- */
-function usersHtml(list){
-  if (!list.length) return `<div class="empty">No users found.</div>`;
-  return list.map(p => `
-    <div class="card user-card" onclick="openUser('${esc(p.id)}')">
-      <div class="row">
-        ${avatarHtml(p.name, p.avatar_url)}
-        <div class="grow">
-          <div class="name">${esc(p.name || "(no name)")}</div>
-          <div class="meta">Last seen: ${p.last_seen ? esc(when(p.last_seen)) : "never"}</div>
-          <div class="meta">ID: ${esc(p.id)}</div>
-        </div>
-        <span class="chev">›</span>
-      </div>
-      ${p.bio ? `<div class="body">${esc(p.bio)}</div>` : ""}
-    </div>`).join("");
-}
 async function loadUsers(){
   setBody(`
     <button class="btn ghost" onclick="showHome()">‹ Home</button>
