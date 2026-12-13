@@ -2412,6 +2412,14 @@ jobs:
                         @Override public void onReceive(android.content.Context ctx, android.content.Intent i) {
                           if (i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return;
                           try { ctx.unregisterReceiver(this); } catch (Exception e) {}
+                          boolean okDl = false;
+                          try (android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+                            if (c != null && c.moveToFirst()) okDl = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) == android.app.DownloadManager.STATUS_SUCCESSFUL;
+                          } catch (Exception e) {}
+                          if (!okDl || !apk.exists() || apk.length() < 1000000) {
+                            android.widget.Toast.makeText(ctx, "Update download failed. Check your internet and tap Update again.", android.widget.Toast.LENGTH_LONG).show();
+                            return;
+                          }
                           try {
                             android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, getPackageName() + ".fileprovider", apk);
                             android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_VIEW);
