@@ -457,9 +457,9 @@ async function submitReel(){
   btn.textContent = "Uploading… please wait";
   const ext = type === "video/webm" ? "webm" : type === "video/quicktime" ? "mov" : "mp4";
   const path = `${me.id}/${Date.now()}.${ext}`;
-  const { error: ue } = await sb.storage.from(REEL_BUCKET).upload(path, blob, { contentType: type, cacheControl: "31536000" });
-  if (ue){ reset(); return alert("Upload failed: " + ue.message); }
-  const video_url = sb.storage.from(REEL_BUCKET).getPublicUrl(path).data.publicUrl;
+  let video_url;
+  try { video_url = await uploadMedia(REEL_BUCKET, path, blob, type); }
+  catch (ue){ reset(); return alert("Upload failed: " + ue.message); }
   const caption = ($("rn-cap") ? $("rn-cap").value : "").trim() || null;
   let thumb_url = null, tpath = null;
   if (reelThumbT !== null && !reelNoThumb && reelUrl){
@@ -468,8 +468,8 @@ async function submitReel(){
       const tb = await grabReelFrame(reelUrl, reelThumbT);
       if (tb && tb.size){
         tpath = `${me.id}/${Date.now()}-cover.jpg`;
-        const { error: te } = await sb.storage.from(REEL_BUCKET).upload(tpath, tb, { contentType: "image/jpeg", cacheControl: "31536000" });
-        if (te) tpath = null; else thumb_url = sb.storage.from(REEL_BUCKET).getPublicUrl(tpath).data.publicUrl;
+        try { thumb_url = await uploadMedia(REEL_BUCKET, tpath, tb, "image/jpeg"); }
+        catch (te) { tpath = null; }
       }
     } catch (e) { tpath = null; }
   }
