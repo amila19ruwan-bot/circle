@@ -169,6 +169,20 @@ async function saveNewPass(){
   history.replaceState(null, "", location.pathname);
   location.reload();
 }
+async function deleteAccount(){
+  if (!confirm("Delete your account? Your profile, posts, photos, videos, messages, friends and comments will be permanently deleted. This cannot be undone.")) return;
+  const typed = prompt('Type DELETE to confirm');
+  if (typed !== "DELETE") return;
+  $("main").innerHTML = `<div class="empty">Deleting your account…</div>`;
+  try {
+    const { data, error } = await sb.functions.invoke("delete-account", { body: {} });
+    if (error || !data || !data.ok) { alert("Could not delete the account: " + ((error && error.message) || (data && data.error) || "unknown error")); return location.reload(); }
+  } catch (e) { alert("Could not delete the account. Check your internet and try again."); return location.reload(); }
+  try { sessionStorage.removeItem("circle_view"); localStorage.removeItem("circle_me"); } catch (e) {}
+  try { await sb.auth.signOut(); } catch (e) {}
+  alert("Your account has been deleted.");
+  location.reload();
+}
 async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
 
 /* ---------- boot ---------- */
@@ -740,7 +754,7 @@ async function renderProfile(id){
     h += `<div class="card"><div class="ctitle">Friends <small>${fcount} total</small></div><div class="fgrid">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div><div class="btns"><button class="btn soft" style="width:100%" onclick="go('friends')">See all friends</button></div></div>`;
   }
   h += `<div class="seg"><button id="sg-posts" class="on" onclick="setPfTab('posts')">${ic("grid")}Posts</button><button id="sg-photos" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button></div><div id="feed"><div class="empty">Loading…</div></div>`;
-  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button></div>`;
+  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button><button class="btn alt" style="width:100%;margin-top:8px;color:#c0392b" onclick="deleteAccount()">Delete account</button></div>`;
   $("main").innerHTML = h;
   if (mine) updateHeader();
   loadFeed(id);
