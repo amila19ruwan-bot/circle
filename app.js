@@ -24,6 +24,20 @@ function offlineSession(){
 function recentMap(){ try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "{}") || {}; } catch (e) { return {}; } }
 function touchRecent(id){ try { const r = recentMap(); r[id] = Date.now(); localStorage.setItem(RECENT_KEY, JSON.stringify(r)); } catch (e) {} }
 const BUCKET = "post-images";
+/* photos, voice notes and videos go to Cloudflare R2 (through the r2-upload function).
+   If R2 is not set up yet, the file goes to Supabase storage as before, so uploads never break. */
+async function uploadMedia(bucket, path, blob, contentType){
+  try {
+    const { data, error } = await sb.functions.invoke("r2-upload", { body: { key: path, contentType } });
+    if (!error && data && data.uploadUrl){
+      const r = await fetch(data.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: blob });
+      if (r.ok) return data.publicUrl;
+    }
+  } catch (e) { /* fall back below */ }
+  const { error: ue } = await sb.storage.from(bucket).upload(path, blob, { contentType, cacheControl: "31536000" });
+  if (ue) throw ue;
+  return sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+}
 
 let me = null, tab = "home", signup = false;
 const TABS = ["home","friends","reels","market","me"];
@@ -153,6 +167,20 @@ async function saveNewPass(){
   const { error } = await sb.auth.updateUser({ password });
   if (error) { $("rmsg").textContent = error.message; return; }
   history.replaceState(null, "", location.pathname);
+  location.reload();
+}
+async function deleteAccount(){
+  if (!confirm("Delete your account? Your profile, posts, photos, videos, messages, friends and comments will be permanently deleted. This cannot be undone.")) return;
+  const typed = prompt('Type DELETE to confirm');
+  if (typed !== "DELETE") return;
+  $("main").innerHTML = `<div class="empty">Deleting your account…</div>`;
+  try {
+    const { data, error } = await sb.functions.invoke("delete-account", { body: {} });
+    if (error || !data || !data.ok) { alert("Could not delete the account: " + ((error && error.message) || (data && data.error) || "unknown error")); return location.reload(); }
+  } catch (e) { alert("Could not delete the account. Check your internet and try again."); return location.reload(); }
+  try { sessionStorage.removeItem("circle_view"); localStorage.removeItem("circle_me"); } catch (e) {}
+  try { await sb.auth.signOut(); } catch (e) {}
+  alert("Your account has been deleted.");
   location.reload();
 }
 async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
@@ -565,9 +593,8 @@ async function addPost(){
   if (pickedFile){
     const blob = await shrink(pickedFile);
     const path = `${me.id}/${Date.now()}.jpg`;
-    const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-    if (ue){ btn.disabled = false; return alert("Photo upload failed: " + ue.message); }
-    image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+    catch (ue){ btn.disabled = false; return alert("Photo upload failed: " + ue.message); }
   }
   const { error } = await sb.from("posts").insert({ user_id: me.id, body, image_url });
   if (error){ btn.disabled = false; return alert(error.message); }
@@ -727,7 +754,7 @@ async function renderProfile(id){
     h += `<div class="card"><div class="ctitle">Friends <small>${fcount} total</small></div><div class="fgrid">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div><div class="btns"><button class="btn soft" style="width:100%" onclick="go('friends')">See all friends</button></div></div>`;
   }
   h += `<div class="seg"><button id="sg-posts" class="on" onclick="setPfTab('posts')">${ic("grid")}Posts</button><button id="sg-photos" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button></div><div id="feed"><div class="empty">Loading…</div></div>`;
-  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button></div>`;
+  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button><button class="btn alt" style="width:100%;margin-top:8px;color:#c0392b" onclick="deleteAccount()">Delete account</button></div>`;
   $("main").innerHTML = h;
   if (mine) updateHeader();
   loadFeed(id);
@@ -786,9 +813,9 @@ async function setImage(input, kind){
   const msg = $("av-msg"); msg.textContent = "Uploading…";
   const blob = kind === "avatar" ? await cropTo(f, 480, 480) : await cropTo(f, 1280, 540);
   const path = `${me.id}/${kind}-${Date.now()}.jpg`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-  if (ue){ msg.textContent = "Upload failed: " + ue.message; return; }
-  const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let url;
+  try { url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+  catch (ue){ msg.textContent = "Upload failed: " + ue.message; return; }
   const col = kind === "avatar" ? "avatar_url" : "cover_url", old = me[col];
   const { data, error } = await sb.from("profiles").update({ [col]: url }).eq("id", me.id).select("*").single();
   if (error){
@@ -1249,9 +1276,9 @@ async function sendChatPhoto(input){
   chatPending.push(tmp); if (el){ el.value = ""; el.style.height = "46px"; } drawChat(true);
   const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); drawChat(true); alert(msg); };
   const blob = await shrink(f), path = `${me.id}/chat-${Date.now()}.jpg`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-  if (ue) return fail("Photo upload failed: " + ue.message);
-  const image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let image_url;
+  try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+  catch (ue) { return fail("Photo upload failed: " + ue.message); }
   const { data, error } = await sb.from("messages").insert({ sender: me.id, receiver: chatId, body: cap, image_url }).select("*").single();
   chatPending = chatPending.filter(m => m !== tmp);
   if (error) return fail(msgErr(error.message));
@@ -1318,9 +1345,9 @@ async function uploadVoice(v){
   if (here()){ chatPending.push(tmp); drawChat(true); }
   const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); if (here()) drawChat(true); alert(msg); };
   const path = `${me.id}/voice-${Date.now()}.${ext}`;
-  const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: v.mime.split(";")[0] });
-  if (ue) return fail("Voice upload failed: " + ue.message);
-  const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  let url;
+  try { url = await uploadMedia(BUCKET, path, blob, v.mime.split(";")[0]); }
+  catch (ue) { return fail("Voice upload failed: " + ue.message); }
   const { data, error } = await sb.from("messages").insert({ sender: me.id, receiver: to, body: label, image_url: url }).select("*").single();
   chatPending = chatPending.filter(m => m !== tmp);
   if (error) return fail(msgErr(error.message));
@@ -1353,9 +1380,8 @@ async function submitCompose(){
   let image_url = null;
   if (composeFile){
     const blob = await shrink(composeFile), path = `${me.id}/${Date.now()}.jpg`;
-    const { error: ue } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-    if (ue){ btn.disabled = false; btn.textContent = "Post"; return alert("Photo upload failed: " + ue.message); }
-    image_url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
+    catch (ue){ btn.disabled = false; btn.textContent = "Post"; return alert("Photo upload failed: " + ue.message); }
   }
   const { error } = await sb.from("posts").insert({ user_id: me.id, body, image_url });
   if (error){ btn.disabled = false; btn.textContent = "Post"; return alert(error.message); }
@@ -1395,7 +1421,12 @@ async function doInstall(){
   if (session) boot(session.user); else { $("auth").classList.remove("hidden"); try { const m = sessionStorage.getItem("circle_block_msg"); if (m){ sessionStorage.removeItem("circle_block_msg"); say(m); } } catch (e) {} }
 })();
 setInterval(() => { if (me && !document.hidden){ refreshBell(); checkStatus(); checkNotices(); } }, 10000);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator){
+  const hadSW = !!navigator.serviceWorker.controller;
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadSW && !swReloaded){ swReloaded = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => { try { r.update(); } catch (e) {} }).catch(() => {});
+}
 
 
 /* ---------- web push: notifications even when the app is closed (v30) ---------- */

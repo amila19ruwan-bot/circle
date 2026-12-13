@@ -1,9 +1,9 @@
-const CACHE = "circle-v92";
+const CACHE = "circle-v93";
 const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 /* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
-  "style.css?v=22", "style-v34.css?v=54", "reels.css?v=28",
-  "app.js?v=63", "reels.js?v=31", "calls.js?v=90", "native-push.js?v=17"];
+  "style.css?v=23", "style-v34.css?v=54", "reels.css?v=28",
+  "app.js?v=66", "reels.js?v=32", "calls.js?v=91", "native-push.js?v=17"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(
     SHELL.map(u => fetch(u, { cache: "reload" }).then(r => r.ok && c.put(u, r)).catch(() => {}))
@@ -25,8 +25,9 @@ self.addEventListener("fetch", e => {
   const page = req.mode === "navigate" || (same && (u.pathname === "/" || u.pathname.endsWith("/index.html")));
   if (page) {
     /* the page itself: fresh from the network when it answers fast, otherwise the saved copy (so a slow network never blocks opening) */
-    const net = fetch(req).then(res => { if (res && res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return res; });
-    const wait = new Promise(r => setTimeout(() => r(null), 350));
+    /* network first so a new version shows at once; the saved copy only when the network fails or takes over 4 s */
+    const net = fetch(req, { cache: "no-store" }).then(res => { if (res && res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return res; });
+    const wait = new Promise(r => setTimeout(() => r(null), 4000));
     e.respondWith(Promise.race([net.catch(() => null), wait]).then(res => res || caches.match(req, { ignoreSearch: true }).then(hit => hit || net)));
     return;
   }

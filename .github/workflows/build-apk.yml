@@ -173,13 +173,13 @@ jobs:
             static final Handler h = new Handler(Looper.getMainLooper());
             static final OkHttpClient http = new OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build();
             static boolean started = false;
-            static WebSocket ws;
-            static WebView webRef;
+            static volatile WebSocket ws;
+            static volatile WebView webRef;
           static android.content.Context appCtx;
           static volatile boolean foreground = false;
             /* shows a small message on the app screen for a few seconds */
             static void toast(final String msg){ h.post(() -> { if (webRef != null) webRef.evaluateJavascript("(function(t){var d=document.createElement('div');d.textContent=t;d.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:9999;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;font:600 14px system-ui;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},3500);})(" + JSONObject.quote(msg) + ")", null); }); }
-            static String token, userId;
+            static volatile String token, userId;
             static int ref = 0;
 
             /* reads the saved login from the web page, then opens the realtime socket */
@@ -215,6 +215,10 @@ jobs:
                   .putString("refresh", s.getString("refresh_token"))
                   .putString("uid", s.getJSONObject("user").getString("id"))
                   .putLong("exp", s.optLong("expires_at", 0)).apply();
+                /* a refresh rotates the refresh token: the web page must get the same session, or its copy goes stale
+                   and Supabase signs the user out (reuse of an old refresh token) */
+                final WebView wv = webRef;
+                if (wv != null) h.post(() -> wv.evaluateJavascript("(function(){try{var k=Object.keys(localStorage).find(function(x){return /^sb-.*-auth-token$/.test(x);});if(k)localStorage.setItem(k," + JSONObject.quote(s.toString()) + ");}catch(e){}})()", null));
               } catch (Exception e) { Log.w(TAG, "save session: " + e); }
             }
 
@@ -404,18 +408,17 @@ jobs:
                 { JSONObject q0 = m.optJSONObject("payload"); if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && q0 != null && "ok".equals(q0.optString("status"))) ownJoined = true; }
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
                   { String tq = m.optString("topic"); if (rp != null && "error".equals(rp.optString("status")) && tq.startsWith("realtime:call-") && !tq.equals("realtime:call-" + userId)) { final String pr = tq.substring("realtime:call-".length()); joinedPeers.remove(pr); final java.util.List<JSONObject> lost = pendingSend.remove(pr); refreshNow(); if (lost != null) h.postDelayed(() -> { for (JSONObject x : lost) sendTo(pr, x); }, 2500); } }
-                  if (m.optString("topic").equals("realtime:call-" + userId)) sigToast("listening: " + (rp == null ? "?" : rp.optString("status")) + " uid " + (userId == null ? "NONE" : userId.substring(0, Math.min(6, userId.length()))));
                   NativeCallActivity.status((m.optString("topic").equals("realtime:call-" + userId) ? "My channel" : "Peer channel") + " join: " + (rp == null ? "?" : rp.optString("status")) + " uid=" + (userId == null ? "NONE" : userId.substring(0, Math.min(6, userId.length())))); String tp = m.optString("topic"); if (rp != null && "ok".equals(rp.optString("status")) && tp.startsWith("realtime:call-")) {   java.util.List<JSONObject> pl = pendingSend.remove(tp.substring("realtime:call-".length()));   if (pl != null) for (JSONObject px : pl) sendTo(tp.substring("realtime:call-".length()), px); } return; }
                 if (!"broadcast".equals(m.optString("event"))) return;
                 JSONObject p = m.optJSONObject("payload");
                 if (p == null) return;
                 if (!"sig".equals(p.optString("event"))) return;
                 JSONObject inner = p.optJSONObject("payload");
-                Log.i(TAG, "sig " + inner);
+                /* log only the type: the payload holds SDP/ICE (IP addresses), which must not go to logcat */
+                Log.d(TAG, "sig type " + (inner == null ? "?" : inner.optString("type", "?")));
           if (inner != null && appCtx != null) {
             String ty = inner.optString("type", "");
             NativeCallActivity.status("Got: " + ty);
-            sigToast("sig: " + ty);
             if ("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) NativeSignal.cancelRing(inner.optString("callId", ""));
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
@@ -431,8 +434,9 @@ jobs:
             }
 
             static int sendRef = 100;
-          static final java.util.Map<String, java.util.List<JSONObject>> pendingSend = new java.util.HashMap<>();
-          static final java.util.Set<String> joinedPeers = new java.util.HashSet<>();
+          /* read from the socket thread and the app thread at the same time, so these must be thread-safe */
+          static final java.util.Map<String, java.util.List<JSONObject>> pendingSend = new java.util.concurrent.ConcurrentHashMap<>();
+          static final java.util.Set<String> joinedPeers = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
           /* sends one call message to the other person's channel (joins it first the first time) */
           static synchronized void sendTo(String peer, JSONObject payload) {
@@ -450,7 +454,7 @@ jobs:
                   .put("payload", new JSONObject().put("config", cfg).put("access_token", token))
                   .put("ref", String.valueOf(++sendRef)).put("join_ref", String.valueOf(sendRef)).toString());
                 joinedPeers.add(peer);
-                { java.util.List<JSONObject> ql = new java.util.ArrayList<>(); ql.add(payload); pendingSend.put(peer, ql); }
+                { java.util.List<JSONObject> ql = java.util.Collections.synchronizedList(new java.util.ArrayList<JSONObject>()); ql.add(payload); pendingSend.put(peer, ql); }
                 return;
               }
               NativeCallActivity.status("Sent: " + payload.optString("type") + " to " + peer.substring(0, Math.min(6, peer.length())));
@@ -2472,6 +2476,14 @@ jobs:
                         @Override public void onReceive(android.content.Context ctx, android.content.Intent i) {
                           if (i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return;
                           try { ctx.unregisterReceiver(this); } catch (Exception e) {}
+                          boolean okDl = false;
+                          try (android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+                            if (c != null && c.moveToFirst()) okDl = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) == android.app.DownloadManager.STATUS_SUCCESSFUL;
+                          } catch (Exception e) {}
+                          if (!okDl || !apk.exists() || apk.length() < 1000000) {
+                            android.widget.Toast.makeText(ctx, "Update download failed. Check your internet and tap Update again.", android.widget.Toast.LENGTH_LONG).show();
+                            return;
+                          }
                           try {
                             android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, getPackageName() + ".fileprovider", apk);
                             android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_VIEW);
@@ -3983,6 +3995,26 @@ jobs:
           ls -la ~/.android/debug.keystore
           sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.${{ github.run_number }}\"/" app/android/app/build.gradle
           grep -n "versionCode\|versionName" app/android/app/build.gradle
+          # Sign the debug build with the committed keystore explicitly. Earlier builds were signed with
+          # different keys (certs differed per release), which made Android refuse in-app updates.
+          cp "$GITHUB_WORKSPACE/debug.keystore" app/android/app/circle-debug.keystore
+          python3 - <<'PY'
+          p = "app/android/app/build.gradle"
+          s = open(p).read()
+          cfg = ('signingConfigs {\n'
+                 '        circleDebug {\n'
+                 '            storeFile file("circle-debug.keystore")\n'
+                 '            storePassword "android"\n'
+                 '            keyAlias "androiddebugkey"\n'
+                 '            keyPassword "android"\n'
+                 '        }\n'
+                 '    }\n    ')
+          assert s.count("android {") >= 1 and s.count("buildTypes {") >= 1, "build.gradle layout changed"
+          s = s.replace("android {", "android {\n    " + cfg, 1)
+          s = s.replace("buildTypes {", "buildTypes {\n        debug { signingConfig signingConfigs.circleDebug }", 1)
+          open(p, "w").write(s)
+          PY
+          grep -n "circleDebug" app/android/app/build.gradle
 
       - name: Build debug APK
         run: |
