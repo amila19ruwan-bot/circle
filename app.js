@@ -1421,7 +1421,12 @@ async function doInstall(){
   if (session) boot(session.user); else { $("auth").classList.remove("hidden"); try { const m = sessionStorage.getItem("circle_block_msg"); if (m){ sessionStorage.removeItem("circle_block_msg"); say(m); } } catch (e) {} }
 })();
 setInterval(() => { if (me && !document.hidden){ refreshBell(); checkStatus(); checkNotices(); } }, 10000);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator){
+  const hadSW = !!navigator.serviceWorker.controller;
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadSW && !swReloaded){ swReloaded = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => { try { r.update(); } catch (e) {} }).catch(() => {});
+}
 
 
 /* ---------- web push: notifications even when the app is closed (v30) ---------- */
