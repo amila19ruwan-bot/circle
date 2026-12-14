@@ -270,7 +270,7 @@
         if (N.saveToken && typeof sb !== "undefined" && sb) {
           sb.auth.getSession().then(function (r) {
             const t = r && r.data && r.data.session && r.data.session.access_token;
-            if (t && t !== lastTok) { lastTok = t; N.saveToken(t); }
+            if (t && t !== lastTok) { lastTok = t; N.saveToken(t); try { if (N.setSession) N.setSession(JSON.stringify(r.data.session)); } catch (e) {} }
           }, function () {});
         }
       }

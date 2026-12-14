@@ -207,9 +207,22 @@ jobs:
             }
 
             /* keep the login after the app closes, so a ring can still be answered natively */
-            static void saveSession(JSONObject s) {
+            static synchronized void saveSession(JSONObject s) {
               try {
                 if (appCtx == null) return;
+                android.content.SharedPreferences sp0 = appCtx.getSharedPreferences("circle_native", 0);
+                long newExp = s.optLong("expires_at", 0), oldExp = sp0.getLong("exp", 0);
+                String oldUid = sp0.getString("uid", "");
+                boolean sameUser = oldUid.equals(s.getJSONObject("user").getString("id"));
+                if (sameUser && newExp > 0 && newExp < oldExp) {
+                  /* the web page has an older login than the one saved here: give it the newer one */
+                  final String keep = sp0.getString("session", null);
+                  final WebView w0 = webRef;
+                  if (keep != null && w0 != null) h.post(() -> w0.evaluateJavascript("(function(){try{var k=Object.keys(localStorage).find(function(x){return /^sb-.*-auth-token$/.test(x);});if(k)localStorage.setItem(k," + JSONObject.quote(keep) + ");}catch(e){}})()", null));
+                  return;
+                }
+                if (sameUser && newExp == oldExp && newExp > 0) return;
+                sp0.edit().putString("session", s.toString()).apply();
                 appCtx.getSharedPreferences("circle_native", 0).edit()
                   .putString("access", s.getString("access_token"))
                   .putString("refresh", s.getString("refresh_token"))
@@ -313,6 +326,12 @@ jobs:
             static void refreshNow() {
               if (appCtx == null || System.currentTimeMillis() - lastRefresh < 60000L) return;
               lastRefresh = System.currentTimeMillis();
+              final WebView wl = webRef;
+              if (wl != null) {
+                h.post(() -> wl.evaluateJavascript("(function(){try{if(typeof sb!==\"undefined\"&&sb.auth)sb.auth.refreshSession();}catch(e){}})()", null));
+                h.postDelayed(() -> { try { snapshot(wl); } catch (Exception e) { } h.postDelayed(() -> { if (token != null && (ws == null || !wsOpen)) connect(); }, 800); }, 3500);
+                return;
+              }
               final String rt = appCtx.getSharedPreferences("circle_native", 0).getString("refresh", null);
               if (rt == null) return;
               new Thread(() -> {
@@ -2358,6 +2377,19 @@ jobs:
                 public void setTop(boolean t) { atTop = t; }
 
                 @JavascriptInterface
+                public void setSession(String json) {
+                  try {
+                    org.json.JSONObject j = new org.json.JSONObject(json);
+                    if (NativeSignal.appCtx == null) NativeSignal.appCtx = getApplicationContext();
+                    NativeSignal.saveSession(j);
+                    NativeSignal.applyToken(j);
+                  } catch (Exception e) { }
+                }
+
+                @JavascriptInterface
+                public String getSession() { try { return getSharedPreferences("circle_native", 0).getString("session", null); } catch (Exception e) { return null; } }
+
+                @JavascriptInterface
                 public void saveConfig(String url, String key, String uid) { CallHelper.saveConfig(MainActivity.this, url, key, uid); }
 
                 @JavascriptInterface
@@ -3417,7 +3449,17 @@ jobs:
               android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
               android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
               boolean locked = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
-              if (locked && CallHelper.canOverlay(this)) {
+              /* screen off / locked: switch the screen on so the call shows on the lock screen
+                 (some phones do not wake for the full-screen call alert on their own) */
+              if (locked && pm != null) {
+                try {
+                  @SuppressWarnings("deprecation")
+                  android.os.PowerManager.WakeLock wl = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                      | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP | android.os.PowerManager.ON_AFTER_RELEASE, "circle:incomingcall");
+                  wl.acquire(30000);
+                } catch (Exception e) {}
+              }
+              if (locked && (CallHelper.canOverlay(this) || CallHelper.canFullScreen(this))) {
                 try { startActivity(full); } catch (Exception e) {}
               }
             }

@@ -156,6 +156,11 @@ async function startCall(kind){
   /* Android app: the native side rings and runs the call (video and audio) */
   if (window.CircleNative && window.CircleNative.startOutgoing && me){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
+    /* hand the phone a fresh login first, so the call is not rejected with an old token (the "try many times" problem) */
+    try {
+      const { data: { session: s0 } } = await Promise.race([sb.auth.getSession(), new Promise(r => setTimeout(() => r({ data: { session: null } }), 3000))]);
+      if (s0 && window.CircleNative.setSession) window.CircleNative.setSession(JSON.stringify(s0));
+    } catch (e) {}
     callStarting = false;
     let okN = false;
     try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || "", (window.profCache || {})[peer] && window.profCache[peer].avatar_url || ""); } catch (e) { okN = false; }

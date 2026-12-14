@@ -9,6 +9,19 @@ const authStore = {
   setItem: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
   removeItem: k => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) {} }
 };
+/* APK: the phone may have refreshed the login while the app was closed (to receive calls).
+   Use that newer login, so the page never sends an old, already-used refresh token (which signs the user out). */
+(function(){
+  try {
+    if (!window.CircleNative || !window.CircleNative.getSession) return;
+    const ns = window.CircleNative.getSession(); if (!ns) return;
+    const n = JSON.parse(ns); if (!n || !n.refresh_token || !n.user) return;
+    const k = Object.keys(localStorage).find(x => /^sb-.*-auth-token$/.test(x)) || ("sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token");
+    const w = JSON.parse(localStorage.getItem(k) || "null");
+    if (!w) return; /* logged out on purpose: do not log back in */
+    if (w.user && w.user.id === n.user.id && (n.expires_at || 0) > (w.expires_at || 0)) localStorage.setItem(k, JSON.stringify(n));
+  } catch (e) {}
+})();
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
