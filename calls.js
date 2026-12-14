@@ -231,7 +231,7 @@ async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
     /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
-    try { if (window.CircleNative && window.CircleNative.isNativeHandling) return; } catch (e) {}
+    if (window.CircleNative) return; /* Android app: only the native call screen, never the web call screen */
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */

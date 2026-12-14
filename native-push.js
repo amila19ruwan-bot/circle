@@ -215,6 +215,7 @@
      caller's next "ring" signal, wait until our own channel is joined, then accept. */
   async function bootFromPush(pid) {
     booted = pid;
+    return; /* the web call screen is not used in the Android app: native call engine only */
     const N = window.CircleNative;
     let info = {};
     try { info = JSON.parse(N.getPendingInfo()); } catch (e) { return; }
@@ -283,11 +284,7 @@
       /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
       if (pid) { pending = pid; coverAt = coverAt || Date.now(); }
       if (pid && booted !== pid && N.getPendingInfo && typeof me !== "undefined" && me && typeof callCh !== "undefined" && callCh) bootFromPush(pid);
-      if (pid && typeof call !== "undefined" && call && call.id === pid && call.state === "incoming") {
-        call.nat = true;
-        N.clearPendingAccept();
-        acceptCall();
-      }
+      if (pid) { try { N.clearPendingAccept(); } catch (e) {} } /* no web call answer inside the app */
       if (pending) {
         /* hide the native "Connecting…" cover as soon as Accept is handled (the call screen shows its own connecting state, with the self-view) */
         const up = typeof call !== "undefined" && call && call.id === pending && (call.state !== "incoming" || call.accepting);
