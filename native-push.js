@@ -361,7 +361,13 @@
       if (typeof me === "undefined" || !me || !window.CircleNative || !window.CircleNative.callPerms) return;
       if (shown) { render(); return; }  /* refresh after the user comes back from Settings */
       const v = ls(LS) || "";
-      if (v === "done") return;
+      /* "Done" only counts while the permissions really are on: if one is still off, ask again (at most once a day) */
+      if (v === "done") {
+        const p = perms();
+        if (!p || (p.fs && p.ov && p.bat)) return;
+        ls(LS, "later:" + Date.now());
+        shown = true; render(); return;
+      }
       if (v.indexOf("later:") === 0 && Date.now() - Number(v.slice(6)) < 86400000) return;
       if (typeof call !== "undefined" && call) return;
       if (window.CircleNative.getPendingAccept()) return;

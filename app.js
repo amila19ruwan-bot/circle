@@ -1200,7 +1200,7 @@ const SET_SEC = {
   privacy: () => `<div class="card sg">${setHead("🛡️", "linear-gradient(135deg,#2563eb,#1e3a8a)", "Privacy", "Manage your privacy settings")}
     ${swRow("online", "Show my Online status", "If off, nobody sees you as Online")}</div>`,
   notif: () => `<div class="card sg">${setHead("🔔", "linear-gradient(135deg,#fb923c,#f59e0b)", "Notifications", "Customize notifications for messages and calls")}
-    <div class="meta" id="push-st">Checking…</div><button class="btn" style="width:100%;margin-top:10px" onclick="pushOn()">🔔 Turn on notifications</button></div>`,
+    <div class="meta" id="push-st">Checking…</div><button class="btn" style="width:100%;margin-top:10px" onclick="pushOn()">🔔 Turn on notifications</button>${window.openCallSetup ? `<button class="btn soft" style="width:100%;margin-top:10px" onclick="openCallSetup()">📞 Lock screen call setup</button>` : ""}</div>`,
   install: () => `<div class="card sg">${setHead("📲", "linear-gradient(135deg,#06b6d4,#0e7490)", "Install app", "Add Circle to your home screen")}
     <button class="btn" style="width:100%" onclick="doInstall()">📲 Install Circle</button></div>`,
   blocked: () => `<div class="card sg">${setHead("⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "")}<div id="blk-list"></div></div>`
@@ -1216,6 +1216,7 @@ function drawSettings(){
     setRow("quality", "🎥", "linear-gradient(135deg,#a855f7,#7c3aed)", "Video Call Quality", "Low, Medium or High") +
     setRow("privacy", "🛡️", "linear-gradient(135deg,#2563eb,#1e3a8a)", "Privacy", "Online status and more") +
     setRow("notif", "🔔", "linear-gradient(135deg,#fb923c,#f59e0b)", "Notifications", "Messages and calls") +
+    (window.openCallSetup ? `<div class="card sg setrow" onclick="openCallSetup()">${setHead("📞", "linear-gradient(135deg,#10b981,#047857)", "Lock screen calls", "Show calls on the lock screen when the app is closed")}<span class="chev">›</span></div>` : "") +
     (installEv ? setRow("install", "📲", "linear-gradient(135deg,#06b6d4,#0e7490)", "Install app", "Add Circle to your home screen") : "") +
     setRow("blocked", "⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "Unblock people you blocked");
   m.scrollTop = y; paintBlocked(); paintPushSt();

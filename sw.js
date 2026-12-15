@@ -1,9 +1,9 @@
-const CACHE = "circle-v96";
+const CACHE = "circle-v97";
 const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 /* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "style.css?v=23", "style-v34.css?v=54", "reels.css?v=28",
-  "app.js?v=69", "reels.js?v=32", "calls.js?v=92", "native-push.js?v=19"];
+  "app.js?v=70", "reels.js?v=32", "calls.js?v=92", "native-push.js?v=20"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(
     SHELL.map(u => fetch(u, { cache: "reload" }).then(r => r.ok && c.put(u, r)).catch(() => {}))
