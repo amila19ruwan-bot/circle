@@ -245,12 +245,13 @@ async function refreshBell(){
   const mb = $("mbadge"), mn = me2 ? 0 : (mc || 0);
   if (mb){ mb.textContent = mn > 9 ? "9+" : mn; mb.classList.toggle("hidden", !mn); }
   if (!me2){
-    if (mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
+    /* first check after opening the app only remembers the count: old unread messages are not "new", so no sound */
+    if (lastUnread >= 0 && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
     lastUnread = mn;
     if (mn) sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("receiver", me.id).is("delivered_at", null).then(() => {}, () => {});
   }
 }
-let lastUnread = 0, rtOk = false;
+let lastUnread = -1, rtOk = false;
 /* ---------- navigation (with phone Back button support) ---------- */
 let cur = null;
 const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
