@@ -1146,6 +1146,57 @@ jobs:
 
               static int dpc(android.content.Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density); }
 
+              /* drag-to-close target: a round "X" at the bottom centre, shown only while the box is being dragged */
+              static android.widget.TextView xTarget = null;
+              static boolean xHot = false;
+              static int xSize = 0;
+              static void xShow(android.content.Context c) {
+                try {
+                  if (xTarget != null || wm == null) return;
+                  xSize = dpc(c, 64);
+                  android.widget.TextView t = new android.widget.TextView(c);
+                  t.setText("\u2715");
+                  t.setTextColor(0xFFFFFFFF);
+                  t.setTextSize(24);
+                  t.setGravity(android.view.Gravity.CENTER);
+                  android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                  g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                  g.setColor(0xCC1F2937);
+                  g.setStroke(dpc(c, 2), 0x88FFFFFF);
+                  t.setBackground(g);
+                  int type = android.os.Build.VERSION.SDK_INT >= 26 ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+                  android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(xSize, xSize, type,
+                      android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                      android.graphics.PixelFormat.TRANSLUCENT);
+                  lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
+                  lp.y = dpc(c, 48);
+                  xHot = false;
+                  wm.addView(t, lp);
+                  xTarget = t;
+                } catch (Exception e) { xTarget = null; }
+              }
+              static void xHide() {
+                try { if (xTarget != null && wm != null) wm.removeView(xTarget); } catch (Exception e) { }
+                xTarget = null; xHot = false;
+              }
+              /* true when the middle of the dragged box is over the X (the X grows and turns red) */
+              static boolean xCheck(android.content.Context c, android.view.View box) {
+                try {
+                  if (xTarget == null || box == null) return false;
+                  android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+                  float tx = dm.widthPixels / 2f, ty = dm.heightPixels - dpc(c, 48) - xSize / 2f;
+                  float bx = lpF.x + box.getWidth() / 2f, by = lpF.y + box.getHeight() / 2f;
+                  boolean hot = Math.hypot(bx - tx, by - ty) < dpc(c, 90);
+                  if (hot != xHot) {
+                    xHot = hot;
+                    xTarget.setScaleX(hot ? 1.3f : 1f); xTarget.setScaleY(hot ? 1.3f : 1f);
+                    ((android.graphics.drawable.GradientDrawable) xTarget.getBackground()).setColor(hot ? 0xFFE11D1D : 0xCC1F2937);
+                    try { box.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } catch (Exception e) { }
+                  }
+                  return hot;
+                } catch (Exception e) { return false; }
+              }
+
               /* normal size of the box, and how far it grew to the left while it is big */
               static int boxW = 0, boxH = 0, growX = 0;
               static final Runnable popShrinkR = new Runnable() { public void run() { popShrink(); } };
@@ -1288,6 +1339,7 @@ jobs:
                   }
                 });
                 final int[] d = new int[4];
+                final int slop = dpc(c, 10);
                 col.setOnTouchListener(new android.view.View.OnTouchListener() {
                   @Override public boolean onTouch(android.view.View v, android.view.MotionEvent e) {
                     gd.onTouchEvent(e);
@@ -1300,6 +1352,16 @@ jobs:
                         lpF.x = d[2] + (int) e.getRawX() - d[0];
                         lpF.y = d[3] + (int) e.getRawY() - d[1];
                         try { wm.updateViewLayout(v, lpF); } catch (Exception ex) { }
+                        /* once it is really being dragged, show the X at the bottom */
+                        if (xTarget == null && (Math.abs(e.getRawX() - d[0]) > slop || Math.abs(e.getRawY() - d[1]) > slop)) xShow(c);
+                        xCheck(c, v);
+                        break;
+                      case android.view.MotionEvent.ACTION_UP:
+                      case android.view.MotionEvent.ACTION_CANCEL:
+                        /* let go over the X: the box disappears (the call keeps going, as with the box's own X button) */
+                        boolean drop = xCheck(c, v) && e.getActionMasked() == android.view.MotionEvent.ACTION_UP;
+                        xHide();
+                        if (drop) FloatingCall.hide();
                         break;
                     }
                     return true;
@@ -1318,6 +1380,7 @@ jobs:
               }
 
               public static void hide() {
+                xHide();
                 fh.removeCallbacks(fTick);
                 try { if (view != null && wm != null) wm.removeView(view); } catch (Exception e) { }
                 try { if (attached != null && vr != null) attached.removeSink(vr); } catch (Exception e) { }
