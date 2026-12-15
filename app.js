@@ -805,10 +805,16 @@ async function saveProfile(){
   let { data, error } = await sb.from("profiles").update({ name, bio, ...extra }).eq("id", me.id).select("*").single();
   if (error && /column|schema cache/i.test(error.message)){
     ({ data, error } = await sb.from("profiles").update({ name, bio }).eq("id", me.id).select("*").single());
-    if (!error){ me = data; updateHeader(); $("m-msg").textContent = "Name and bio saved. To save the other details, run migration-4.sql in Supabase first."; return; }
+    if (!error){ me = data; syncMe(); updateHeader(); $("m-msg").textContent = "Name and bio saved. To save the other details, run migration-4.sql in Supabase first."; return; }
   }
   if (error){ $("m-msg").textContent = error.message; return; }
-  me = data; updateHeader(); goBack();
+  me = data; syncMe(); updateHeader(); goBack();
+}
+/* keep every cached copy of my name/photo in step after a save, so friends, chats, posts and calls show the new one */
+function syncMe(){
+  if (!me) return;
+  nameCache[me.id] = me.name;
+  window.profCache = Object.assign(window.profCache || {}, { [me.id]: { id: me.id, name: me.name, avatar_url: me.avatar_url } });
 }
 async function cropTo(file, w, h){
   try {
@@ -836,7 +842,7 @@ async function setImage(input, kind){
     msg.textContent = /column|schema cache/i.test(error.message) ? "Cover photos need migration-4.sql to be run in Supabase first." : error.message;
     return;
   }
-  me = data; dropOld(old); rerender();
+  me = data; syncMe(); dropOld(old); rerender();
 }
 const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
@@ -1216,7 +1222,7 @@ function drawSettings(){
 async function fillBlocked(){
   const ids = [...blockSet];
   blkPpl = [];
-  if (ids.length){ const { data } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); blkPpl = data || []; }
+  if (ids.length){ const { data } = await sb.rpc("my_blocked_profiles"); blkPpl = data || []; }
   paintBlocked();
 }
 function paintBlocked(){
