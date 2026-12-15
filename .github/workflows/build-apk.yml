@@ -176,6 +176,8 @@ jobs:
             static volatile WebSocket ws;
             static volatile WebView webRef;
           static android.content.Context appCtx;
+          /* true while an in-app update APK is downloading (one download at a time) */
+          static volatile boolean updating = false;
           static volatile boolean foreground = false;
             /* shows a small message on the app screen for a few seconds */
             static void toast(final String msg){ h.post(() -> { if (webRef != null) webRef.evaluateJavascript("(function(t){var d=document.createElement('div');d.textContent=t;d.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:9999;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;font:600 14px system-ui;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},3500);})(" + JSONObject.quote(msg) + ")", null); }); }
@@ -2489,6 +2491,11 @@ jobs:
                   runOnUiThread(() -> {
                     try {
                       if (url == null || !url.startsWith("https://github.com/")) return;
+                      /* a download is already running: do not start a second one */
+                      if (NativeSignal.updating) {
+                        android.widget.Toast.makeText(MainActivity.this, "Update is already downloading…", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                      }
                       if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                         /* first time: allow installs from Circle; the user taps Update again after that */
                         startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -2503,11 +2510,13 @@ jobs:
                           .setMimeType("application/vnd.android.package-archive")
                           .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                           .setDestinationInExternalFilesDir(MainActivity.this, android.os.Environment.DIRECTORY_DOWNLOADS, "circle-update.apk");
+                      NativeSignal.updating = true;
                       final long id = dm.enqueue(req);
                       android.content.BroadcastReceiver rcv = new android.content.BroadcastReceiver() {
                         @Override public void onReceive(android.content.Context ctx, android.content.Intent i) {
                           if (i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return;
                           try { ctx.unregisterReceiver(this); } catch (Exception e) {}
+                          NativeSignal.updating = false;
                           boolean okDl = false;
                           try (android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
                             if (c != null && c.moveToFirst()) okDl = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) == android.app.DownloadManager.STATUS_SUCCESSFUL;
@@ -2528,9 +2537,12 @@ jobs:
                       androidx.core.content.ContextCompat.registerReceiver(MainActivity.this, rcv,
                           new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
                           androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
-                    } catch (Exception e) {}
+                    } catch (Exception e) { NativeSignal.updating = false; }
                   });
                 }
+
+                @JavascriptInterface
+                public boolean isUpdating() { return NativeSignal.updating; }
 
                 /* version of the installed APK (the web page compares it with the newest release) */
                 @JavascriptInterface

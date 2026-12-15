@@ -460,10 +460,18 @@
       const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
       try {
         if (N && N.installUpdate) {
+          /* start one download only; the button stays disabled until the download has finished */
+          let busy = false; try { busy = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
+          if (!busy) N.installUpdate(url);
           b.disabled = true; b.textContent = "Downloading…";
           t.textContent = "Downloading the new version of Circle…";
-          N.installUpdate(url);
-          setTimeout(() => { if (b) { b.disabled = false; b.textContent = "Update"; } if (t) t.textContent = "A new version of Circle is available"; }, 20000);
+          const poll = setInterval(() => {
+            let on = false; try { on = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
+            if (on || !document.getElementById("upd-go")) return;
+            clearInterval(poll);
+            b.disabled = false; b.textContent = "Update";
+            t.textContent = "A new version of Circle is available";
+          }, 1500);
         } else if (N && N.openUrl) {
           N.openUrl(url);
         }
