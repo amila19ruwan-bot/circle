@@ -120,7 +120,7 @@ function clStyle(){
 
 /* ---------- signalling ---------- */
 function callsInit(){
-  if (callCh || !me) return;
+  if (callCh || !me || window.CircleNative) return; /* the Android app uses only the native call engine */
   clStyle();
   ensureIce(); /* TURN credentials ready before any call */
   try {
@@ -153,6 +153,24 @@ async function startCall(kind){
   callStarting = true;
   ensureIce();
   const peer = chatId;
+  /* Android app: the native side rings and runs the call (video and audio) */
+  if (window.CircleNative && window.CircleNative.startOutgoing && me){
+    const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
+    /* hand the phone a fresh login first, so the call is not rejected with an old token (the "try many times" problem) */
+    try {
+      const { data: { session: s0 } } = await Promise.race([sb.auth.getSession(), new Promise(r => setTimeout(() => r({ data: { session: null } }), 3000))]);
+      if (s0 && window.CircleNative.setSession) window.CircleNative.setSession(JSON.stringify(s0));
+    } catch (e) {}
+    callStarting = false;
+    let okN = false;
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || "", (window.profCache || {})[peer] && window.profCache[peer].avatar_url || ""); } catch (e) { okN = false; }
+    if (okN) {
+      try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
+      return;
+    }
+  }
+  /* the Android app never falls back to the web call (the native call engine is the only one) */
+  if (window.CircleNative){ callStarting = false; return soon("Could not start the call"); }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
   c0.state = "starting";
@@ -212,10 +230,12 @@ function stopStream(s){ try { s && s.getTracks().forEach(t => t.stop()); } catch
 async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
+    /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
+    if (window.CircleNative) return; /* Android app: only the native call screen, never the web call screen */
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
+    try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     if (endedCalls.has(p.callId)) return; /* the caller already cancelled */
     if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
@@ -226,10 +246,20 @@ async function onSig(p){
       sb.from("call_cancels").select("call_id").eq("call_id", p.callId).maybeSingle()
     ]);
     if (!u || !f || call) return;
+    /* inside the APK the phone's own ring screen is the only incoming UI: give a late push 4s to show it, then stay silent if it did */
+    try {
+      const NN = window.CircleNative;
+      if (NN && NN.isNativeHandling && !(NN.isAccepted && NN.isAccepted(p.callId))){
+        await new Promise(r => setTimeout(r, 4000));
+        if (NN.isNativeHandling(p.callId) || (NN.isCallDone && NN.isCallDone(p.callId))) return;
+      }
+    } catch (e) {}
+    if (call) return;
     if (cx) return; /* v75: a cancel row already exists: the caller hung up before we even showed the screen */
     if (endedCalls.has(p.callId)) return; /* the caller already hung up */
-    try { const NN = window.CircleNative; if (NN && NN.isCallDone && NN.isCallDone(p.callId)) return; } catch (e) {}
+    try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     try { touchRecent(p.from); } catch (e) {} /* their chat moves to the top of the list */
+    try { if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {}
     call = newCall(p.from, u, p.kind === "video" ? "video" : "audio", false, p.callId);
     ensureIce();
     peerChannel(p.from); /* join the caller's channel now so Answer can reply at once */
@@ -301,7 +331,20 @@ function makePc(){
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
   /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
   const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting…"); };
-  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt(); };
+  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt();
+    /* TEMP diagnostic (this phone only): ICE state with seconds since start, then the path used (host / srflx / relay) */
+    try {
+      if (call === c && c.state === "connecting") { const t0 = c.iceT0 || (c.iceT0 = Date.now()); setSt("ICE " + pc.iceConnectionState + " " + Math.round((Date.now() - t0) / 1000) + "s"); }
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        pc.getStats().then(rep => {
+          let pair = null, loc = null;
+          rep.forEach(r => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r; });
+          if (pair) rep.forEach(r => { if (r.id === pair.localCandidateId) loc = r; });
+          if (loc && call === c) setSt("Path: " + (loc.candidateType || "?") + " / " + (loc.protocol || "?"));
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  };
   pc.onicegatheringstatechange = dbgSt;
   c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
   pc.ontrack = e => {
@@ -1155,3 +1198,6 @@ document.addEventListener("click", e => {
 /* after a tap-swap, put the position on whichever box is the small one now */
 document.addEventListener("click", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
 window.addEventListener("resize", () => { const ui = document.getElementById("call-ui"); if (ui) clApplySmall(ui); });
+
+/* a call came or went while the app was in the background: re-draw the list so that chat is at the top */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {} } });

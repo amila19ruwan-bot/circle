@@ -130,3 +130,6 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 .vrec .vdot{width:12px;height:12px;border-radius:50%;background:#ef4444;animation:vpulse 1s ease-in-out infinite}
 @keyframes vpulse{50%{opacity:.25}}
 .vrec .send{width:58px;height:58px;border-radius:50%;padding:0;flex:none;display:flex;align-items:center;justify-content:center}
+
+/* profile card: the generic .card padding (!important) pushed the name up behind the photo; keep room under it */
+.card.pinfo { padding: 62px 18px 16px !important; }

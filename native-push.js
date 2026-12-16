@@ -215,6 +215,7 @@
      caller's next "ring" signal, wait until our own channel is joined, then accept. */
   async function bootFromPush(pid) {
     booted = pid;
+    return; /* the web call screen is not used in the Android app: native call engine only */
     const N = window.CircleNative;
     let info = {};
     try { info = JSON.parse(N.getPendingInfo()); } catch (e) { return; }
@@ -270,7 +271,7 @@
         if (N.saveToken && typeof sb !== "undefined" && sb) {
           sb.auth.getSession().then(function (r) {
             const t = r && r.data && r.data.session && r.data.session.access_token;
-            if (t && t !== lastTok) { lastTok = t; N.saveToken(t); }
+            if (t && t !== lastTok) { lastTok = t; N.saveToken(t); try { if (N.setSession) N.setSession(JSON.stringify(r.data.session)); } catch (e) {} }
           }, function () {});
         }
       }
@@ -283,11 +284,7 @@
       /* answered on the lock screen: the APK already shows a "Connecting" cover; remove it once the call screen is up */
       if (pid) { pending = pid; coverAt = coverAt || Date.now(); }
       if (pid && booted !== pid && N.getPendingInfo && typeof me !== "undefined" && me && typeof callCh !== "undefined" && callCh) bootFromPush(pid);
-      if (pid && typeof call !== "undefined" && call && call.id === pid && call.state === "incoming") {
-        call.nat = true;
-        N.clearPendingAccept();
-        acceptCall();
-      }
+      if (pid) { try { N.clearPendingAccept(); } catch (e) {} } /* no web call answer inside the app */
       if (pending) {
         /* hide the native "Connecting…" cover as soon as Accept is handled (the call screen shows its own connecting state, with the self-view) */
         const up = typeof call !== "undefined" && call && call.id === pending && (call.state !== "incoming" || call.accepting);
@@ -364,7 +361,13 @@
       if (typeof me === "undefined" || !me || !window.CircleNative || !window.CircleNative.callPerms) return;
       if (shown) { render(); return; }  /* refresh after the user comes back from Settings */
       const v = ls(LS) || "";
-      if (v === "done") return;
+      /* "Done" only counts while the permissions really are on: if one is still off, ask again (at most once a day) */
+      if (v === "done") {
+        const p = perms();
+        if (!p || (p.fs && p.ov && p.bat)) return;
+        ls(LS, "later:" + Date.now());
+        shown = true; render(); return;
+      }
       if (v.indexOf("later:") === 0 && Date.now() - Number(v.slice(6)) < 86400000) return;
       if (typeof call !== "undefined" && call) return;
       if (window.CircleNative.getPendingAccept()) return;
@@ -451,16 +454,30 @@
     d.id = "upd-bar";
     d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
     d.innerHTML = '<span id="upd-txt" style="flex:1">A new version of Circle is available</span>' +
-      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>';
+      '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
+      '<button id="upd-x" aria-label="Close" style="border:0;background:transparent;color:#fff;font:700 20px system-ui,sans-serif;padding:0 4px">×</button>';
     document.body.appendChild(d);
+    /* close: hides the banner and stays hidden for 6 hours */
+    document.getElementById("upd-x").onclick = () => {
+      try { localStorage.setItem("circle_upd_hide", String(Date.now() + 6 * 3600000)); } catch (e) {}
+      d.remove();
+    };
     document.getElementById("upd-go").onclick = () => {
       const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
       try {
         if (N && N.installUpdate) {
+          /* start one download only; the button stays disabled until the download has finished */
+          let busy = false; try { busy = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
+          if (!busy) N.installUpdate(url);
           b.disabled = true; b.textContent = "Downloading…";
           t.textContent = "Downloading the new version of Circle…";
-          N.installUpdate(url);
-          setTimeout(() => { if (b) { b.disabled = false; b.textContent = "Update"; } if (t) t.textContent = "A new version of Circle is available"; }, 20000);
+          const poll = setInterval(() => {
+            let on = false; try { on = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
+            if (on || !document.getElementById("upd-go")) return;
+            clearInterval(poll);
+            b.disabled = false; b.textContent = "Update";
+            t.textContent = "A new version of Circle is available";
+          }, 1500);
         } else if (N && N.openUrl) {
           N.openUrl(url);
         }
@@ -471,6 +488,7 @@
     const N = window.CircleNative;
     if (!N || !N.getVersionCode || !N.openUrl) return;
     if (Date.now() - lastCheck < 3600000) return;
+    try { if (Date.now() < Number(localStorage.getItem("circle_upd_hide") || 0)) return; } catch (e) {}
     lastCheck = Date.now();
     try {
       const cur = Number(N.getVersionCode());

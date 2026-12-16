@@ -9,6 +9,19 @@ const authStore = {
   setItem: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
   removeItem: k => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) {} }
 };
+/* APK: the phone may have refreshed the login while the app was closed (to receive calls).
+   Use that newer login, so the page never sends an old, already-used refresh token (which signs the user out). */
+(function(){
+  try {
+    if (!window.CircleNative || !window.CircleNative.getSession) return;
+    const ns = window.CircleNative.getSession(); if (!ns) return;
+    const n = JSON.parse(ns); if (!n || !n.refresh_token || !n.user) return;
+    const k = Object.keys(localStorage).find(x => /^sb-.*-auth-token$/.test(x)) || ("sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token");
+    const w = JSON.parse(localStorage.getItem(k) || "null");
+    if (!w) return; /* logged out on purpose: do not log back in */
+    if (w.user && w.user.id === n.user.id && (n.expires_at || 0) > (w.expires_at || 0)) localStorage.setItem(k, JSON.stringify(n));
+  } catch (e) {}
+})();
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
@@ -232,12 +245,13 @@ async function refreshBell(){
   const mb = $("mbadge"), mn = me2 ? 0 : (mc || 0);
   if (mb){ mb.textContent = mn > 9 ? "9+" : mn; mb.classList.toggle("hidden", !mn); }
   if (!me2){
-    if (mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
+    /* first check after opening the app only remembers the count: old unread messages are not "new", so no sound */
+    if (lastUnread >= 0 && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
     lastUnread = mn;
     if (mn) sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("receiver", me.id).is("delivered_at", null).then(() => {}, () => {});
   }
 }
-let lastUnread = 0, rtOk = false;
+let lastUnread = -1, rtOk = false;
 /* ---------- navigation (with phone Back button support) ---------- */
 let cur = null;
 const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
@@ -792,10 +806,16 @@ async function saveProfile(){
   let { data, error } = await sb.from("profiles").update({ name, bio, ...extra }).eq("id", me.id).select("*").single();
   if (error && /column|schema cache/i.test(error.message)){
     ({ data, error } = await sb.from("profiles").update({ name, bio }).eq("id", me.id).select("*").single());
-    if (!error){ me = data; updateHeader(); $("m-msg").textContent = "Name and bio saved. To save the other details, run migration-4.sql in Supabase first."; return; }
+    if (!error){ me = data; syncMe(); updateHeader(); $("m-msg").textContent = "Name and bio saved. To save the other details, run migration-4.sql in Supabase first."; return; }
   }
   if (error){ $("m-msg").textContent = error.message; return; }
-  me = data; updateHeader(); goBack();
+  me = data; syncMe(); updateHeader(); goBack();
+}
+/* keep every cached copy of my name/photo in step after a save, so friends, chats, posts and calls show the new one */
+function syncMe(){
+  if (!me) return;
+  nameCache[me.id] = me.name;
+  window.profCache = Object.assign(window.profCache || {}, { [me.id]: { id: me.id, name: me.name, avatar_url: me.avatar_url } });
 }
 async function cropTo(file, w, h){
   try {
@@ -823,7 +843,7 @@ async function setImage(input, kind){
     msg.textContent = /column|schema cache/i.test(error.message) ? "Cover photos need migration-4.sql to be run in Supabase first." : error.message;
     return;
   }
-  me = data; dropOld(old); rerender();
+  me = data; syncMe(); dropOld(old); rerender();
 }
 const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
@@ -1180,7 +1200,7 @@ const SET_SEC = {
   privacy: () => `<div class="card sg">${setHead("🛡️", "linear-gradient(135deg,#2563eb,#1e3a8a)", "Privacy", "Manage your privacy settings")}
     ${swRow("online", "Show my Online status", "If off, nobody sees you as Online")}</div>`,
   notif: () => `<div class="card sg">${setHead("🔔", "linear-gradient(135deg,#fb923c,#f59e0b)", "Notifications", "Customize notifications for messages and calls")}
-    <div class="meta" id="push-st">Checking…</div><button class="btn" style="width:100%;margin-top:10px" onclick="pushOn()">🔔 Turn on notifications</button></div>`,
+    <div class="meta" id="push-st">Checking…</div><button class="btn" style="width:100%;margin-top:10px" onclick="pushOn()">🔔 Turn on notifications</button>${window.openCallSetup ? `<button class="btn soft" style="width:100%;margin-top:10px" onclick="openCallSetup()">📞 Lock screen call setup</button>` : ""}</div>`,
   install: () => `<div class="card sg">${setHead("📲", "linear-gradient(135deg,#06b6d4,#0e7490)", "Install app", "Add Circle to your home screen")}
     <button class="btn" style="width:100%" onclick="doInstall()">📲 Install Circle</button></div>`,
   blocked: () => `<div class="card sg">${setHead("⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "")}<div id="blk-list"></div></div>`
@@ -1196,6 +1216,7 @@ function drawSettings(){
     setRow("quality", "🎥", "linear-gradient(135deg,#a855f7,#7c3aed)", "Video Call Quality", "Low, Medium or High") +
     setRow("privacy", "🛡️", "linear-gradient(135deg,#2563eb,#1e3a8a)", "Privacy", "Online status and more") +
     setRow("notif", "🔔", "linear-gradient(135deg,#fb923c,#f59e0b)", "Notifications", "Messages and calls") +
+    (window.openCallSetup ? `<div class="card sg setrow" onclick="openCallSetup()">${setHead("📞", "linear-gradient(135deg,#10b981,#047857)", "Lock screen calls", "Show calls on the lock screen when the app is closed")}<span class="chev">›</span></div>` : "") +
     (installEv ? setRow("install", "📲", "linear-gradient(135deg,#06b6d4,#0e7490)", "Install app", "Add Circle to your home screen") : "") +
     setRow("blocked", "⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "Unblock people you blocked");
   m.scrollTop = y; paintBlocked(); paintPushSt();
@@ -1203,7 +1224,7 @@ function drawSettings(){
 async function fillBlocked(){
   const ids = [...blockSet];
   blkPpl = [];
-  if (ids.length){ const { data } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); blkPpl = data || []; }
+  if (ids.length){ const { data } = await sb.rpc("my_blocked_profiles"); blkPpl = data || []; }
   paintBlocked();
 }
 function paintBlocked(){
