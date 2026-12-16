@@ -488,8 +488,8 @@ jobs:
           }
 
           static void sigToast(final String t) {
-            if (appCtx == null || h == null) return;
-            h.post(() -> android.widget.Toast.makeText(appCtx, t, android.widget.Toast.LENGTH_LONG).show());
+            /* debug toasts removed: log only */
+            android.util.Log.d("CircleSig", t);
           }
 
           /* a ring from the other phone opens the native incoming-call screen while the app is open */
