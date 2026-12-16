@@ -2570,6 +2570,7 @@ jobs:
                 /* the web page created a group call: run it in the native call screen */
                 @JavascriptInterface
                 public boolean startGroup(String callId, String kind) {
+                  GroupCall.installCrashReport();
                   GroupCall.diag("startGroup oneToOne=" + (NativeCall.callId != null) + " active=" + GroupCall.active());
                   if (NativeCall.callId != null) return false;
                   try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
@@ -4133,6 +4134,7 @@ jobs:
                 long waitStart = 0;
                 public void run() {
                   if (isGroupCall) {
+                    GroupCall.installCrashReport();
                     if (waitStart == 0) GroupCall.diag("accept tapped tok=" + (NativeSignal.token != null) + " uid=" + (NativeSignal.userId != null));
                     /* the saved login is still loading (app was closed): wait up to 5s */
                     if ((NativeSignal.token == null || NativeSignal.userId == null)) {
@@ -4355,6 +4357,31 @@ jobs:
 
             static boolean active() { return callId != null && !over; }
 
+            static volatile boolean crashHook = false;
+            static void installCrashReport() {
+              if (crashHook) return; crashHook = true;
+              final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+              Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
+                try {
+                  java.io.StringWriter sw = new java.io.StringWriter(); ex.printStackTrace(new java.io.PrintWriter(sw));
+                  final String st = "CRASH [" + th.getName() + "] " + sw.toString().replace('\n', ' ');
+                  Thread t = new Thread(() -> {
+                    for (int i = 0; i < Math.min(st.length(), 2400); i += 380) {
+                      try {
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://" + NativeCall.HOST + "/functions/v1/group-call?diag=1").openConnection();
+                        c.setConnectTimeout(3000); c.setReadTimeout(3000); c.setDoOutput(true); c.setRequestMethod("POST");
+                        c.setRequestProperty("apikey", NativeSignal.KEY); c.setRequestProperty("Authorization", "Bearer " + NativeSignal.KEY);
+                        c.getOutputStream().write((i / 380 + " " + st.substring(i, Math.min(st.length(), i + 380))).getBytes("UTF-8"));
+                        c.getResponseCode(); c.disconnect();
+                      } catch (Exception e) { }
+                    }
+                  });
+                  t.start(); t.join(6000);
+                } catch (Throwable e) { }
+                if (prev != null) prev.uncaughtException(th, ex);
+              });
+            }
+
             /* tells the server where a group call stopped, so problems can be found (step names only) */
             static void diag(final String step) {
               Log.i(TAG, step);
@@ -4449,15 +4476,13 @@ jobs:
               members = new JSONArray(); mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); } synchronized (lastFrame) { lastFrame.clear(); }
               work = Executors.newSingleThreadExecutor();
               final String wid = id;
-              ui.postDelayed(() -> { if (wid.equals(callId) && !over && !"published".equals(stage)) { diag("stuck at " + stage); leave("Could not start the group call. Try again."); } }, 15000L);
+              ui.postDelayed(() -> { if (wid.equals(callId) && !over && !"published".equals(stage)) { diag("stuck at " + stage); leave("Could not start the group call. Try again."); } }, 25000L);
               NativeCall.audioMode(ctx, true);
               try {
                 androidx.core.content.ContextCompat.startForegroundService(ctx, new Intent(ctx, CallService.class).putExtra("name", "Group call").putExtra("video", vid).putExtra("group", true));
               } catch (Exception e) { }
               work.execute(() -> {
                 try {
-                  stage = "turn";
-                  String tk = NativeSignal.token; if (tk != null && NativeCall.ice.size() < 2) { try { NativeCall.loadIce(tk); } catch (Exception e) { } }
                   stage = "factory";
                   PeerConnectionFactory f = NativeCall.factory(ctx);
                   stage = "audio";
@@ -4659,6 +4684,7 @@ jobs:
               final Runnable clock = new Runnable() { public void run() { paintTitle(); if (inst == Screen.this) ui.postDelayed(this, 1000); } };
 
               @Override protected void onCreate(Bundle b) {
+                installCrashReport();
                 super.onCreate(b);
                 inst = this;
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
