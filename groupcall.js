@@ -34,6 +34,14 @@
     try { const d = await api({ action: "pending" }); if (d.invite) gcInvite(d.invite); } catch (e) {}
   }
   window.gcCheckPending = gcCheckPending;
+  /* accepted on the phone's own ring screen (app was closed / in the background) */
+  setInterval(() => {
+    try {
+      if (!me || gc || !window.CircleNative || !CircleNative.takePendingGroup) return;
+      const v = CircleNative.takePendingGroup();
+      if (v){ const [id, kind] = v.split("|"); gcJoin(id, kind === "audio" ? "audio" : "video"); }
+    } catch (e) {}
+  }, 700);
 
   function gcInvite(p){
     if (!p || !p.callId || gc || gcInv || (typeof call !== "undefined" && call)) return;

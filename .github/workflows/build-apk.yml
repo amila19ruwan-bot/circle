@@ -2545,6 +2545,15 @@ jobs:
                 @JavascriptInterface
                 public String getPendingAccept() { return CallHelper.getPendingAccept(); }
 
+                /* group call accepted on the native ring screen: "callId|kind", once, within 60s */
+                @JavascriptInterface
+                public String takePendingGroup() {
+                  String g = CallHelper.pendingGroup;
+                  if (g == null || g.isEmpty()) return "";
+                  CallHelper.pendingGroup = "";
+                  return System.currentTimeMillis() - CallHelper.pendingGroupAt > 60000 ? "" : g;
+                }
+
                 @JavascriptInterface
                 public void clearPendingAccept() { CallHelper.pendingAcceptId = ""; }
 
@@ -3110,6 +3119,8 @@ jobs:
             }
             public static volatile boolean foreground = false;
             public static volatile String pendingAcceptId = "";
+            public static volatile String pendingGroup = "";
+            public static volatile long pendingGroupAt = 0;
             public static volatile long pendingAt = 0;
             public static volatile String pendingName = "";
             public static volatile String pendingKind = "audio";
@@ -3536,21 +3547,8 @@ jobs:
                 return;
               }
               if ("group_call".equals(type)) {
-                try {
-                  String who = d.get("callerName") == null ? "A friend" : d.get("callerName");
-                  NotificationManager gnm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                  if (Build.VERSION.SDK_INT >= 26) {
-                    NotificationChannel gch = new NotificationChannel("group_calls", "Group calls", NotificationManager.IMPORTANCE_HIGH);
-                    gnm.createNotificationChannel(gch);
-                  }
-                  Intent gi = new Intent(this, MainActivity.class);
-                  gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                  PendingIntent gp = PendingIntent.getActivity(this, 21, gi, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-                  Notification.Builder gb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "group_calls") : new Notification.Builder(this);
-                  gb.setSmallIcon(getApplicationInfo().icon).setContentTitle(who + " is calling").setContentText("Group " + ("audio".equals(d.get("callKind")) ? "voice" : "video") + " call - tap to join")
-                    .setCategory(Notification.CATEGORY_CALL).setAutoCancel(true).setContentIntent(gp).setTimeoutAfter(45000L);
-                  gnm.notify(7421, gb.build());
-                } catch (Exception e) { }
+                /* app open: the web page shows its own group-call screen; otherwise ring like a normal call */
+                if (!CallHelper.foreground) showCall(d);
                 return;
               }
               if ("call_cancel".equals(type)) {
@@ -3574,11 +3572,18 @@ jobs:
               if (name == null) name = "";
               String avatar = d.get("avatar") == null ? "" : d.get("avatar");
               String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
+              final boolean isGroup = "group_call".equals(d.get("type"));
               if (CallHelper.isDone(callId)) return;
 
               CallHelper.startRing(getApplicationContext());
-              CallHelper.watchCancel(getApplicationContext(), callId);
-              CallHelper.sendRinging(getApplicationContext(), callerId, callId);
+              if (!isGroup) {
+                CallHelper.watchCancel(getApplicationContext(), callId);
+                CallHelper.sendRinging(getApplicationContext(), callerId, callId);
+              } else {
+                /* a group invite that nobody answers stops ringing after 45 seconds */
+                final String gid = callId;
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (!CallHelper.isDone(gid) && !CallHelper.isAccepted(gid)) { CallHelper.markDone(gid); CallHelper.stopRing(); try { ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(CallHelper.NOTIF_ID); } catch (Exception e) { } IncomingCallActivity.dismiss(gid); } }, 45000L);
+              }
 
               /* the push had no name (shows "Circle"): look the caller up */
               if (name.trim().isEmpty() || "Circle".equals(name)) {
@@ -3603,13 +3608,13 @@ jobs:
               Intent full = new Intent(this, IncomingCallActivity.class);
               full.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
               full.putExtra("callId", callId).putExtra("callerId", callerId).putExtra("callerName", name)
-                  .putExtra("avatar", avatar).putExtra("callKind", kind);
+                  .putExtra("avatar", avatar).putExtra("callKind", kind).putExtra("group", isGroup);
               PendingIntent fullPi = PendingIntent.getActivity(this, 13, full, flags);
 
               Intent acc = new Intent(this, IncomingCallActivity.class);
               acc.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
               acc.putExtra("callId", callId).putExtra("callerId", callerId).putExtra("callerName", name)
-                  .putExtra("avatar", avatar).putExtra("callKind", kind).putExtra("autoAccept", true);
+                  .putExtra("avatar", avatar).putExtra("callKind", kind).putExtra("autoAccept", true).putExtra("group", isGroup);
               PendingIntent accPi = PendingIntent.getActivity(this, 11, acc, flags);
 
               Intent dec = new Intent(this, CallActionReceiver.class);
@@ -3753,6 +3758,7 @@ jobs:
 
             private static IncomingCallActivity current;
             private String callId = "", callerId = "", callerName = "Circle", avatar = "", callKind = "audio";
+            private boolean isGroupCall = false;
             private final Handler h = new Handler(Looper.getMainLooper());
             private android.webkit.WebView warm;
 
@@ -3831,6 +3837,7 @@ jobs:
               if (in.getStringExtra("callerName") != null) callerName = in.getStringExtra("callerName");
               if (in.getStringExtra("avatar") != null) avatar = in.getStringExtra("avatar");
               if (in.getStringExtra("callKind") != null) callKind = in.getStringExtra("callKind");
+              isGroupCall = in.getBooleanExtra("group", false);
               boolean video = "video".equals(callKind);
               if (callId != null && !callId.isEmpty()) CallHelper.nativeSeen.add(callId);
 
@@ -4073,7 +4080,7 @@ jobs:
             CallHelper.markDone(callId);
               CallHelper.stopRing();
               cancelNotif();
-              CallHelper.sendDecline(getApplicationContext(), callerId, callId);
+              if (!isGroupCall) CallHelper.sendDecline(getApplicationContext(), callerId, callId);
               finish();
             }
 
@@ -4081,6 +4088,19 @@ jobs:
               stopCam();
               CallHelper.stopRing();
               cancelNotif();
+              if (isGroupCall) {
+                /* group call: open the app, the web page joins the call */
+                CallHelper.markDone(callId);
+                CallHelper.pendingGroup = callId + "|" + callKind;
+                CallHelper.pendingGroupAt = System.currentTimeMillis();
+                try {
+                  Intent gi = new Intent(this, MainActivity.class);
+                  gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                  startActivity(gi);
+                } catch (Exception e) { }
+                finish();
+                return;
+              }
               final Runnable launch = new Runnable() {
                 long waitStart = 0;
                 public void run() {
