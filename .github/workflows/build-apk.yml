@@ -460,9 +460,28 @@ jobs:
           static final java.util.Set<String> joinedPeers = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
           /* sends one call message to the other person's channel (joins it first the first time) */
+          /* the same message through the Realtime REST endpoint: used when the socket is down or still joining,
+             and always for the one-time steps (accept / answer / end), so a slow socket never stalls the call */
+          static void restSend(final String peer, final JSONObject payload) {
+            new Thread(() -> {
+              try {
+                JSONObject msg = new JSONObject().put("topic", "call-" + peer).put("event", "sig").put("private", false).put("payload", payload);
+                Request rq = new Request.Builder()
+                  .url("https://" + HOST + "/realtime/v1/api/broadcast")
+                  .addHeader("apikey", KEY).addHeader("Authorization", "Bearer " + KEY)
+                  .post(RequestBody.create(new JSONObject().put("messages", new JSONArray().put(msg)).toString(), MediaType.parse("application/json")))
+                  .build();
+                try (Response r = http.newCall(rq).execute()) { Log.d(TAG, "rest sig " + payload.optString("type") + " " + r.code()); }
+              } catch (Exception e) { Log.w(TAG, "rest sig: " + e); }
+            }).start();
+          }
           static synchronized void sendTo(String peer, JSONObject payload) {
             if (peer == null || token == null) return;
-            if (ws == null || !wsOpen) { offlineQ.add(new Object[]{peer, payload}); return; } /* socket is down: send when it is back */
+            String ty0 = payload.optString("type");
+            boolean oneShot = "accept".equals(ty0) || "answer".equals(ty0) || "end".equals(ty0) || "decline".equals(ty0) || "cam".equals(ty0);
+            boolean sockReady = ws != null && wsOpen && joinedPeers.contains(peer) && !pendingSend.containsKey(peer);
+            if (oneShot || !sockReady) restSend(peer, payload);
+            if (ws == null || !wsOpen) { offlineQ.add(new Object[]{peer, payload}); if (token != null) h.post(() -> { if (ws == null || !wsOpen) connect(); }); return; } /* socket is down: send when it is back */
             try {
               String topic = "realtime:call-" + peer;
               if (pendingSend.containsKey(peer)) { pendingSend.get(peer).add(payload); return; } /* join still in flight: queue it */
@@ -535,6 +554,19 @@ jobs:
                 .putExtra("avatar", "").putExtra("callKind", inner.optString("kind", "audio"));
             if (NativeSignal.foreground) { appCtx.startActivity(full); return; }
             CallHelper.CallRingService.start(appCtx, id, from, inner.optString("name", ""), inner.optString("kind", "audio"));
+            /* phone locked / screen off (app was open before locking): wake the screen and show the call screen on the lock screen */
+            try {
+              android.app.KeyguardManager km = (android.app.KeyguardManager) appCtx.getSystemService(android.content.Context.KEYGUARD_SERVICE);
+              android.os.PowerManager pm = (android.os.PowerManager) appCtx.getSystemService(android.content.Context.POWER_SERVICE);
+              boolean locked = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+              if (locked && pm != null) {
+                @SuppressWarnings("deprecation")
+                android.os.PowerManager.WakeLock wl = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                    | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP | android.os.PowerManager.ON_AFTER_RELEASE, "circle:wsring");
+                wl.acquire(30000);
+              }
+              if (locked && (CallHelper.canOverlay(appCtx) || CallHelper.canFullScreen(appCtx))) appCtx.startActivity(full);
+            } catch (Exception e) { }
           }
 
           static void retry() {
@@ -672,6 +704,7 @@ jobs:
               diagRoute("start");
               NativeCallActivity.status("Connecting");
               iceReady = false; lastOfferSdp = "";
+              try { if (NativeSignal.ws == null || !NativeSignal.wsOpen) NativeSignal.h.post(NativeSignal::connect); } catch (Exception e) { }
               /* accept goes out at once (the caller starts sending its offer); TURN + engine load at the same time */
               new Thread(() -> {
                 try {
@@ -836,6 +869,7 @@ jobs:
             static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
             static void setVideoOn(boolean on) { if (vTrack != null) vTrack.setEnabled(on); }
             static String lastOfferSdp = "";
+            static String lastAnswerSdp = "";
             /* camera turned on during an audio call: start it, add the video track and send a new offer (renegotiation) */
             /* audio call: the video track is part of the connection from the start (no new offer later), but it stays off */
             static void prepareVideoTrack() {
@@ -1043,6 +1077,8 @@ jobs:
               if (pc == null || callId == null || pc.signalingState() != PeerConnection.SignalingState.HAVE_LOCAL_OFFER) return;
               try {
                 String sdp = p.getJSONObject("sdp").getString("sdp");
+                if (sdp.equals(lastAnswerSdp)) return; /* the same answer twice (socket + REST copy) */
+                lastAnswerSdp = sdp;
                 outAnswered = true;
                 pc.setRemoteDescription(new SdpObserverAdapter(), new SessionDescription(SessionDescription.Type.ANSWER, sdp));
                 NativeCallActivity.status("Connecting");
