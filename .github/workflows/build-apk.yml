@@ -1821,7 +1821,7 @@ jobs:
               flipColV = flipCol;
               flipCol.setVisibility(NativeCallActivity.audioOnly ? View.GONE : View.VISIBLE);
               /* add people: the call becomes a group call */
-              ImageView bAdd = mkIcon(android.R.drawable.ic_menu_add, 0x66222233, 58);
+              ImageView bAdd = mkIcon(R.drawable.ic_person_add, 0x66222233, 58);
               bAdd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { GroupCall.upgradeFrom1to1(NativeCallScreen.this); } });
               bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
               /* Add sits in the top-right corner and comes and goes with the bar */
@@ -3044,6 +3044,14 @@ jobs:
             <path android:fillColor="#FFFFFFFF" android:pathData="M17,10 L22,7 L22,17 L17,14 Z" />
           </vector>
           XML
+          cat > drawable/ic_person_add.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M9,12 A4,4 0 1,0 9,4 A4,4 0 1,0 9,12 Z" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M1.5,20 C1.5,16.2 5,14.2 9,14.2 C13,14.2 16.5,16.2 16.5,20 L16.5,21 L1.5,21 Z" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M19.5,7 L19.5,13 M16.5,10 L22.5,10" />
+          </vector>
+          XML
           cat > drawable/ic_flip_cam.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
@@ -3683,6 +3691,12 @@ jobs:
               if ("group_call".equals(type)) {
                 /* the APK always rings natively (the web page shows no invite inside the APK) */
                 showCall(d);
+                return;
+              }
+              if ("gc_left".equals(type)) {
+                /* someone left the group call: update the call screen at once (the last person left ends the call here) */
+                String id = d.get("callId");
+                if (id != null && id.equals(GroupCall.callId)) GroupCall.tickNow();
                 return;
               }
               if ("call_cancel".equals(type)) {
@@ -4659,6 +4673,9 @@ jobs:
             }
 
             /* every 2.5s: who is in the call; receive the tracks of anybody new */
+            static final Runnable TICK = GroupCall::tick;
+            /* somebody left: update now instead of at the next 2-second tick */
+            static void tickNow() { ui.removeCallbacks(TICK); ui.post(TICK); }
             static void tick() {
               if (!active() || work == null) return;
               work.execute(() -> {
@@ -4727,7 +4744,7 @@ jobs:
                     } catch (Exception x) { diag("rejoin failed: " + x); }
                   }
                 }
-                ui.postDelayed(GroupCall::tick, 2500);
+                ui.removeCallbacks(TICK); ui.postDelayed(TICK, 2000);
               });
             }
 
@@ -4906,7 +4923,10 @@ jobs:
                 getWindow().setStatusBarColor(0xFF0D0D12);
                 LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0D0D12);
                 title = new TextView(this); title.setTextColor(Color.WHITE); title.setTextSize(15); title.setGravity(Gravity.CENTER); title.setPadding(0, dp(14), 0, dp(10));
-                root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+                /* the title row (people in call and the timer) also holds the Add button at its right end */
+                FrameLayout titleRow = new FrameLayout(this);
+                titleRow.addView(title, new FrameLayout.LayoutParams(-1, -2));
+                root.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
                 grid = new LinearLayout(this); grid.setOrientation(LinearLayout.VERTICAL); grid.setPadding(dp(4), 0, dp(4), 0);
                 FrameLayout stage = new FrameLayout(this);
                 stage.addView(grid, new FrameLayout.LayoutParams(-1, -1));
@@ -4917,11 +4937,11 @@ jobs:
                 stage.addView(selfBox, slp);
                 /* Add: a round button in the top-right corner; it comes and goes with the bottom bar */
                 addTop = new ImageView(this);
-                addTop.setImageResource(android.R.drawable.ic_menu_add); addTop.setColorFilter(0xFFFFFFFF);
+                addTop.setImageResource(R.drawable.ic_person_add); addTop.setColorFilter(0xFFFFFFFF);
                 addTop.setBackground(disc(false)); addTop.setPadding(dp(10), dp(10), dp(10), dp(10)); addTop.setElevation(dp(8));
                 addTop.setOnClickListener(x -> addPeople(this));
-                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END); alp.setMargins(0, dp(8), dp(10), 0);
-                stage.addView(addTop, alp);
+                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END); alp.setMargins(0, dp(4), dp(10), 0);
+                titleRow.addView(addTop, alp);
                 root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
                 /* bottom bar: the same look as the one-to-one call (round icons with a blue ring and a label under each) */
                 bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER);

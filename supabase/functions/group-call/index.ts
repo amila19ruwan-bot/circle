@@ -101,6 +101,19 @@ Deno.serve(async (req) => {
         }).catch(() => {})));
     };
 
+    // tell the phones still in the call that someone left, so they update at once (a silent data push)
+    const poke = async (cid: string, ids: string[]) => {
+      const saRaw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
+      if (!saRaw || !ids.length) return;
+      const sa = JSON.parse(saRaw), access = await fcmAccess(sa);
+      const { data: subs } = await admin.from("push_subscriptions").select("endpoint").in("user_id", ids);
+      await Promise.all((subs || []).filter((s: any) => s.endpoint.startsWith("fcm:")).map((s: any) =>
+        fetch("https://fcm.googleapis.com/v1/projects/" + sa.project_id + "/messages:send", {
+          method: "POST", headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" },
+          body: JSON.stringify({ message: { token: s.endpoint.slice(4), data: { type: "gc_left", callId: cid }, android: { priority: "HIGH", ttl: "20s" } } }),
+        }).catch(() => {})));
+    };
+
     if (act === "create") {
       const kind = b.kind === "audio" ? "audio" : "video";
       const ids = (await friendsOf([...new Set((b.invite || []).map(String))] as string[])).slice(0, MAX - 1);
@@ -220,8 +233,9 @@ Deno.serve(async (req) => {
     }
     if (act === "leave") {
       await touch({ state: "left", session_id: null, tracks: [] });
-      const { count } = await admin.from("group_call_members").select("user_id", { count: "exact", head: true }).eq("call_id", callId).eq("state", "joined");
-      if (!count) await admin.from("group_calls").update({ ended_at: new Date().toISOString() }).eq("id", callId);
+      const { data: still } = await admin.from("group_call_members").select("user_id").eq("call_id", callId).eq("state", "joined");
+      if (!still || !still.length) await admin.from("group_calls").update({ ended_at: new Date().toISOString() }).eq("id", callId);
+      else await later(poke(callId, still.map((r: any) => r.user_id)));
       return json({ ok: true });
     }
     return json({ error: "unknown action" }, 400);

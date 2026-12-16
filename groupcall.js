@@ -96,7 +96,7 @@
   /* tap a group row: the people picker opens with that group already ticked */
   window.gcOpenGroup = async function(i){
     const g = gcGroups[i]; if (!g) return;
-    await openGroupPicker(g.people.map(p => p.id));
+    await openGroupPicker(g.people.map(p => p.id), true);
   };
   let gcStarting = false;
   async function gcStart(invite, kind){
@@ -126,22 +126,28 @@
   }
 
   /* ---------- start: pick friends ---------- */
-  window.openGroupPicker = async function(pre){
+  window.openGroupPicker = async function(pre, only){
     const preSet = new Set(Array.isArray(pre) ? pre : []);
     if (gc) return soon("You are already in a group call");
     if (typeof call !== "undefined" && call) return soon("Finish the current call first");
     const { data: fr } = await sb.from("friendships").select("requester,addressee").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`);
     const ids = (fr || []).map(f => f.requester === me.id ? f.addressee : f.requester).filter(i => !(typeof blockSet !== "undefined" && blockSet.has(i)));
     if (!ids.length) return soon("Add some friends first");
-    const { data: ps } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids).order("name");
+    /* a group from Recents: only the people of that group, not the whole friends list */
+    const { data: ps } = await sb.from("profiles").select("id,name,avatar_url").in("id", only ? ids.filter(i => preSet.has(i)) : ids).order("name");
     const d = document.createElement("div"); d.id = "gc-pick";
-    d.innerHTML = `<div class="gcp"><div class="gcp-h"><button onclick="gcPickClose()" aria-label="Close">✕</button><b>New group call</b><span id="gcp-n">0/7</span></div>
+    d.innerHTML = `<div class="gcp"><div class="gcp-h"><button onclick="gcPickClose()" aria-label="Close">✕</button><b>${only ? "Group call" : "New group call"}</b><span id="gcp-n">0/7</span></div>
       <div class="gcp-l">${(ps || []).map(p => `<label class="gcp-r"><input type="checkbox" value="${E(p.id)}"${preSet.has(p.id) ? " checked" : ""} onchange="gcPickCount()">${avatar(p.name, false, p.avatar_url, p.id)}<span>${E(p.name)}</span></label>`).join("")}</div>
       <div class="gcp-f"><button class="btn alt" onclick="gcPickGo('audio')">📞 Voice</button><button class="btn" onclick="gcPickGo('video')">📹 Video</button></div></div>`;
     document.body.appendChild(d);
     if (preSet.size) gcPickCount();
+    /* phone Back closes this sheet first */
+    if (typeof ovOpen === "function") ovOpen("gcpick", () => { const x = document.getElementById("gc-pick"); if (x) x.remove(); });
   };
-  window.gcPickClose = function(){ const d = document.getElementById("gc-pick"); if (d) d.remove(); };
+  window.gcPickClose = function(){
+    if (typeof ovClose === "function" && ovClose("gcpick")) return;
+    const d = document.getElementById("gc-pick"); if (d) d.remove();
+  };
   window.gcPickCount = function(){
     const boxes = [...document.querySelectorAll("#gc-pick input:checked")];
     if (boxes.length > 7){ boxes[boxes.length - 1].checked = false; soon("Up to 8 people with you"); }
