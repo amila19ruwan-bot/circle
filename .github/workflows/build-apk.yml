@@ -3446,8 +3446,8 @@ jobs:
               Map<String, String> d = m.getData();
               String type = d.get("type");
               if ("call".equals(type)) {
-                /* if the app is open, the web app rings by itself */
-                if (!CallHelper.foreground) showCall(d);
+                /* always ring natively: inside the APK the web page never shows an incoming-call screen, even when the app is open */
+                showCall(d);
                 return;
               }
               if ("call_cancel".equals(type)) {
