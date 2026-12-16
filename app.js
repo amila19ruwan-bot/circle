@@ -492,6 +492,16 @@ function toggleSave(id){
 const APP_URL = "https://circle-indol-tau.vercel.app/";
 async function shareIt(data){
   const text = [data.text, data.url].filter(Boolean).join("\n");
+  /* a photo or voice message goes out as the real file, not a link */
+  if (data.file){
+    try { if (window.CircleNative && CircleNative.shareFile){ CircleNative.shareFile(data.title || "Circle", data.text || "", data.file, data.mime || ""); return; } } catch (e) {}
+    try {
+      const r = await fetch(data.file), b = await r.blob();
+      const ext = (b.type.split("/")[1] || "bin").split(";")[0].replace("mpeg", "mp3");
+      const f = new File([b], (data.name || "circle") + "." + ext, { type: b.type || data.mime || "" });
+      if (navigator.canShare && navigator.canShare({ files: [f] })){ await navigator.share({ files: [f], text: data.text || "" }); return; }
+    } catch (e) { if (e && e.name === "AbortError") return; }
+  }
   try { if (window.CircleNative && CircleNative.shareText){ CircleNative.shareText(data.title || "Circle", text); return; } } catch (e) {}
   try { if (navigator.share){ await navigator.share({ title: data.title || "Circle", text: data.text || "", url: data.url || undefined }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
   try { await navigator.clipboard.writeText(text); soon("Link copied"); } catch (e) { prompt("Copy this:", text); }
@@ -500,7 +510,7 @@ async function sharePost(id){
   const p = feed.find(x => x.id === id); if (!p) return;
   shareIt({ text: (p.body || "A photo on Circle").slice(0, 200), url: p.image_url || APP_URL });
 }
-function sharePhoto(){ const s = $("lb-img") && $("lb-img").src; if (s && !s.startsWith("blob:")) shareIt({ text: "Photo from Circle", url: s }); }
+function sharePhoto(){ const s = $("lb-img") && $("lb-img").src; if (s && !s.startsWith("blob:")) shareIt({ url: s, file: s, mime: "image/jpeg", name: "Circle-photo" }); }
 function shareApp(){ shareIt({ text: "Join me on Circle, a private app for friends and family:", url: APP_URL + (me ? "?inv=" + me.id : "") }); }
 const REACTS = { like: ["👍", "Like"], love: ["❤️", "Love"], haha: ["😂", "Haha"], wow: ["😮", "Wow"], sad: ["😢", "Sad"], angry: ["😡", "Angry"] };
 const rkey = l => REACTS[l.reaction] ? l.reaction : "like";
@@ -942,8 +952,23 @@ function startRealtime(){
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: "receiver=eq." + me.id }, p => onIncoming(p.new))
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: "sender=eq." + me.id }, p => {
         if (cur && cur.t === "chat" && p.new && cur.id === p.new.receiver) loadChat(false);
+        else listRefresh();
       })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: "sender=eq." + me.id }, p => {
+        /* a message I sent (from this phone or another): the chat goes to the top at once */
+        if (p.new) touchRecent(p.new.receiver);
+        listRefresh();
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: "receiver=eq." + me.id }, () => listRefresh())
+
       .subscribe(st => { rtOk = st === "SUBSCRIBED"; });
+  } catch (e) {}
+  /* calls get their own channel, so a problem here can never stop the message channel */
+  try {
+    sb.channel("calls-" + me.id)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "call_log", filter: "callee=eq." + me.id }, p => { if (p.new) touchRecent(p.new.caller); listRefresh(); })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "call_log", filter: "caller=eq." + me.id }, p => { if (p.new) touchRecent(p.new.callee); listRefresh(); })
+      .subscribe();
   } catch (e) {}
 }
 function onIncoming(m){
@@ -952,9 +977,19 @@ function onIncoming(m){
   const inThis = cur && cur.t === "chat" && cur.id === m.sender;
   /* only a fresh message makes a sound (nothing when the app is just being opened) */
   if (Date.now() - new Date(m.created_at || Date.now()).getTime() < 15000 && Date.now() - (window.__t0 || 0) > 5000) tone("in");
+  touchRecent(m.sender);
   if (inThis) loadChat(false);
-  else { refreshBell(); if (cur && cur.t === "inbox") renderInbox(); }
+  else { refreshBell(); listRefresh(); }
 }
+/* the chat list refreshes by itself (no loading flash) when something arrives, is sent, or a call happens */
+let listT = null;
+function listRefresh(){
+  if (!(cur && cur.t === "inbox")) return;
+  clearTimeout(listT);
+  listT = setTimeout(() => { if (cur && cur.t === "inbox") renderInbox(true); }, 250);
+}
+setInterval(() => { if (!document.hidden && me && cur && cur.t === "inbox") renderInbox(true); }, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) listRefresh(); });
 
 /* ---------- online status: Realtime presence + last_seen heartbeat ---------- */
 let pres = null, onlineIds = new Set(), presOk = false, seenAt = {}, seenOk = false;
@@ -1062,17 +1097,21 @@ function msgState(m){ return m.pending ? "sending" : (m.read_at && !m.hide_seen)
 const TICK1 = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>`;
 const TICK2 = `<svg class="tk tk2" viewBox="0 0 22 16" aria-hidden="true"><path d="M2 8.5l3.2 3.2L12 5"/><path d="M9 11.5l.7.7L18 5"/></svg>`;
 const TICKW = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>`;
-function tickHtml(s){ return s === "sending" ? TICKW : s === "sent" ? TICK1 : TICK2; }
+const TICKD = `<svg class="tk tkd" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/></svg>`;
+/* red: one tick = sent, two ticks = delivered, a round dot = seen */
+function tickHtml(s){ return s === "sending" ? TICKW : s === "sent" ? TICK1 : s === "delivered" ? TICK2 : TICKD; }
 
 /* avatar with a green dot that shows only while that person is online */
 function avOn(p){ return `<span class="avwrap${isOn(p.id) ? " on" : ""}" data-uid="${p.id}">${avatar(p.name, true, p.avatar_url)}<i class="dot"></i></span>`; }
 function newChat(){ const s = $("start-chat"); if (s) s.scrollIntoView({ behavior: "smooth", block: "start" }); else go("friends"); }
-async function renderInbox(){
-  $("main").innerHTML = `<div class="empty">Loading…</div>`;
-  const [{ data, error }, { data: fa }] = await Promise.all([
+async function renderInbox(quiet){
+  if (quiet !== true) $("main").innerHTML = `<div class="empty">Loading…</div>`;
+  const scr = [$("main").scrollTop, window.scrollY];
+  const [{ data, error }, { data: fa }, cl] = await Promise.all([
     sb.from("messages").select("*").or(`sender.eq.${me.id},receiver.eq.${me.id}`).order("created_at", { ascending: false }).limit(300),
     sb.from("friendships").select("requester,addressee").eq("status", "accepted")
-      .or(`requester.eq.${me.id},addressee.eq.${me.id}`)
+      .or(`requester.eq.${me.id},addressee.eq.${me.id}`),
+    sb.from("call_log").select("caller,callee,kind,created_at").or(`caller.eq.${me.id},callee.eq.${me.id}`).order("created_at", { ascending: false }).limit(100).then(r => r, () => ({ data: [] }))
   ]);
   if (!(cur && cur.t === "inbox")) return;
   if (error){ $("main").innerHTML = `<div class="empty">${esc(msgErr(error.message))}</div>`; return; }
@@ -1081,6 +1120,12 @@ async function renderInbox(){
     const o = m.sender === me.id ? m.receiver : m.sender;
     let c = conv.get(o); if (!c){ c = { id: o, last: m, unread: 0 }; conv.set(o, c); }
     if (m.receiver === me.id && !m.read_at) c.unread++;
+  });
+  /* calls (answered or not) also count: a call newer than the last message shows as the last line and moves the chat up */
+  ((cl && cl.data) || []).forEach(r => {
+    const o = r.caller === me.id ? r.callee : r.caller, t = Date.parse(r.created_at) || 0;
+    let c = conv.get(o); if (!c){ c = { id: o, last: null, unread: 0 }; conv.set(o, c); }
+    if (!c.call || t > c.call.t) c.call = { t, kind: r.kind, out: r.caller === me.id };
   });
   pins.forEach(pid => { if (!conv.has(pid)) conv.set(pid, { id: pid, last: null, unread: 0 }); });
   const rc0 = recentMap();
@@ -1091,12 +1136,15 @@ async function renderInbox(){
   if (!(cur && cur.t === "inbox")) return;
   let h = `<div class="gbar"><button class="gbtn" onclick="go('groups')"><span aria-hidden="true">👥</span>Groups</button></div>`;
   if (conv.size){
-    const rc = recentMap(), ts = c => Math.max(c.last ? Date.parse(c.last.created_at) || 0 : 0, rc[c.id] || 0);
+    const rc = recentMap(), ts = c => Math.max(c.last ? Date.parse(c.last.created_at) || 0 : 0, c.call ? c.call.t : 0, rc[c.id] || 0);
     const list = [...conv.values()].sort((a, b) => { const x = pins.indexOf(a.id), y = pins.indexOf(b.id); return x > -1 && y > -1 ? x - y : x > -1 ? -1 : y > -1 ? 1 : ts(b) - ts(a); });
     h += list.map(c => {
       const p = ppl[c.id]; if (!p) return "";
       const pinned = pins.includes(c.id), L = c.last, mine = L && L.sender === me.id;
-      return `<div class="card crow${c.unread ? " un" : ""}" onclick="openChat('${c.id}')">${avOn(p)}<div class="mid"><div class="top"><span class="name">${esc(p.name)}</span><span class="tr"><span class="meta">${L ? ago(L.created_at) : ""}</span><button class="pinb${pinned ? " on" : ""}" onclick="event.stopPropagation();togglePin('${c.id}')" aria-label="Pin chat">📌</button></span></div><div class="last">${L ? (mine && cfg.ticks ? `<span class="tkl s-${msgState(L)}">${tickHtml(msgState(L))}</span>` : "") + esc(L.body) : "Tap to send a message"}</div></div><div class="qcalls"><button class="qb grn" onclick="event.stopPropagation();callFromList('${c.id}','audio')" aria-label="Voice call">${ICON_PHONE}</button><button class="qb blu" onclick="event.stopPropagation();callFromList('${c.id}','video')" aria-label="Video call">${ICON_VIDEO}</button></div>${c.unread ? `<span class="ubadge">${c.unread > 9 ? "9+" : c.unread}</span>` : ""}</div>`;
+      const callNew = c.call && (!L || c.call.t > (Date.parse(L.created_at) || 0));
+      const lastHtml = callNew ? `<span class="clast">${c.call.out ? "↗" : "↙"} ${c.call.kind === "video" ? "📹 Video call" : "📞 Voice call"}</span>` : L ? (mine && cfg.ticks ? `<span class="tkl s-${msgState(L)}">${tickHtml(msgState(L))}</span>` : "") + esc(L.body) : "Tap to send a message";
+      const lastAt = callNew ? c.call.t : L ? L.created_at : 0;
+      return `<div class="card crow${c.unread ? " un" : ""}" onclick="openChat('${c.id}')">${avOn(p)}<div class="mid"><div class="top"><span class="name">${esc(p.name)}</span><span class="tr"><span class="meta">${lastAt ? ago(lastAt) : ""}</span><button class="pinb${pinned ? " on" : ""}" onclick="event.stopPropagation();togglePin('${c.id}')" aria-label="Pin chat">📌</button></span></div><div class="last">${lastHtml}</div></div><div class="qcalls"><button class="qb grn" onclick="event.stopPropagation();callFromList('${c.id}','audio')" aria-label="Voice call">${ICON_PHONE}</button><button class="qb blu" onclick="event.stopPropagation();callFromList('${c.id}','video')" aria-label="Video call">${ICON_VIDEO}</button></div>${c.unread ? `<span class="ubadge">${c.unread > 9 ? "9+" : c.unread}</span>` : ""}</div>`;
     }).join("");
   } else {
     h += `<div class="empty">No messages yet. Pick a friend below to start chatting.</div>`;
@@ -1108,6 +1156,7 @@ async function renderInbox(){
     h += `<div class="empty">Add some friends first, then you can message them.</div>`;
   }
   $("main").innerHTML = h; refreshSeen();
+  if (quiet === true){ try { $("main").scrollTop = scr[0]; window.scrollTo(0, scr[1]); } catch (e) {} }
 }
 /* Groups page: start a new group call, and the groups you called before (live ones can be joined) */
 function renderGroups(){
@@ -1334,7 +1383,9 @@ function msgMenu(mid){
   const voice = !!(m.image_url && m.body === "🎤 Voice message"), photo = !!(m.image_url && !voice);
   const txt = m.image_url ? (photo && m.body !== "📷 Photo" ? m.body : "") : m.body;
   const items = [
-    { label: "📤 Share", fn: () => shareIt({ text: txt || (voice ? "Voice message from Circle" : "Photo from Circle"), url: m.image_url || "" }) },
+    { label: "📤 Share", fn: () => m.image_url
+      ? shareIt({ text: txt, url: m.image_url, file: m.image_url, mime: voice ? "audio/mp4" : "image/jpeg", name: voice ? "Circle-voice" : "Circle-photo" })
+      : shareIt({ text: txt }) },
     { label: "↪️ Forward to a friend", fn: () => forwardMsg(m) }
   ];
   if (txt) items.push({ label: "📋 Copy text", fn: async () => { try { await navigator.clipboard.writeText(txt); soon("Copied"); } catch (e) { prompt("Copy this:", txt); } } });

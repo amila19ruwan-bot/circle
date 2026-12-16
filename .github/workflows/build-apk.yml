@@ -766,7 +766,7 @@ jobs:
               cam = en.createCapturer(front, null);
               camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
               vSrc = pcf.createVideoSource(false);
-              cam.initialize(camHelper, ctx.getApplicationContext(), vSrc.getCapturerObserver());
+              cam.initialize(camHelper, ctx.getApplicationContext(), Beauty.wrap(vSrc.getCapturerObserver()));
               cam.startCapture(640, 480, 20);
               vTrack = pcf.createVideoTrack("circle-video", vSrc);
               pc.addTrack(vTrack, Collections.singletonList("circle"));
@@ -908,7 +908,7 @@ jobs:
               camFront = en.isFrontFacing(front);
               cam = en.createCapturer(front, null);
               camHelper = SurfaceTextureHelper.create("circle-cam", egl.getEglBaseContext());
-              cam.initialize(camHelper, ctx.getApplicationContext(), vSrc.getCapturerObserver());
+              cam.initialize(camHelper, ctx.getApplicationContext(), Beauty.wrap(vSrc.getCapturerObserver()));
               cam.startCapture(640, 480, 20);
             }
 
@@ -1214,7 +1214,7 @@ jobs:
                   try {
                     if (!GroupCall.active()) { hide(); return; }
                     /* the box shows my own camera */
-                    org.webrtc.VideoTrack rt = GroupCall.camOff ? null : GroupCall.vTrack; String who = "@me";
+                    org.webrtc.VideoTrack rt = (GroupCall.camOff || ScreenShare.on) ? null : GroupCall.vTrack; String who = "@me";
                     if (vr != null) vr.setMirror(GroupCall.front && !ScreenShare.on);
                     if (vr != null && rt != attached) {
                       try { if (attached != null) attached.removeSink(vr); } catch (Exception x) { }
@@ -1527,7 +1527,7 @@ jobs:
               int rank;
               if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED") || t.contains("Video received")) { t = "Connected"; rank = 4; }
               else if (t.equals("Calling...")) { t = "Calling"; rank = 1; }
-              else if (t.startsWith("Sent: ring ") || t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
+              else if (t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
               else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.equals("Got: accept") || t.equals("Got: offer") || t.equals("Got: answer")) { t = "Connecting"; rank = 3; }
               else if (t.equals("No answer") || t.startsWith("No camera") || t.startsWith("Camera error")) rank = 0;
               else return; /* internal steps (signal, ice, camera) are not shown */
@@ -1652,12 +1652,38 @@ jobs:
             ImageView addTopV;
             float boxK = 0f;
             android.animation.ValueAnimator boxAnim;
+            /* Flip and Beauty sit beside Add in the top-right corner (video calls only) */
+            ImageView flipTopV, beautyTopV;
+            void fadeCtl(final View v, boolean on) {
+              if (v == null) return;
+              v.animate().cancel();
+              if (on) { v.setVisibility(View.VISIBLE); v.bringToFront(); v.animate().alpha(1f).setDuration(200).start(); }
+              else v.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
+            }
+            ImageView topBtn(int res) {
+              ImageView iv = new ImageView(this);
+              iv.setImageResource(res); iv.setColorFilter(0xFFFFFFFF);
+              iv.setBackground(discD(false));
+              iv.setPadding(dp(10), dp(10), dp(10), dp(10));
+              if (NativeCallActivity.audioOnly) iv.setVisibility(View.GONE);
+              return iv;
+            }
+            FrameLayout.LayoutParams topLp(int endDp) {
+              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(46), dp(46));
+              lp.gravity = Gravity.TOP | Gravity.END;
+              lp.setMargins(0, dp(10), dp(endDp), 0);
+              return lp;
+            }
+            void paintBeauty() {
+              if (beautyTopV == null) return;
+              beautyTopV.setBackground(discD(Beauty.level > 0));
+              beautyTopV.setColorFilter(Beauty.level > 0 ? 0xFF111111 : 0xFFFFFFFF);
+            }
             void setCtlShown(boolean on) {
-              if (addTopV != null) {
-                addTopV.animate().cancel();
-                if (on) { addTopV.setVisibility(View.VISIBLE); addTopV.bringToFront(); addTopV.animate().alpha(1f).setDuration(200).start(); }
-                else addTopV.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { if (addTopV != null) addTopV.setVisibility(View.INVISIBLE); } }).start();
-              }
+              fadeCtl(addTopV, on);
+              boolean vid = !NativeCallActivity.audioOnly;
+              fadeCtl(flipTopV, on && vid);
+              fadeCtl(beautyTopV, on && vid);
               float to = on ? 1f : 0f;
               if (boxAnim != null) boxAnim.cancel();
               boxAnim = android.animation.ValueAnimator.ofFloat(boxK, to);
@@ -1693,20 +1719,29 @@ jobs:
               barH.postDelayed(hideBarR, 10000L);
             }
 
+            /* a tap on the screen shows or hides the bar, but it waits a moment so a double tap (flip camera) does not toggle it */
+            long lastTapAt = 0;
+            final Runnable tapToggle = new Runnable() { public void run() {
+              boolean barShown = barView != null && barView.getVisibility() == View.VISIBLE && barView.getAlpha() > 0.5f;
+              if (barShown && NativeCallActivity.connectedAt != 0 && barH != null && hideBarR != null) { barH.removeCallbacks(hideBarR); hideBarR.run(); }
+              else showBarNow();
+            } };
+            boolean hitView(View v, android.view.MotionEvent e) {
+              if (v == null || v.getVisibility() != View.VISIBLE) return false;
+              int[] l = new int[2]; v.getLocationOnScreen(l);
+              return e.getRawX() >= l[0] && e.getRawX() <= l[0] + v.getWidth() && e.getRawY() >= l[1] && e.getRawY() <= l[1] + v.getHeight();
+            }
             /* the activity sees every touch first, so a tap on the video or a button still brings the bar back */
             @Override
             public boolean dispatchTouchEvent(android.view.MotionEvent e) {
-              if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                boolean barShown = barView != null && barView.getVisibility() == View.VISIBLE && barView.getAlpha() > 0.5f;
-                int[] loc = new int[2];
-                if (barView != null) barView.getLocationOnScreen(loc);
-                boolean onBar = barView != null && e.getRawY() >= loc[1];
-                if (barShown && !onBar && NativeCallActivity.connectedAt != 0 && barH != null && hideBarR != null) {
-                  /* answered: a tap on the screen (not on the bar) hides the bar at once */
-                  barH.removeCallbacks(hideBarR);
-                  hideBarR.run();
-                } else {
-                  showBarNow();
+              if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && barH != null) {
+                boolean onCtl = hitView(barView, e) || hitView(addTopV, e) || hitView(flipTopV, e) || hitView(beautyTopV, e);
+                if (onCtl) { showBarNow(); }
+                else {
+                  long now = android.os.SystemClock.uptimeMillis();
+                  barH.removeCallbacks(tapToggle);
+                  if (now - lastTapAt < 350) { lastTapAt = 0; /* second tap of a double tap: only the camera flips */ }
+                  else { lastTapAt = now; barH.postDelayed(tapToggle, 300L); }
                 }
               }
               return super.dispatchTouchEvent(e);
@@ -1808,19 +1843,19 @@ jobs:
               bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 videoOn = !videoOn;
-                if (videoOn && NativeCallActivity.audioOnly) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); if (flipColV != null) flipColV.setVisibility(View.VISIBLE); }
+                boolean wasAudio = NativeCallActivity.audioOnly;
+                if (videoOn && wasAudio) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); if (flipTopV != null) { flipTopV.setVisibility(View.VISIBLE); flipTopV.setAlpha(1f); } if (beautyTopV != null) { beautyTopV.setVisibility(View.VISIBLE); beautyTopV.setAlpha(1f); } }
                 NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
-                local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews();
+                boolean selfBigNow = swapped || (NativeCallActivity.connectedAt <= 0 && !NativeCallActivity.audioOnly);
+                if (wasAudio || selfBigNow) { local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews(); }
+                else {
+                  /* only my small box goes away (or comes back); the big picture is not touched */
+                  local.setVisibility(videoOn ? View.VISIBLE : View.GONE);
+                  if (selfBorder != null) selfBorder.setVisibility(videoOn ? View.VISIBLE : View.GONE);
+                }
                 try { if (NativeCall.callId != null) NativeCall.sendTo(new JSONObject().put("type", "cam").put("on", videoOn).put("avatar", NativeCall.myAvatar)); } catch (Exception ex) { }
                 paint(bVid, R.drawable.ic_video_cam, !videoOn); } });
               bEnd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hangUp(); } });
-              /* flip camera: a bar button now (the small-box corner button is hidden) */
-              ImageView bFlip = mkIcon(R.drawable.ic_flip_cam, 0x66222233, 58);
-              bFlip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
-              LinearLayout flipCol = ctl(bFlip, "Flip");
-              /* the flip button is only for video: hidden in an audio call until the camera is turned on */
-              flipColV = flipCol;
-              flipCol.setVisibility(NativeCallActivity.audioOnly ? View.GONE : View.VISIBLE);
               /* add people: the call becomes a group call */
               ImageView bAdd = mkIcon(R.drawable.ic_person_add, 0x66222233, 58);
               bAdd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { GroupCall.upgradeFrom1to1(NativeCallScreen.this); } });
@@ -1828,7 +1863,7 @@ jobs:
               final ImageView bShare = mkIcon(R.drawable.ic_screen_share, 0x66222233, 58);
               bShare.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ScreenShare.toggle(NativeCallScreen.this, false); } });
               ScreenShare.changed = new Runnable() { public void run() { paint(bShare, R.drawable.ic_screen_share, ScreenShare.on); } };
-              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker")); bar.addView(ctl(bShare, "Share"));
+              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(ctl(bSpk, "Speaker")); bar.addView(ctl(bShare, "Share")); bar.addView(ctl(bEnd, "End Call"));
               /* Add sits in the top-right corner and comes and goes with the bar */
               bAdd.setPadding(dp(10), dp(10), dp(10), dp(10));
               FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(dp(46), dp(46));
@@ -1836,6 +1871,16 @@ jobs:
               addLp.setMargins(0, dp(10), dp(10), 0);
               root.addView(bAdd, addLp);
               addTopV = bAdd;
+              /* Flip and Beauty beside Add */
+              flipTopV = topBtn(R.drawable.ic_flip_cam);
+              flipTopV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { NativeCall.switchCam(); } });
+              root.addView(flipTopV, topLp(64));
+              beautyTopV = topBtn(R.drawable.ic_beauty);
+              beautyTopV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                int lv = Beauty.cycle(); paintBeauty();
+                android.widget.Toast.makeText(NativeCallScreen.this, lv == 0 ? "Beauty: Off" : "Beauty: " + lv, android.widget.Toast.LENGTH_SHORT).show(); } });
+              root.addView(beautyTopV, topLp(118));
+              paintBeauty();
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2);
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
@@ -2100,6 +2145,8 @@ jobs:
               }
               local.bringToFront();
               if (addTopV != null) addTopV.bringToFront();
+              if (flipTopV != null) flipTopV.bringToFront();
+              if (beautyTopV != null) beautyTopV.bringToFront();
             }
 
             /* released half off the screen: the box goes off the edge and a small tab stays on that edge */
@@ -2256,6 +2303,7 @@ jobs:
               super.onResume();
               NativeCallActivity.FloatingCall.fh.post(new Runnable() { public void run() { NativeCallActivity.FloatingCall.hide(); } });
               layoutViews();
+              if (ScreenShare.on) { try { startActivity(new android.content.Intent(this, SharePage.class)); } catch (Exception e) { } }
             }
 
             protected void onDestroy() {
@@ -2659,6 +2707,50 @@ jobs:
                   });
                 }
 
+                /* share a photo or voice message as the real file (WhatsApp etc. get the file, not a link) */
+                @JavascriptInterface
+                public void shareFile(final String title, final String text, final String url, final String mime0) {
+                  new Thread(() -> {
+                    try {
+                      java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                      c.setConnectTimeout(10000); c.setReadTimeout(30000);
+                      String mime = c.getContentType();
+                      if (mime == null || mime.isEmpty() || mime.startsWith("application/octet") || mime.startsWith("text/")) mime = (mime0 == null || mime0.isEmpty()) ? "application/octet-stream" : mime0;
+                      int semi = mime.indexOf(';'); if (semi > 0) mime = mime.substring(0, semi).trim();
+                      String ext = mime.endsWith("jpeg") ? "jpg" : mime.endsWith("mpeg") ? "mp3" : mime.endsWith("mp4") ? "m4a" : mime.substring(mime.indexOf('/') + 1);
+                      java.io.File dir = new java.io.File(getCacheDir(), "share"); dir.mkdirs();
+                      java.io.File f = new java.io.File(dir, ("circle-" + System.currentTimeMillis()) + "." + ext);
+                      try (java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                        byte[] buf = new byte[16384]; int n; while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      }
+                      final android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", f);
+                      final String mm = mime;
+                      runOnUiThread(() -> {
+                        try {
+                          android.content.Intent si = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                          si.setType(mm);
+                          si.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+                          if (text != null && !text.isEmpty()) si.putExtra(android.content.Intent.EXTRA_TEXT, text);
+                          si.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          android.content.Intent ch = android.content.Intent.createChooser(si, "Share");
+                          ch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          startActivity(ch);
+                        } catch (Exception e) { }
+                      });
+                    } catch (Exception e) {
+                      /* could not fetch the file: fall back to sharing the link */
+                      runOnUiThread(() -> shareFallback(title, url));
+                    }
+                  }).start();
+                }
+                void shareFallback(String title, String url) {
+                  try {
+                    android.content.Intent si = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                    si.setType("text/plain"); si.putExtra(android.content.Intent.EXTRA_TEXT, url == null ? "" : url);
+                    android.content.Intent ch = android.content.Intent.createChooser(si, "Share"); ch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(ch);
+                  } catch (Exception e) { }
+                }
+
                 @JavascriptInterface
                 public String getPendingAccept() { return CallHelper.getPendingAccept(); }
 
@@ -3056,11 +3148,19 @@ jobs:
           cat > drawable/ic_screen_share.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M3,5 L21,5 L21,16 L3,16 Z" />
-            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M8,20 L16,20 M12,16 L12,20" />
-            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M12,13.5 L12,8 M9.5,10.5 L12,8 L14.5,10.5" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M3,8 L3,6 Q3,5 4,5 L20,5 Q21,5 21,6 L21,18 Q21,19 20,19 L14,19" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M3,12 Q10,12 10,19 M3,15.5 Q6.5,15.5 6.5,19" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M3,19 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0" />
           </vector>
           XML
+          cat > drawable/ic_beauty.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M10,6 L11.7,11.3 L17,13 L11.7,14.7 L10,20 L8.3,14.7 L3,13 L8.3,11.3 Z" />
+            <path android:fillColor="#FFFFFFFF" android:pathData="M18,2.5 L18.9,5.1 L21.5,6 L18.9,6.9 L18,9.5 L17.1,6.9 L14.5,6 L17.1,5.1 Z" />
+          </vector>
+          XML
+
           cat > drawable/ic_person_add.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
@@ -3731,6 +3831,7 @@ jobs:
                 on = true;
                 if (!forGroup) { final org.webrtc.SurfaceViewRenderer lv = NativeCallActivity.localView; if (lv != null) lv.post(() -> lv.setMirror(false)); }
                 Toast.makeText(c, "Sharing your screen", Toast.LENGTH_SHORT).show();
+                ui.postDelayed(() -> { try { c.startActivity(new Intent(c, SharePage.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { } }, 250);
               } catch (Exception e) {
                 Toast.makeText(c, "Could not share the screen", Toast.LENGTH_LONG).show();
                 stop(c);
@@ -3759,6 +3860,216 @@ jobs:
             }
           }
           JAVA
+          cat > src/main/java/com/circle/test/Beauty.java <<'JAVA'
+          package com.circle.test;
+
+          import java.nio.ByteBuffer;
+          import org.webrtc.CapturerObserver;
+          import org.webrtc.JavaI420Buffer;
+          import org.webrtc.VideoFrame;
+
+          /* "Beauty" on the outgoing camera video: 0 = off, 1..3 = softer skin and a little more light.
+             Only skin-coloured, flat areas are smoothed; edges (eyes, hair, glasses, lips) stay sharp. */
+          public class Beauty {
+            static volatile int level = 0;
+            static int cycle() { level = (level + 1) % 4; return level; }
+
+            /* the camera feeds this instead of the video source directly */
+            static CapturerObserver wrap(final CapturerObserver inner) {
+              return new CapturerObserver() {
+                @Override public void onCapturerStarted(boolean ok) { inner.onCapturerStarted(ok); }
+                @Override public void onCapturerStopped() { inner.onCapturerStopped(); }
+                @Override public void onFrameCaptured(VideoFrame f) {
+                  int lv = level;
+                  if (lv <= 0) { inner.onFrameCaptured(f); return; }
+                  VideoFrame out = null;
+                  try { out = process(f, lv); } catch (Throwable t) { out = null; }
+                  if (out == null) { inner.onFrameCaptured(f); return; }
+                  try { inner.onFrameCaptured(out); } finally { out.release(); }
+                }
+              };
+            }
+
+            static byte[] Y, O, U, V, U2, V2;
+            static int[] T, B, col;
+
+            static VideoFrame process(VideoFrame f, int lv) {
+              VideoFrame.I420Buffer in = f.getBuffer().toI420();
+              JavaI420Buffer outB = null;
+              try {
+                int w = in.getWidth(), h = in.getHeight();
+                int cw = (w + 1) / 2, ch = (h + 1) / 2;
+                int n = w * h, cn = cw * ch;
+                outB = JavaI420Buffer.allocate(w, h);
+                if (Y == null || Y.length != n) { Y = new byte[n]; O = new byte[n]; T = new int[n]; B = new int[n]; col = new int[w]; }
+                if (U == null || U.length != cn) { U = new byte[cn]; V = new byte[cn]; U2 = new byte[cn]; V2 = new byte[cn]; }
+                ByteBuffer sy = in.getDataY(), su = in.getDataU(), sv = in.getDataV();
+                int ssy = in.getStrideY(), ssu = in.getStrideU(), ssv = in.getStrideV();
+                for (int r = 0; r < h; r++) { sy.position(r * ssy); sy.get(Y, r * w, w); }
+                for (int r = 0; r < ch; r++) { su.position(r * ssu); su.get(U, r * cw, cw); sv.position(r * ssv); sv.get(V, r * cw, cw); }
+
+                /* soft blur of the brightness (box blur, two passes) */
+                int rad = 2 + lv, d = 2 * rad + 1, inv = 65536 / (d * d);
+                for (int y = 0; y < h; y++) {
+                  int base = y * w, sum = 0;
+                  for (int k = -rad; k <= rad; k++) sum += Y[base + Math.min(w - 1, Math.max(0, k))] & 255;
+                  for (int x = 0; x < w; x++) {
+                    T[base + x] = sum;
+                    sum += (Y[base + Math.min(w - 1, x + rad + 1)] & 255) - (Y[base + Math.max(0, x - rad)] & 255);
+                  }
+                }
+                for (int x = 0; x < w; x++) { int sum = 0; for (int k = -rad; k <= rad; k++) sum += T[Math.min(h - 1, Math.max(0, k)) * w + x]; col[x] = sum; }
+                for (int y = 0; y < h; y++) {
+                  int base = y * w, add = Math.min(h - 1, y + rad + 1) * w, sub = Math.max(0, y - rad) * w;
+                  for (int x = 0; x < w; x++) {
+                    B[base + x] = (col[x] * inv) >> 16;
+                    col[x] += T[add + x] - T[sub + x];
+                  }
+                }
+
+                /* per pixel: skin-coloured and flat -> towards the blur; plus a little light */
+                float strength = 0.30f * lv;
+                int thr = 14 + 6 * lv;
+                int lift = 2 * lv;
+                for (int y = 0; y < h; y++) {
+                  int cb = (y >> 1) * cw;
+                  for (int x = 0; x < w; x++) {
+                    int i = y * w + x;
+                    int p = Y[i] & 255;
+                    int ci = cb + (x >> 1);
+                    int du = Math.abs((U[ci] & 255) - 102), dv = Math.abs((V[ci] & 255) - 153);
+                    int m = 256 - Math.max(du * 256 / 26, dv * 256 / 22);
+                    if (m <= 0) { O[i] = Y[i]; continue; }
+                    int diff = Math.abs(p - B[i]);
+                    int e = 256 - diff * 256 / thr;
+                    float a = e > 0 ? strength * (m / 256f) * (e / 256f) : 0f;
+                    float q = p + (B[i] - p) * a + lift * (m / 256f);
+                    O[i] = (byte) (q > 255f ? 255 : (q < 0f ? 0 : (int) q));
+                  }
+                }
+                /* a touch of warmth on the skin */
+                for (int c = 0; c < cn; c++) {
+                  int du = Math.abs((U[c] & 255) - 102), dv = Math.abs((V[c] & 255) - 153);
+                  int m = 256 - Math.max(du * 256 / 26, dv * 256 / 22);
+                  U2[c] = U[c];
+                  V2[c] = m <= 0 ? V[c] : (byte) Math.min(255, (V[c] & 255) + lv * m / 256);
+                }
+
+                ByteBuffer dy = outB.getDataY(), du2 = outB.getDataU(), dv2 = outB.getDataV();
+                int dsy = outB.getStrideY(), dsu = outB.getStrideU(), dsv = outB.getStrideV();
+                for (int r = 0; r < h; r++) { dy.position(r * dsy); dy.put(O, r * w, w); }
+                for (int r = 0; r < ch; r++) { du2.position(r * dsu); du2.put(U2, r * cw, cw); dv2.position(r * dsv); dv2.put(V2, r * cw, cw); }
+                VideoFrame res = new VideoFrame(outB, f.getRotation(), f.getTimestampNs());
+                outB = null;
+                return res;
+              } finally {
+                in.release();
+                if (outB != null) outB.release();
+              }
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/SharePage.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          /* shown while the phone screen is being shared: a plain page (so the screen is not a mirror of itself) with a Home button in the corner */
+          public class SharePage extends Activity {
+            final Handler h = new Handler(Looper.getMainLooper());
+            final Runnable watch = new Runnable() { public void run() { if (!ScreenShare.on) { finish(); return; } h.postDelayed(this, 700L); } };
+            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+            /* the call goes on in the small floating box while the person uses the phone */
+            void goHome() {
+              try {
+                if (ScreenShare.forGroup) NativeCallActivity.FloatingCall.showGroup(this); else NativeCallActivity.FloatingCall.show(this);
+              } catch (Exception e) { }
+              Intent i = new Intent(Intent.ACTION_MAIN);
+              i.addCategory(Intent.CATEGORY_HOME);
+              i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+              startActivity(i);
+            }
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().setStatusBarColor(0xFF0D0D12);
+              FrameLayout root = new FrameLayout(this);
+              root.setBackgroundColor(0xFF0D0D12);
+              root.setFitsSystemWindows(true);
+
+              LinearLayout col = new LinearLayout(this);
+              col.setOrientation(LinearLayout.VERTICAL);
+              col.setGravity(Gravity.CENTER_HORIZONTAL);
+              ImageView ic = new ImageView(this);
+              ic.setImageResource(R.drawable.ic_screen_share);
+              ic.setColorFilter(0xFFFFFFFF);
+              GradientDrawable disc = new GradientDrawable();
+              disc.setShape(GradientDrawable.OVAL);
+              disc.setColor(0x661E3A8A);
+              disc.setStroke(dp(3), 0xFF38BDF8);
+              ic.setBackground(disc);
+              ic.setPadding(dp(28), dp(28), dp(28), dp(28));
+              col.addView(ic, new LinearLayout.LayoutParams(dp(120), dp(120)));
+              TextView t = new TextView(this);
+              t.setText("You are sharing your screen");
+              t.setTextColor(0xFFFFFFFF); t.setTextSize(20); t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); t.setGravity(Gravity.CENTER);
+              LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, -2); tl.setMargins(dp(24), dp(28), dp(24), dp(10));
+              col.addView(t, tl);
+              TextView s2 = new TextView(this);
+              s2.setText("The other person can see your screen.\nPress the Home button (top right, or your phone's Home) to use your phone. The call stays in the small box.");
+              s2.setTextColor(0xFFB8C0D0); s2.setTextSize(14); s2.setGravity(Gravity.CENTER);
+              LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2); sl.setMargins(dp(32), 0, dp(32), dp(36));
+              col.addView(s2, sl);
+              TextView stop = new TextView(this);
+              stop.setText("Stop sharing");
+              stop.setTextColor(0xFFFFFFFF); stop.setTextSize(16); stop.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); stop.setGravity(Gravity.CENTER);
+              GradientDrawable sb = new GradientDrawable();
+              sb.setCornerRadius(dp(28)); sb.setColor(0xFFDC2626);
+              stop.setBackground(sb);
+              stop.setPadding(dp(34), dp(14), dp(34), dp(14));
+              stop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ScreenShare.stop(getApplicationContext()); finish(); } });
+              col.addView(stop, new LinearLayout.LayoutParams(-2, -2));
+              root.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+              TextView home = new TextView(this);
+              home.setText("\u2302  Home");
+              home.setTextColor(0xFFFFFFFF); home.setTextSize(15); home.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); home.setGravity(Gravity.CENTER);
+              GradientDrawable hb = new GradientDrawable();
+              hb.setCornerRadius(dp(24)); hb.setColor(0x661E3A8A); hb.setStroke(dp(2), 0xFF38BDF8);
+              home.setBackground(hb);
+              home.setPadding(dp(18), dp(10), dp(18), dp(10));
+              home.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goHome(); } });
+              FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+              hl.setMargins(0, dp(12), dp(14), 0);
+              root.addView(home, hl);
+              setContentView(root);
+              h.postDelayed(watch, 1500L);
+            }
+
+            /* Back goes to the Home screen too (the call screen would show the screen inside itself) */
+            @Override public void onBackPressed() { goHome(); }
+
+            @Override protected void onUserLeaveHint() {
+              super.onUserLeaveHint();
+              try { if (ScreenShare.forGroup) NativeCallActivity.FloatingCall.showGroup(this); else NativeCallActivity.FloatingCall.show(this); } catch (Exception e) { }
+            }
+
+            @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
+          }
+          JAVA
+
           cat > src/main/java/com/circle/test/CallActionReceiver.java <<'JAVA'
           package com.circle.test;
 
@@ -4441,6 +4752,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <paths>
               <external-files-path name="updates" path="Download/" />
+              <cache-path name="share" path="share/" />
           </paths>
           XML
           python3 - <<'PY'
@@ -4449,6 +4761,8 @@ jobs:
           comps = """
               <activity android:name=".NativeCallScreen" android:exported="false"
                   android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <activity android:name=".SharePage" android:exported="false" android:launchMode="singleTop"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".GroupCall$Screen" android:exported="false"
                   android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
@@ -4752,7 +5066,7 @@ jobs:
                       });
                       camHelper = SurfaceTextureHelper.create("gc-cam", NativeCall.egl.getEglBaseContext());
                       vSrc = f.createVideoSource(false);
-                      cam.initialize(camHelper, ctx, vSrc.getCapturerObserver());
+                      cam.initialize(camHelper, ctx, Beauty.wrap(vSrc.getCapturerObserver()));
                       cam.startCapture(640, 480, 15);
                       vTrack = f.createVideoTrack("gc-video", vSrc);
                       /* my own picture shows once the camera really sends frames (not a black box while it starts) */
@@ -5001,26 +5315,30 @@ jobs:
               static Screen inst;
               LinearLayout grid; TextView title; LinearLayout bar;
               FrameLayout selfBox; /* my own camera: a small box in the corner, like WhatsApp */
-              ImageView addTop;
+              ImageView addTop, flipTop, beautyTop;
               boolean ctlOn = true;
+              boolean vidOn() { return video && vTrack != null; }
               final Runnable autoHide = () -> setCtl(false);
               /* a tap anywhere (not on the bar) shows or hides the bar and the Add button; they hide by themselves after 10 seconds */
               void setCtl(boolean on) {
                 ctlOn = on;
                 ui.removeCallbacks(autoHide);
-                for (View v : new View[]{bar, addTop}) {
+                for (View v : new View[]{bar, addTop, flipTop, beautyTop}) {
                   if (v == null) continue;
+                  if ((v == flipTop || v == beautyTop) && !vidOn()) continue;
                   v.animate().cancel();
                   if (on) { v.setVisibility(View.VISIBLE); v.animate().alpha(1f).setDuration(200).start(); }
                   else { final View vv = v; v.animate().alpha(0f).setDuration(250).withEndAction(() -> vv.setVisibility(View.INVISIBLE)).start(); }
                 }
                 if (addTop != null) addTop.bringToFront();
+                if (flipTop != null) flipTop.bringToFront();
+                if (beautyTop != null) beautyTop.bringToFront();
                 if (on) ui.postDelayed(autoHide, 10000);
               }
               @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
                 if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
                   boolean onCtl = false;
-                  for (View v : new View[]{bar, addTop}) {
+                  for (View v : new View[]{bar, addTop, flipTop, beautyTop}) {
                     if (v == null || v.getVisibility() != View.VISIBLE) continue;
                     int[] l = new int[2]; v.getLocationOnScreen(l);
                     if (e.getRawX() >= l[0] && e.getRawX() <= l[0] + v.getWidth() && e.getRawY() >= l[1] && e.getRawY() <= l[1] + v.getHeight()) onCtl = true;
@@ -5063,6 +5381,23 @@ jobs:
                 addTop.setOnClickListener(x -> addPeople(this));
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END); alp.setMargins(0, dp(4), dp(10), 0);
                 titleRow.addView(addTop, alp);
+                /* Flip and Beauty beside Add (video only; shown by paint) */
+                flipTop = new ImageView(this);
+                flipTop.setImageResource(R.drawable.ic_flip_cam); flipTop.setColorFilter(0xFFFFFFFF);
+                flipTop.setBackground(disc(false)); flipTop.setPadding(dp(10), dp(10), dp(10), dp(10)); flipTop.setElevation(dp(8));
+                flipTop.setOnClickListener(x -> flip());
+                flipTop.setVisibility(View.GONE);
+                FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END); flp.setMargins(0, dp(4), dp(60), 0);
+                titleRow.addView(flipTop, flp);
+                beautyTop = new ImageView(this);
+                beautyTop.setImageResource(R.drawable.ic_beauty); beautyTop.setColorFilter(0xFFFFFFFF);
+                beautyTop.setBackground(disc(false)); beautyTop.setPadding(dp(10), dp(10), dp(10), dp(10)); beautyTop.setElevation(dp(8));
+                beautyTop.setOnClickListener(x -> {
+                  int lv = Beauty.cycle(); paintBeautyBtn();
+                  Toast.makeText(this, lv == 0 ? "Beauty: Off" : "Beauty: " + lv, Toast.LENGTH_SHORT).show(); });
+                beautyTop.setVisibility(View.GONE);
+                FrameLayout.LayoutParams blp2 = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END); blp2.setMargins(0, dp(4), dp(110), 0);
+                titleRow.addView(beautyTop, blp2);
                 root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
                 /* bottom bar: the same look as the one-to-one call (round icons with a blue ring and a label under each) */
                 bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER);
@@ -5107,6 +5442,11 @@ jobs:
                 if (selfBox != null) { selfBox.removeAllViews(); selfBox.setTag(null); selfBox.setVisibility(View.GONE); }
               }
 
+              void paintBeautyBtn() {
+                if (beautyTop == null) return;
+                beautyTop.setBackground(disc(Beauty.level > 0));
+                beautyTop.setColorFilter(Beauty.level > 0 ? 0xFF111111 : 0xFFFFFFFF);
+              }
               void paintTitle() {
                 if (title == null) return;
                 int on = 0; for (int i = 0; i < members.length(); i++) if ("joined".equals(members.optJSONObject(i).optString("state"))) on++;
@@ -5142,10 +5482,17 @@ jobs:
                 paintTitle();
                 bar.removeAllViews();
                 bar.addView(btn(muted ? R.drawable.ic_mic_off : android.R.drawable.ic_btn_speak_now, "Mute", false, muted, x -> toggleMute()));
-                if (video && vTrack != null) { bar.addView(btn(R.drawable.ic_video_cam, "Camera", false, camOff, x -> toggleCam())); bar.addView(btn(R.drawable.ic_flip_cam, "Flip", false, false, x -> flip())); }
-                if (video && vTrack != null) bar.addView(btn(R.drawable.ic_screen_share, ScreenShare.on ? "Stop" : "Share", false, ScreenShare.on, x -> ScreenShare.toggle(this, true)));
-                bar.addView(btn(R.drawable.ic_end_call, "End Call", true, false, x -> leave(null)));
+                if (vidOn()) bar.addView(btn(R.drawable.ic_video_cam, "Camera", false, camOff, x -> toggleCam()));
                 bar.addView(btn(speaker ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, "Speaker", false, false, x -> toggleSpeaker()));
+                if (vidOn()) bar.addView(btn(R.drawable.ic_screen_share, ScreenShare.on ? "Stop" : "Share", false, ScreenShare.on, x -> ScreenShare.toggle(this, true)));
+                bar.addView(btn(R.drawable.ic_end_call, "End Call", true, false, x -> leave(null)));
+                /* Flip and Beauty only exist for video */
+                if (!vidOn()) { if (flipTop != null) flipTop.setVisibility(View.GONE); if (beautyTop != null) beautyTop.setVisibility(View.GONE); }
+                else {
+                  if (flipTop != null && flipTop.getVisibility() == View.GONE) { flipTop.setAlpha(ctlOn ? 1f : 0f); flipTop.setVisibility(ctlOn ? View.VISIBLE : View.INVISIBLE); }
+                  if (beautyTop != null && beautyTop.getVisibility() == View.GONE) { beautyTop.setAlpha(ctlOn ? 1f : 0f); beautyTop.setVisibility(ctlOn ? View.VISIBLE : View.INVISIBLE); }
+                  paintBeautyBtn();
+                }
 
 
                 /* the people shown: me + everyone joined or still ringing */
@@ -5253,6 +5600,7 @@ jobs:
               }
               @Override protected void onResume() {
                 super.onResume(); ui.removeCallbacks(repaint); ui.post(repaint);
+                if (ScreenShare.on) { try { startActivity(new Intent(this, SharePage.class)); } catch (Exception e) { } }
                 /* back on the call page: the small floating box goes */
                 NativeCallActivity.FloatingCall.fh.post(() -> { if (NativeCallActivity.FloatingCall.group) NativeCallActivity.FloatingCall.hide(); });
               }

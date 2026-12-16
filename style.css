@@ -842,3 +842,13 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .inst .it{flex:1;min-width:0}.inst b{display:block;font-size:16px;color:var(--ink)}.inst small{display:block;color:var(--mute);font-size:12.5px;line-height:1.25}
 .inst .btn{flex:none;min-height:44px;padding:0 18px}
 .inst .x{flex:none;width:44px;height:44px;border:0;background:none;font-size:18px;color:var(--mute)}
+
+/* ---- v40: red message status (one tick sent, two ticks delivered, a dot seen), call line in the chat list ---- */
+.tkrow .tk{width:19px;height:15px;stroke-width:2.7}
+.tkrow .tk.tk2{width:25px}
+.tkrow .tk.tkd{width:15px;height:15px;fill:currentColor;stroke:none}
+.tkrow.s-sent,.tkrow.s-delivered,.tkrow.s-seen{color:#E11D2E}
+.tkl .tk.tkd{fill:currentColor;stroke:none}
+.crow .last .tkl.s-sent,.crow .last .tkl.s-delivered,.crow .last .tkl.s-seen{color:#E11D2E}
+.seen.s-sent,.seen.s-delivered,.seen.s-seen{color:#E11D2E;font-weight:700}
+.crow .last .clast{font-weight:600}

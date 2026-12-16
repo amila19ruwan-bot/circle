@@ -153,6 +153,7 @@ async function startCall(kind){
   callStarting = true;
   ensureIce();
   const peer = chatId;
+  try { touchRecent(peer); } catch (e) {} /* this chat goes to the top of the list */
   /* Android app: the native side rings and runs the call (video and audio) */
   if (window.CircleNative && window.CircleNative.startOutgoing && me){
     const cidN = "c" + Date.now() + Math.random().toString(36).slice(2, 6);
