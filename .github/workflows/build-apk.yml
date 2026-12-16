@@ -2571,6 +2571,14 @@ jobs:
                 @JavascriptInterface
                 public String getPendingAccept() { return CallHelper.getPendingAccept(); }
 
+                /* a group call is already running: the web page must not start a second one */
+                @JavascriptInterface
+                public boolean groupActive() { return GroupCall.active(); }
+                /* bring the running group call screen back to the front */
+                @JavascriptInterface
+                public void showGroup() {
+                  runOnUiThread(() -> { try { startActivity(new android.content.Intent(MainActivity.this, GroupCall.Screen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); } catch (Exception e) { } });
+                }
                 /* the web page created a group call: run it in the native call screen */
                 @JavascriptInterface
                 public boolean startGroup(String callId, String kind) {
@@ -4366,6 +4374,10 @@ jobs:
             static final Map<String, Long> lastFrame = new HashMap<>();         /* userId -> time of the last video frame */
 
             static boolean active() { return callId != null && !over; }
+            /* the group server calls talk to the SFU and can take a while: wait longer than the 1:1 client does */
+            static final okhttp3.OkHttpClient http = new okhttp3.OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build();
+            static volatile int rejoins = 0;
+            static volatile boolean pulling = false;
 
             static volatile boolean crashHook = false;
             static void installCrashReport() {
@@ -4415,7 +4427,7 @@ jobs:
                 .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + NativeSignal.KEY)
                 .addHeader("x-user-token", tok == null ? "" : tok)
                 .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
-              try (Response r = NativeCall.http.newCall(rq).execute()) {
+              try (Response r = http.newCall(rq).execute()) {
                 String t = r.body() == null ? "{}" : r.body().string();
                 JSONObject j = new JSONObject(t.isEmpty() ? "{}" : t);
                 if (!r.isSuccessful() || j.has("error")) throw new Exception(j.optString("error", "error " + r.code()));
@@ -4481,10 +4493,12 @@ jobs:
             static void start(final Context c, final String id, final boolean vid) {
               if (active()) return;
               ctx = c.getApplicationContext();
-              callId = id; video = vid; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0; hadOthers = false; stage = "begin"; gotTrack = false; gotFrame = false;
+              callId = id; video = vid; rejoins = 0; pulling = false; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0; hadOthers = false; stage = "begin"; gotTrack = false; gotFrame = false;
               members = new JSONArray(); mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); } synchronized (lastFrame) { lastFrame.clear(); }
               work = Executors.newSingleThreadExecutor();
               final String wid = id;
+              /* show who is being called straight away (the first full update comes only after joining) */
+              new Thread(() -> { try { JSONObject st = api(new JSONObject().put("action", "state").put("callId", wid)); JSONArray ms = st.optJSONArray("members"); if (ms != null && wid.equals(callId) && members.length() == 0) { members = ms; ui.post(GroupCall::redraw); } } catch (Exception e) { } }).start();
               ui.postDelayed(() -> { if (wid.equals(callId) && !over && !"published".equals(stage)) { diag("stuck at " + stage); leave("Could not start the group call. Try again."); } }, 25000L);
               NativeCall.audioMode(ctx, true);
               try {
@@ -4523,10 +4537,25 @@ jobs:
                       cam.initialize(camHelper, ctx, vSrc.getCapturerObserver());
                       cam.startCapture(640, 480, 15);
                       vTrack = f.createVideoTrack("gc-video", vSrc);
+                      /* my own picture shows once the camera really sends frames (not a black box while it starts) */
+                      vTrack.addSink(new VideoSink() { public void onFrame(VideoFrame fr) { synchronized (lastFrame) { lastFrame.put("@me", System.currentTimeMillis()); } } });
                     }
                   }
                   ui.post(GroupCall::redraw);
                   diag("media ok cam=" + (vTrack != null) + " tok=" + (NativeSignal.token != null) + " turn=" + (NativeCall.ice.size() > 1));
+                  joinAndPublish(f);
+                  tick();
+                } catch (Exception e) {
+                  Log.w(TAG, "start " + e);
+                  diag("start failed: " + e);
+                  final String m = e.getMessage();
+                  ui.post(() -> leave("Group call failed: " + m));
+                }
+              });
+            }
+
+            /* join the SFU and send my microphone/camera (also used to rejoin after the session broke) */
+            static void joinAndPublish(PeerConnectionFactory f) throws Exception {
                   stage = "join";
                   api(act("join"));
                   diag("joined");
@@ -4543,14 +4572,6 @@ jobs:
                   pull = pub; /* Cloudflare: one connection per session, so the same connection also receives */
                   stage = "published";
                   diag("published");
-                  tick();
-                } catch (Exception e) {
-                  Log.w(TAG, "start " + e);
-                  diag("start failed: " + e);
-                  final String m = e.getMessage();
-                  ui.post(() -> leave("Group call failed: " + m));
-                }
-              });
             }
 
             /* every 2.5s: who is in the call; receive the tracks of anybody new */
@@ -4586,6 +4607,7 @@ jobs:
                   /* people who left: forget them so a rejoin is received again */
                   for (String k : new ArrayList<>(pulled)) if (!live.contains(k.split("/")[0])) pulled.remove(k);
                   if (want.length() > 0) {
+                    pulling = true;
                     JSONObject r = api(act("pull").put("tracks", want));
                     JSONArray got = r.optJSONArray("tracks");
                     for (int i = 0; got != null && i < got.length(); i++) {
@@ -4601,9 +4623,26 @@ jobs:
                       SessionDescription a = answer(pull); setLocal(pull, a);
                       api(act("renegotiate").put("sdp", a.description));
                     }
+                    pulling = false;
                   }
                   ui.post(GroupCall::redraw);
-                } catch (Exception e) { Log.w(TAG, "tick " + e); diag("tick failed: " + e); }
+                } catch (Exception e) {
+                  Log.w(TAG, "tick " + e); diag("tick failed: " + e);
+                  String em = String.valueOf(e.getMessage());
+                  boolean broken = em.contains("sfu 406") || em.contains("sfu 410") || em.contains("join first") || (e instanceof java.io.InterruptedIOException && pulling);
+                  pulling = false;
+                  if (broken && active() && rejoins < 3) {
+                    rejoins++;
+                    diag("rejoin " + rejoins);
+                    try {
+                      try { if (pub != null) pub.close(); } catch (Exception x) { }
+                      pub = null; pull = null; vSender = null;
+                      mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); }
+                      ui.post(() -> { Screen s = Screen.inst; if (s != null) { s.closeTiles(); s.paint(); } });
+                      joinAndPublish(NativeCall.factory(ctx));
+                    } catch (Exception x) { diag("rejoin failed: " + x); }
+                  }
+                }
                 ui.postDelayed(GroupCall::tick, 2500);
               });
             }
@@ -4734,6 +4773,7 @@ jobs:
             public static class Screen extends Activity {
               static Screen inst;
               LinearLayout grid; TextView title; LinearLayout bar;
+              FrameLayout selfBox; /* my own camera: a small box in the corner, like WhatsApp */
               final Map<String, SurfaceViewRenderer> rends = new HashMap<>();
               final Map<String, VideoTrack> attached = new HashMap<>();
               final Map<String, Bitmap> photos = new HashMap<>();
@@ -4750,7 +4790,14 @@ jobs:
                 title = new TextView(this); title.setTextColor(Color.WHITE); title.setTextSize(15); title.setGravity(Gravity.CENTER); title.setPadding(0, dp(14), 0, dp(10));
                 root.addView(title, new LinearLayout.LayoutParams(-1, -2));
                 grid = new LinearLayout(this); grid.setOrientation(LinearLayout.VERTICAL); grid.setPadding(dp(4), 0, dp(4), 0);
-                root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1f));
+                FrameLayout stage = new FrameLayout(this);
+                stage.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+                selfBox = new FrameLayout(this);
+                GradientDrawable sbg = new GradientDrawable(); sbg.setCornerRadius(dp(14)); sbg.setColor(0xFF1B1B26); sbg.setStroke(dp(2), 0x55FFFFFF);
+                selfBox.setBackground(sbg); selfBox.setClipToOutline(true); selfBox.setElevation(dp(6)); selfBox.setVisibility(View.GONE);
+                FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(110), dp(160), Gravity.TOP | Gravity.END); slp.setMargins(0, dp(10), dp(14), 0);
+                stage.addView(selfBox, slp);
+                root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
                 /* bottom bar: the same look as the one-to-one call (round icons with a blue ring and a label under each) */
                 bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER);
                 GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xC8243B63, 0xB8080F1F});
@@ -4785,6 +4832,7 @@ jobs:
                 }
                 rends.clear(); attached.clear(); layoutKey = "";
                 if (grid != null) grid.removeAllViews();
+                if (selfBox != null) { selfBox.removeAllViews(); selfBox.setTag(null); selfBox.setVisibility(View.GONE); }
               }
 
               void paintTitle() {
@@ -4836,9 +4884,10 @@ jobs:
                   if ("joined".equals(s) || "invited".equals(s) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
                 }
                 if (!haveMe) { try { ppl.add(0, new JSONObject().put("id", me).put("name", "You").put("state", "joined")); } catch (Exception e) { } }
-                /* with other people in the call, my own camera is not shown: only the others fill the screen */
-                if (ppl.size() > 1) { for (int i = ppl.size() - 1; i >= 0; i--) if (ppl.get(i).optString("id").equals(me)) ppl.remove(i); }
-                StringBuilder key = new StringBuilder();
+                /* with other people in the call, I am not a grid tile: I go in the small corner box */
+                boolean pip = ppl.size() > 1;
+                if (pip) { for (int i = ppl.size() - 1; i >= 0; i--) if (ppl.get(i).optString("id").equals(me)) ppl.remove(i); }
+                StringBuilder key = new StringBuilder(pip ? "pip;" : "grid;");
                 for (JSONObject m : ppl) key.append(m.optString("id")).append(m.optString("state")).append(",");
                 if (!key.toString().equals(layoutKey)) {
                   closeTiles(); layoutKey = key.toString();
@@ -4882,16 +4931,38 @@ jobs:
                     }
                   }
                 }
+                /* my own small box in the corner (built once per layout) */
+                if (pip && selfBox.getTag() == null) {
+                  selfBox.setTag(me);
+                  if (video && NativeCall.egl != null) {
+                    SurfaceViewRenderer sv = new SurfaceViewRenderer(this);
+                    sv.init(NativeCall.egl.getEglBaseContext(), null);
+                    sv.setZOrderMediaOverlay(true); /* draw above the big video behind it */
+                    sv.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);
+                    sv.setEnableHardwareScaler(true);
+                    selfBox.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+                    rends.put(me, sv);
+                  }
+                  FrameLayout av = new FrameLayout(this); av.setTag("av");
+                  TextView letter = new TextView(this); letter.setText("You"); letter.setTextColor(Color.WHITE); letter.setTextSize(14); letter.setGravity(Gravity.CENTER);
+                  av.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+                  selfBox.addView(av, new FrameLayout.LayoutParams(-1, -1));
+                  selfBox.setVisibility(View.VISIBLE);
+                }
                 /* attach video and pick video or picture for each tile */
                 long now = System.currentTimeMillis();
+                List<FrameLayout> tiles = new ArrayList<>();
                 for (int r = 0; r < grid.getChildCount(); r++) {
                   LinearLayout row = (LinearLayout) grid.getChildAt(r);
-                  for (int c = 0; c < row.getChildCount(); c++) {
-                    FrameLayout tile = (FrameLayout) row.getChildAt(c);
+                  for (int c = 0; c < row.getChildCount(); c++) tiles.add((FrameLayout) row.getChildAt(c));
+                }
+                if (pip) tiles.add(selfBox);
+                {
+                  for (FrameLayout tile : tiles) {
                     Object tg = tile.getTag(); if (tg == null) continue;
                     String uid = (String) tg; boolean mine = uid.equals(me);
                     VideoTrack t; boolean show;
-                    if (mine) { t = vTrack; show = video && t != null && !camOff; }
+                    if (mine) { t = vTrack; Long mf; synchronized (lastFrame) { mf = lastFrame.get("@me"); } show = video && t != null && !camOff && mf != null && now - mf < 2000; }
                     else { synchronized (remoteVid) { t = remoteVid.get(uid); } Long lf; synchronized (lastFrame) { lf = lastFrame.get(uid); } show = video && t != null && lf != null && now - lf < 2000; }
                     SurfaceViewRenderer sv = rends.get(uid);
                     if (sv != null) {

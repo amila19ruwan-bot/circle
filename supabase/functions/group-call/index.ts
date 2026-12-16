@@ -10,6 +10,11 @@ const cors = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const MAX = 8;
+// ring in the background: the caller gets the call id at once instead of waiting for every push to go out
+const later = (p: Promise<unknown>) => {
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt && rt.waitUntil) rt.waitUntil(p.catch(() => {})); else return p;
+};
 const UUID = /^[0-9a-f-]{36}$/i;
 
 let fcmTok = "", fcmExp = 0;
@@ -103,7 +108,7 @@ Deno.serve(async (req) => {
       const { data: c, error } = await admin.from("group_calls").insert({ host: me, kind }).select("id").single();
       if (error) throw error;
       await admin.from("group_call_members").insert([{ call_id: c.id, user_id: me, state: "joined", invited_by: me }, ...ids.map((i) => ({ call_id: c.id, user_id: i, state: "invited", invited_by: me }))]);
-      await ring(c.id, ids, kind);
+      await later(ring(c.id, ids, kind));
       return json({ callId: c.id, kind });
     }
 
@@ -175,7 +180,7 @@ Deno.serve(async (req) => {
       const ids = (await friendsOf([...new Set((b.invite || []).map(String))] as string[])).filter((i) => !inCall.has(i)).slice(0, Math.max(0, room));
       if (!ids.length) return json({ error: room <= 0 ? "the call is full (8)" : "nobody to add" }, 400);
       await admin.from("group_call_members").upsert(ids.map((i) => ({ call_id: callId, user_id: i, state: "invited", invited_by: me, session_id: null, tracks: [], updated_at: new Date().toISOString() })), { onConflict: "call_id,user_id" });
-      await ring(callId, ids, call.kind);
+      await later(ring(callId, ids, call.kind));
       return json({ ok: true, added: ids.length });
     }
 

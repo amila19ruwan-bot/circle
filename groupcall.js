@@ -86,17 +86,31 @@
     const g = gcGroups[i]; if (!g) return;
     await openGroupPicker(g.people.map(p => p.id));
   };
+  let gcStarting = false;
   async function gcStart(invite, kind){
     if (gc) return soon("You are already in a group call");
+    /* the app already has a group call running: show it instead of starting (and ringing) a new one */
+    try { if (window.CircleNative && CircleNative.groupActive && CircleNative.groupActive()){ if (CircleNative.showGroup) CircleNative.showGroup(); return; } } catch (e) {}
+    if (gcStarting) return;
+    gcStarting = true; setTimeout(() => { gcStarting = false; }, 4000);
+    /* a dark "starting" screen at once, so the chat list does not sit there while the call is set up */
+    const wait = document.createElement("div"); wait.id = "gc-wait";
+    wait.style.cssText = "position:fixed;inset:0;z-index:99999;background:#0d0d12;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-size:17px";
+    wait.innerHTML = `<div style="font-size:44px">👥</div><div>Starting group ${kind === "audio" ? "voice" : "video"} call…</div>`;
+    document.body.appendChild(wait);
+    setTimeout(() => { try { wait.remove(); } catch (e) {} }, 6000);
+    const gone = () => { if (document.hidden){ try { wait.remove(); } catch (e) {} document.removeEventListener("visibilitychange", gone); } };
+    document.addEventListener("visibilitychange", gone);
     if (typeof call !== "undefined" && call) return soon("Finish the current call first");
     if (!invite.length) return soon("Pick at least one friend");
     try {
       const d = await api({ action: "create", kind, invite });
       /* inside the Android app the call runs in the native call screen, never in the web page */
-      if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(d.callId, kind)) alert("Finish the current call first"); return; }
+      if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(d.callId, kind)){ wait.remove(); alert("Finish the current call first"); } return; }
+      wait.remove();
       await gcJoin(d.callId, kind, true);
     }
-    catch (e) { alert("Could not start the call: " + e.message); }
+    catch (e) { wait.remove(); alert("Could not start the call: " + e.message); }
   }
 
   /* ---------- start: pick friends ---------- */
