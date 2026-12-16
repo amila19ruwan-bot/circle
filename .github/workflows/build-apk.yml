@@ -446,6 +446,7 @@ jobs:
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
             else if ("ring".equals(ty)) NativeSignal.showRing(inner);
             else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true), inner.optString("avatar", ""));
+            else if ("to_group".equals(ty)) GroupCall.onToGroup(inner);
             else if ("answer".equals(ty)) NativeCall.onAnswer(inner);
             else if (("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) && NativeCall.callId != null && NativeCall.callId.equals(inner.optString("callId"))) NativeCall.end();
           }
@@ -478,7 +479,7 @@ jobs:
           static synchronized void sendTo(String peer, JSONObject payload) {
             if (peer == null || token == null) return;
             String ty0 = payload.optString("type");
-            boolean oneShot = "accept".equals(ty0) || "answer".equals(ty0) || "end".equals(ty0) || "decline".equals(ty0) || "cam".equals(ty0);
+            boolean oneShot = "accept".equals(ty0) || "answer".equals(ty0) || "end".equals(ty0) || "decline".equals(ty0) || "cam".equals(ty0) || "to_group".equals(ty0);
             boolean sockReady = ws != null && wsOpen && joinedPeers.contains(peer) && !pendingSend.containsKey(peer);
             if (oneShot || !sockReady) restSend(peer, payload);
             if (ws == null || !wsOpen) { offlineQ.add(new Object[]{peer, payload}); if (token != null) h.post(() -> { if (ws == null || !wsOpen) connect(); }); return; } /* socket is down: send when it is back */
@@ -1746,7 +1747,10 @@ jobs:
               /* the flip button is only for video: hidden in an audio call until the camera is turned on */
               flipColV = flipCol;
               flipCol.setVisibility(NativeCallActivity.audioOnly ? View.GONE : View.VISIBLE);
-              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
+              /* add people: the call becomes a group call */
+              ImageView bAdd = mkIcon(android.R.drawable.ic_menu_add, 0x66222233, 58);
+              bAdd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { GroupCall.upgradeFrom1to1(NativeCallScreen.this); } });
+              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker")); bar.addView(ctl(bAdd, "Add"));
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2);
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
@@ -3616,6 +3620,7 @@ jobs:
               String kind = "video".equals(d.get("callKind")) ? "video" : "audio";
               final boolean isGroup = "group_call".equals(d.get("type"));
               if (CallHelper.isDone(callId)) return;
+              if (isGroup && callId.equals(GroupCall.callId) && GroupCall.active()) return;
 
               CallHelper.startRing(getApplicationContext());
               if (!isGroup) {
@@ -4646,33 +4651,81 @@ jobs:
             }
 
             /* add people while in the call: my friends who are not in the call yet */
-            static void addPeople(final Activity a) {
+            interface Picked { void on(JSONArray ids); }
+            /* friends list with tick boxes; "skip" = people not to show (already in the call) */
+            static void pickFriends(final Activity a, final java.util.Set<String> skip, final String title, final Picked done) {
               new Thread(() -> {
                 try {
                   String me = NativeSignal.userId, tok = NativeSignal.token;
                   Request rq = new Request.Builder().url("https://" + NativeCall.HOST + "/rest/v1/friendships?select=requester,addressee&status=eq.accepted&or=(requester.eq." + me + ",addressee.eq." + me + ")")
                     .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + tok).build();
                   JSONArray fr; try (Response r = NativeCall.http.newCall(rq).execute()) { fr = new JSONArray(r.body().string()); }
-                  java.util.Set<String> inCall = new java.util.HashSet<>();
-                  for (int i = 0; i < members.length(); i++) { JSONObject m = members.getJSONObject(i); String s = m.optString("state"); if ("joined".equals(s) || "invited".equals(s)) inCall.add(m.optString("id")); }
                   StringBuilder ids = new StringBuilder();
-                  for (int i = 0; i < fr.length(); i++) { JSONObject f = fr.getJSONObject(i); String o = me.equals(f.optString("requester")) ? f.optString("addressee") : f.optString("requester"); if (!inCall.contains(o)) { if (ids.length() > 0) ids.append(","); ids.append(o); } }
+                  for (int i = 0; i < fr.length(); i++) { JSONObject f = fr.getJSONObject(i); String o = me.equals(f.optString("requester")) ? f.optString("addressee") : f.optString("requester"); if (!skip.contains(o)) { if (ids.length() > 0) ids.append(","); ids.append(o); } }
                   if (ids.length() == 0) { ui.post(() -> Toast.makeText(a, "Everyone is already in the call", Toast.LENGTH_SHORT).show()); return; }
                   Request pq = new Request.Builder().url("https://" + NativeCall.HOST + "/rest/v1/profiles?select=id,name&order=name&id=in.(" + ids + ")")
                     .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + tok).build();
                   final JSONArray ps; try (Response r = NativeCall.http.newCall(pq).execute()) { ps = new JSONArray(r.body().string()); }
                   final String[] names = new String[ps.length()]; final String[] pids = new String[ps.length()]; final boolean[] on = new boolean[ps.length()];
                   for (int i = 0; i < ps.length(); i++) { names[i] = ps.getJSONObject(i).optString("name"); pids[i] = ps.getJSONObject(i).optString("id"); }
-                  ui.post(() -> new AlertDialog.Builder(a).setTitle("Add to the call")
+                  ui.post(() -> { if (a.isFinishing()) return; new AlertDialog.Builder(a).setTitle(title)
                     .setMultiChoiceItems(names, on, (d, i, c) -> on[i] = c)
                     .setPositiveButton("Call", (d, x) -> {
                       JSONArray inv = new JSONArray(); for (int i = 0; i < on.length; i++) if (on[i]) inv.put(pids[i]);
-                      if (inv.length() == 0) return;
-                      new Thread(() -> { try { api(act("invite").put("invite", inv)); ui.post(() -> Toast.makeText(a, "Calling…", Toast.LENGTH_SHORT).show()); }
-                        catch (Exception e) { final String m = e.getMessage(); ui.post(() -> Toast.makeText(a, m, Toast.LENGTH_LONG).show()); } }).start();
-                    }).setNegativeButton("Cancel", null).show());
-                } catch (Exception e) { Log.w(TAG, "add " + e); }
+                      if (inv.length() > 0) done.on(inv);
+                    }).setNegativeButton("Cancel", null).show(); });
+                } catch (Exception e) { Log.w(TAG, "pick " + e); diag("pick failed " + e); ui.post(() -> Toast.makeText(a, "Could not load your friends. Try again.", Toast.LENGTH_LONG).show()); }
               }).start();
+            }
+
+            /* ➕ in a group call: ring more friends into this call */
+            static void addPeople(final Activity a) {
+              java.util.Set<String> inCall = new java.util.HashSet<>();
+              for (int i = 0; i < members.length(); i++) { JSONObject m = members.optJSONObject(i); if (m == null) continue; String s = m.optString("state"); if ("joined".equals(s) || "invited".equals(s)) inCall.add(m.optString("id")); }
+              pickFriends(a, inCall, "Add to the call", inv ->
+                new Thread(() -> { try { api(act("invite").put("invite", inv)); ui.post(() -> Toast.makeText(a, "Calling…", Toast.LENGTH_SHORT).show()); }
+                  catch (Exception e) { final String m = e.getMessage(); ui.post(() -> Toast.makeText(a, m, Toast.LENGTH_LONG).show()); } }).start());
+            }
+
+            /* ➕ in a one-to-one call: the call becomes a group call. The other person moves over with us
+               (a "to_group" message), the new people are rung. */
+            static void upgradeFrom1to1(final Activity a) {
+              final String peer = NativeCall.peerId;
+              if (peer == null || NativeCall.callId == null) return;
+              ctx = a.getApplicationContext();
+              java.util.Set<String> skip = new java.util.HashSet<>(); skip.add(peer);
+              pickFriends(a, skip, "Add to the call", inv -> new Thread(() -> {
+                try {
+                  final String kind = NativeCallActivity.audioOnly ? "audio" : "video";
+                  JSONArray all = new JSONArray().put(peer); for (int i = 0; i < inv.length(); i++) all.put(inv.getString(i));
+                  JSONObject d = api(new JSONObject().put("action", "create").put("kind", kind).put("invite", all));
+                  final String gid = d.getString("callId");
+                  CallHelper.markDone(gid);
+                  try { NativeCall.sendTo(new JSONObject().put("type", "to_group").put("callId", NativeCall.callId).put("group", gid).put("kind", kind)); } catch (Exception e) { }
+                  diag("upgrade 1:1 to group " + gid.substring(0, 8));
+                  ui.post(() -> {
+                    NativeCallActivity.endNowQuiet();
+                    Intent gi = new Intent(ctx, Screen.class).putExtra("callId", gid).putExtra("kind", kind).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(gi);
+                  });
+                } catch (Exception e) { final String m = e.getMessage(); ui.post(() -> Toast.makeText(a, "Could not add: " + m, Toast.LENGTH_LONG).show()); }
+              }).start());
+            }
+
+            /* the other person turned our one-to-one call into a group call: move over to it */
+            static void onToGroup(final JSONObject inner) {
+              final String gid = inner.optString("group", ""), cid = inner.optString("callId", "");
+              if (gid.isEmpty() || NativeCall.callId == null || !NativeCall.callId.equals(cid)) return;
+              final String kind = "audio".equals(inner.optString("kind")) ? "audio" : "video";
+              CallHelper.markDone(gid);
+              ui.post(() -> {
+                Context c = NativeSignal.appCtx; if (c == null) return;
+                ctx = c.getApplicationContext();
+                try { CallHelper.stopRing(); IncomingCallActivity.dismiss(gid); } catch (Exception e) { }
+                NativeCallActivity.endNowQuiet();
+                Intent gi = new Intent(c, Screen.class).putExtra("callId", gid).putExtra("kind", kind).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(gi);
+              });
             }
 
             static void redraw() { Screen s = Screen.inst; if (s != null) s.paint(); }
@@ -4698,8 +4751,13 @@ jobs:
                 root.addView(title, new LinearLayout.LayoutParams(-1, -2));
                 grid = new LinearLayout(this); grid.setOrientation(LinearLayout.VERTICAL); grid.setPadding(dp(4), 0, dp(4), 0);
                 root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1f));
-                bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER); bar.setPadding(0, dp(12), 0, dp(26));
-                root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+                /* bottom bar: the same look as the one-to-one call (round icons with a blue ring and a label under each) */
+                bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER);
+                GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xC8243B63, 0xB8080F1F});
+                barBg.setCornerRadius(dp(28)); barBg.setStroke(dp(1), 0x663B82F6);
+                bar.setBackground(barBg); bar.setPadding(dp(4), dp(12), dp(4), dp(12));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2); blp.setMargins(dp(10), dp(8), dp(10), dp(24));
+                root.addView(bar, blp);
                 setContentView(root);
                 Intent in = getIntent();
                 String id = in.getStringExtra("callId");
@@ -4736,22 +4794,38 @@ jobs:
                 title.setText("Group call · " + Math.max(on, 1) + " in call · " + String.format("%d:%02d", s / 60, s % 60));
               }
 
-              TextView btn(String t, boolean red, boolean off, View.OnClickListener l) {
-                TextView v = new TextView(this); v.setText(t); v.setTextSize(22); v.setGravity(Gravity.CENTER); v.setTextColor(Color.WHITE);
-                GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(red ? 0xFFE5334B : off ? 0xFFFFFFFF : 0x33FFFFFF); v.setBackground(g);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(56), dp(56)); lp.setMargins(dp(7), 0, dp(7), 0); v.setLayoutParams(lp);
-                v.setOnClickListener(l); return v;
+              /* round icon like the one-to-one call: blue disc with a light-blue ring, white disc when "on", red for End */
+              GradientDrawable disc(boolean on) {
+                GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL);
+                if (on) g.setColor(0xFFFFFFFF);
+                else { g.setGradientType(GradientDrawable.RADIAL_GRADIENT); g.setGradientRadius(dp(36)); g.setColors(new int[]{0xFF1E40AF, 0xFF0A1330}); }
+                g.setStroke(dp(3), 0xFF38BDF8);
+                return g;
+              }
+              LinearLayout btn(int res, String label, boolean red, boolean on, View.OnClickListener l) {
+                ImageView iv = new ImageView(this);
+                if (red) { GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(0xFFDC2626); iv.setBackground(g); }
+                else iv.setBackground(disc(on));
+                iv.setImageResource(res); iv.setColorFilter(on && !red ? 0xFF111111 : 0xFFFFFFFF);
+                int pad = dp(12); iv.setPadding(pad, pad, pad, pad);
+                iv.setOnClickListener(l);
+                LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setGravity(Gravity.CENTER_HORIZONTAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+                col.addView(iv, new LinearLayout.LayoutParams(dp(50), dp(50)));
+                TextView t = new TextView(this); t.setText(label); t.setTextColor(Color.WHITE); t.setTextSize(11); t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); t.setGravity(Gravity.CENTER);
+                col.addView(t, new LinearLayout.LayoutParams(-2, -2));
+                return col;
               }
 
               void paint() {
                 if (isFinishing()) return;
                 paintTitle();
                 bar.removeAllViews();
-                bar.addView(btn(muted ? "🔇" : "🎤", false, muted, x -> toggleMute()));
-                if (video && vTrack != null) { bar.addView(btn(camOff ? "🚫" : "📹", false, camOff, x -> toggleCam())); bar.addView(btn("🔄", false, false, x -> flip())); }
-                bar.addView(btn(speaker ? "🔊" : "🔈", false, !speaker, x -> toggleSpeaker()));
-                bar.addView(btn("➕", false, false, x -> addPeople(this)));
-                bar.addView(btn("✕", true, false, x -> leave(null)));
+                bar.addView(btn(muted ? R.drawable.ic_mic_off : android.R.drawable.ic_btn_speak_now, "Mute", false, muted, x -> toggleMute()));
+                if (video && vTrack != null) { bar.addView(btn(R.drawable.ic_video_cam, "Camera", false, camOff, x -> toggleCam())); bar.addView(btn(R.drawable.ic_flip_cam, "Flip", false, false, x -> flip())); }
+                bar.addView(btn(R.drawable.ic_end_call, "End Call", true, false, x -> leave(null)));
+                bar.addView(btn(speaker ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, "Speaker", false, false, x -> toggleSpeaker()));
+                bar.addView(btn(android.R.drawable.ic_menu_add, "Add", false, false, x -> addPeople(this)));
 
                 /* the people shown: me + everyone joined or still ringing */
                 String me = NativeSignal.userId == null ? "me" : NativeSignal.userId;
@@ -4762,6 +4836,8 @@ jobs:
                   if ("joined".equals(s) || "invited".equals(s) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
                 }
                 if (!haveMe) { try { ppl.add(0, new JSONObject().put("id", me).put("name", "You").put("state", "joined")); } catch (Exception e) { } }
+                /* with other people in the call, my own camera is not shown: only the others fill the screen */
+                if (ppl.size() > 1) { for (int i = ppl.size() - 1; i >= 0; i--) if (ppl.get(i).optString("id").equals(me)) ppl.remove(i); }
                 StringBuilder key = new StringBuilder();
                 for (JSONObject m : ppl) key.append(m.optString("id")).append(m.optString("state")).append(",");
                 if (!key.toString().equals(layoutKey)) {

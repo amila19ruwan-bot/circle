@@ -117,6 +117,30 @@ Deno.serve(async (req) => {
       return json({ invite: { type: "gc_invite", callId: c.id, from: inv[0].invited_by, name: (p && p.name) || "A friend", avatar: (p && p.avatar_url) || "", kind: c.kind } });
     }
 
+    if (act === "history") {
+      // my recent group calls for the chat list: one row per group of people (the newest call of that group)
+      const { data: mineRows } = await admin.from("group_call_members").select("call_id").eq("user_id", me).order("updated_at", { ascending: false }).limit(60);
+      const cids = [...new Set((mineRows || []).map((r: any) => r.call_id))];
+      if (!cids.length) return json({ groups: [] });
+      const { data: calls } = await admin.from("group_calls").select("id,host,kind,created_at").in("id", cids).order("created_at", { ascending: false });
+      const { data: rows } = await admin.from("group_call_members").select("call_id,user_id,state").in("call_id", cids);
+      const byCall: Record<string, any[]> = {}; (rows || []).forEach((r: any) => (byCall[r.call_id] = byCall[r.call_id] || []).push(r));
+      const ok = new Set(await friendsOf([...new Set((rows || []).map((r: any) => r.user_id))] as string[]));
+      const seen = new Set<string>(), out: any[] = [];
+      for (const c of calls || []) {
+        const ppl = (byCall[c.id] || []).map((r: any) => r.user_id).filter((i: string) => i !== me && ok.has(i)).sort();
+        if (!ppl.length) continue;
+        const k = ppl.join(","); if (seen.has(k)) continue; seen.add(k);
+        const myRow = (byCall[c.id] || []).find((r: any) => r.user_id === me);
+        out.push({ callId: c.id, kind: c.kind, at: c.created_at, outgoing: c.host === me, missed: c.host !== me && myRow && (myRow.state === "invited" || myRow.state === "declined"), people: ppl });
+        if (out.length >= 10) break;
+      }
+      const all = [...new Set(out.flatMap((g) => g.people))];
+      const { data: ps } = all.length ? await admin.from("profiles").select("id,name,avatar_url").in("id", all) : { data: [] };
+      const pm: Record<string, any> = {}; (ps || []).forEach((p: any) => (pm[p.id] = { id: p.id, name: p.name, avatar: p.avatar_url || "" }));
+      return json({ groups: out.map((g) => ({ ...g, people: g.people.map((i: string) => pm[i]).filter(Boolean) })) });
+    }
+
     if (!UUID.test(callId)) return json({ error: "bad call" }, 400);
     const { data: call } = await admin.from("group_calls").select("id,host,kind,ended_at").eq("id", callId).maybeSingle();
     if (!call) return json({ error: "no such call" }, 404);

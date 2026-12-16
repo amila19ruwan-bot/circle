@@ -60,8 +60,48 @@
   window.gcDecline = function(){ const p = gcInv; gcInvClose(); if (p) api({ action: "decline", callId: p.callId }).catch(() => {}); };
   window.gcAccept = function(){ const p = gcInv; gcInvClose(); if (p) gcJoin(p.callId, p.kind); };
 
+  /* ---------- group calls in the chat list: tap a row to open that group, or call it again ---------- */
+  let gcGroups = [];
+  window.gcHistory = async function(){
+    const box = document.getElementById("gc-hist"); if (!box || !me) return;
+    try {
+      const d = await api({ action: "history" });
+      gcGroups = d.groups || [];
+      const b2 = document.getElementById("gc-hist"); if (!b2) return;
+      b2.innerHTML = gcGroups.map((g, i) => {
+        const names = g.people.map(p => (p.name || "Friend").split(" ")[0]).join(", ");
+        const how = g.missed ? "↙ Missed" : g.outgoing ? "↗ Outgoing" : "↙ Incoming";
+        const ic = g.kind === "audio" ? "📞" : "📹";
+        return `<div class="card crow" onclick="gcOpenGroup(${i})"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="top"><span class="name">${E(names)}</span><span class="meta">${typeof ago === "function" ? ago(g.at) : ""}</span></div><div class="last"${g.missed ? ' style="color:#e5334b"' : ""}>${ic} Group call · ${how}</div></div><div class="qcalls"><button class="qb grn" onclick="event.stopPropagation();gcCallGroup(${i},'audio')" aria-label="Group voice call">${typeof ICON_PHONE !== "undefined" ? ICON_PHONE : "📞"}</button><button class="qb blu" onclick="event.stopPropagation();gcCallGroup(${i},'video')" aria-label="Group video call">${typeof ICON_VIDEO !== "undefined" ? ICON_VIDEO : "📹"}</button></div></div>`;
+      }).join("");
+    } catch (e) {}
+  };
+  /* call the same people again */
+  window.gcCallGroup = function(i, kind){
+    const g = gcGroups[i]; if (!g) return;
+    gcStart(g.people.map(p => p.id), kind);
+  };
+  /* tap a group row: the people picker opens with that group already ticked */
+  window.gcOpenGroup = async function(i){
+    const g = gcGroups[i]; if (!g) return;
+    await openGroupPicker(g.people.map(p => p.id));
+  };
+  async function gcStart(invite, kind){
+    if (gc) return soon("You are already in a group call");
+    if (typeof call !== "undefined" && call) return soon("Finish the current call first");
+    if (!invite.length) return soon("Pick at least one friend");
+    try {
+      const d = await api({ action: "create", kind, invite });
+      /* inside the Android app the call runs in the native call screen, never in the web page */
+      if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(d.callId, kind)) alert("Finish the current call first"); return; }
+      await gcJoin(d.callId, kind, true);
+    }
+    catch (e) { alert("Could not start the call: " + e.message); }
+  }
+
   /* ---------- start: pick friends ---------- */
-  window.openGroupPicker = async function(){
+  window.openGroupPicker = async function(pre){
+    const preSet = new Set(Array.isArray(pre) ? pre : []);
     if (gc) return soon("You are already in a group call");
     if (typeof call !== "undefined" && call) return soon("Finish the current call first");
     const { data: fr } = await sb.from("friendships").select("requester,addressee").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`);
@@ -70,9 +110,10 @@
     const { data: ps } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids).order("name");
     const d = document.createElement("div"); d.id = "gc-pick";
     d.innerHTML = `<div class="gcp"><div class="gcp-h"><button onclick="gcPickClose()" aria-label="Close">✕</button><b>New group call</b><span id="gcp-n">0/7</span></div>
-      <div class="gcp-l">${(ps || []).map(p => `<label class="gcp-r"><input type="checkbox" value="${E(p.id)}" onchange="gcPickCount()">${avatar(p.name, false, p.avatar_url, p.id)}<span>${E(p.name)}</span></label>`).join("")}</div>
+      <div class="gcp-l">${(ps || []).map(p => `<label class="gcp-r"><input type="checkbox" value="${E(p.id)}"${preSet.has(p.id) ? " checked" : ""} onchange="gcPickCount()">${avatar(p.name, false, p.avatar_url, p.id)}<span>${E(p.name)}</span></label>`).join("")}</div>
       <div class="gcp-f"><button class="btn alt" onclick="gcPickGo('audio')">📞 Voice</button><button class="btn" onclick="gcPickGo('video')">📹 Video</button></div></div>`;
     document.body.appendChild(d);
+    if (preSet.size) gcPickCount();
   };
   window.gcPickClose = function(){ const d = document.getElementById("gc-pick"); if (d) d.remove(); };
   window.gcPickCount = function(){
@@ -84,13 +125,7 @@
     const invite = [...document.querySelectorAll("#gc-pick input:checked")].map(i => i.value);
     if (!invite.length) return soon("Pick at least one friend");
     gcPickClose();
-    try {
-      const d = await api({ action: "create", kind, invite });
-      /* inside the Android app the call runs in the native call screen, never in the web page */
-      if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(d.callId, kind)) alert("Finish the current call first"); return; }
-      await gcJoin(d.callId, kind, true);
-    }
-    catch (e) { alert("Could not start the call: " + e.message); }
+    await gcStart(invite, kind);
   };
 
   /* ---------- in the call ---------- */
