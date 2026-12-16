@@ -1088,7 +1088,7 @@ async function renderInbox(){
   let ppl = {};
   if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); (pp || []).forEach(p => ppl[p.id] = p); window.profCache = Object.assign(window.profCache || {}, ppl); }
   if (!(cur && cur.t === "inbox")) return;
-  let h = "";
+  let h = `<div class="card crow" onclick="openGroupPicker()"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="name">Group call</div><div class="meta">Voice or video with up to 8 people</div></div></div>`;
   if (conv.size){
     const rc = recentMap(), ts = c => Math.max(c.last ? Date.parse(c.last.created_at) || 0 : 0, rc[c.id] || 0);
     const list = [...conv.values()].sort((a, b) => { const x = pins.indexOf(a.id), y = pins.indexOf(b.id); return x > -1 && y > -1 ? x - y : x > -1 ? -1 : y > -1 ? 1 : ts(b) - ts(a); });
