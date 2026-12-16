@@ -1114,6 +1114,7 @@ jobs:
             }
 
             public static synchronized void end() {
+              if (ScreenShare.on && !ScreenShare.forGroup) { final String keep = callId; callId = null; ScreenShare.stop(NativeSignal.appCtx); callId = keep; }
               stopRingback();
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
@@ -1214,7 +1215,7 @@ jobs:
                     if (!GroupCall.active()) { hide(); return; }
                     /* the box shows my own camera */
                     org.webrtc.VideoTrack rt = GroupCall.camOff ? null : GroupCall.vTrack; String who = "@me";
-                    if (vr != null) vr.setMirror(GroupCall.front);
+                    if (vr != null) vr.setMirror(GroupCall.front && !ScreenShare.on);
                     if (vr != null && rt != attached) {
                       try { if (attached != null) attached.removeSink(vr); } catch (Exception x) { }
                       if (rt != null) rt.addSink(vr);
@@ -1823,7 +1824,11 @@ jobs:
               /* add people: the call becomes a group call */
               ImageView bAdd = mkIcon(R.drawable.ic_person_add, 0x66222233, 58);
               bAdd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { GroupCall.upgradeFrom1to1(NativeCallScreen.this); } });
-              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
+              /* share the phone screen instead of the camera */
+              final ImageView bShare = mkIcon(R.drawable.ic_screen_share, 0x66222233, 58);
+              bShare.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { ScreenShare.toggle(NativeCallScreen.this, false); } });
+              ScreenShare.changed = new Runnable() { public void run() { paint(bShare, R.drawable.ic_screen_share, ScreenShare.on); } };
+              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker")); bar.addView(ctl(bShare, "Share"));
               /* Add sits in the top-right corner and comes and goes with the bar */
               bAdd.setPadding(dp(10), dp(10), dp(10), dp(10));
               FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(dp(46), dp(46));
@@ -2233,6 +2238,10 @@ jobs:
               NativeCall.end();
               finish();
             }
+
+            /* Android's screen-share question answered */
+            @Override
+            protected void onActivityResult(int req, int code, android.content.Intent data) { super.onActivityResult(req, code, data); if (req == ScreenShare.REQ) ScreenShare.onResult(this, code, data); }
 
             /* Home / Recents while in a call: the floating popup shows (the call keeps going) */
             @Override
@@ -3044,6 +3053,14 @@ jobs:
             <path android:fillColor="#FFFFFFFF" android:pathData="M17,10 L22,7 L22,17 L17,14 Z" />
           </vector>
           XML
+          cat > drawable/ic_screen_share.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M3,5 L21,5 L21,16 L3,16 Z" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M8,20 L16,20 M12,16 L12,20" />
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M12,13.5 L12,8 M9.5,10.5 L12,8 L14.5,10.5" />
+          </vector>
+          XML
           cat > drawable/ic_person_add.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
@@ -3577,6 +3594,10 @@ jobs:
 
           /* keeps the mic (and camera) alive while the app is in the background, and shows an ongoing-call notification */
           public class CallService extends Service {
+            /* the last call details, so the screen-share step can post the same call bar again */
+            static String lastName = "Circle"; static boolean lastVideo = false, lastGroup = false;
+            /* true while the screen is being shared: the service also runs as a screen-capture service */
+            static volatile boolean sharing = false;
             @Override
             public IBinder onBind(Intent i) { return null; }
 
@@ -3586,6 +3607,8 @@ jobs:
               boolean video = i != null && i.getBooleanExtra("video", false);
               boolean dialing = i != null && i.getBooleanExtra("dialing", false);
               boolean group = i != null && i.getBooleanExtra("group", false);
+              if (i != null && i.getBooleanExtra("keep", false)) { name = lastName; video = lastVideo; group = lastGroup; }
+              else { lastName = name; lastVideo = video; lastGroup = group; }
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
@@ -3631,12 +3654,108 @@ jobs:
                   .build();
               n.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
               if (Build.VERSION.SDK_INT >= 30) {
-                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | (video ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA : 0);
+                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | (video ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA : 0) | (sharing ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0);
                 startForeground(7002, n, t);
               } else {
                 startForeground(7002, n);
               }
               return START_NOT_STICKY;
+            }
+          }
+          JAVA
+          cat > src/main/java/com/circle/test/ScreenShare.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.media.projection.MediaProjection;
+          import android.media.projection.MediaProjectionManager;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.widget.Toast;
+          import org.webrtc.ScreenCapturerAndroid;
+          import org.webrtc.SurfaceTextureHelper;
+          import org.webrtc.VideoSource;
+
+          /* screen sharing in a call: the phone screen goes out instead of the camera, on the same video track */
+          public class ScreenShare {
+            static final int REQ = 7311;
+            static volatile boolean on = false;
+            static boolean forGroup = false;
+            static ScreenCapturerAndroid cap;
+            static SurfaceTextureHelper helper;
+            static final Handler ui = new Handler(Looper.getMainLooper());
+            /* called by the call screens to redraw their Share button */
+            static Runnable changed;
+
+            static VideoSource source(boolean group) { return group ? GroupCall.vSrc : NativeCall.vSrc; }
+
+            /* the Share button: ask Android for permission (or stop when already sharing) */
+            static void toggle(Activity a, boolean group) {
+              if (on) { stop(a.getApplicationContext()); return; }
+              if (source(group) == null) { Toast.makeText(a, "Turn your camera on to share the screen", Toast.LENGTH_LONG).show(); return; }
+              forGroup = group;
+              try {
+                MediaProjectionManager mpm = (MediaProjectionManager) a.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                a.startActivityForResult(mpm.createScreenCaptureIntent(), REQ);
+              } catch (Exception e) { Toast.makeText(a, "Screen sharing is not available on this phone", Toast.LENGTH_LONG).show(); }
+            }
+
+            /* the answer from Android's "start recording or casting" question */
+            static void onResult(Activity a, int code, Intent data) {
+              if (code != Activity.RESULT_OK || data == null) return;
+              final Context c = a.getApplicationContext();
+              /* Android 14+: the call service must be a screen-capture service before the capture starts */
+              CallService.sharing = true;
+              try { c.startService(new Intent(c, CallService.class).putExtra("keep", true)); } catch (Exception e) { }
+              ui.postDelayed(() -> start(c, data), 400);
+            }
+
+            static void start(Context c, Intent data) {
+              VideoSource src = source(forGroup);
+              if (src == null) { CallService.sharing = false; return; }
+              try {
+                /* the camera stops; the screen feeds the same video source, so nothing needs to be set up again */
+                if (forGroup) { if (GroupCall.cam != null) GroupCall.cam.stopCapture(); if (GroupCall.vTrack != null) GroupCall.vTrack.setEnabled(true); GroupCall.camOff = false; }
+                else { if (NativeCall.cam != null) NativeCall.cam.stopCapture(); }
+              } catch (Exception e) { }
+              try {
+                cap = new ScreenCapturerAndroid(data, new MediaProjection.Callback() { @Override public void onStop() { ui.post(() -> stop(c)); } });
+                helper = SurfaceTextureHelper.create("share", NativeCall.egl.getEglBaseContext());
+                cap.initialize(helper, c, src.getCapturerObserver());
+                DisplayMetrics dm = c.getResources().getDisplayMetrics();
+                int w = 720, h = (int) (720f * dm.heightPixels / Math.max(1, dm.widthPixels));
+                cap.startCapture(w, h - (h % 2), 15);
+                on = true;
+                if (!forGroup) { final org.webrtc.SurfaceViewRenderer lv = NativeCallActivity.localView; if (lv != null) lv.post(() -> lv.setMirror(false)); }
+                Toast.makeText(c, "Sharing your screen", Toast.LENGTH_SHORT).show();
+              } catch (Exception e) {
+                Toast.makeText(c, "Could not share the screen", Toast.LENGTH_LONG).show();
+                stop(c);
+              }
+              if (changed != null) ui.post(changed);
+            }
+
+            /* back to the camera */
+            static void stop(Context c) {
+              boolean was = on;
+              on = false;
+              try { if (cap != null) cap.stopCapture(); } catch (Exception e) { }
+              try { if (cap != null) cap.dispose(); } catch (Exception e) { }
+              try { if (helper != null) helper.dispose(); } catch (Exception e) { }
+              cap = null; helper = null;
+              try {
+                if (forGroup) { if (GroupCall.cam != null && GroupCall.active()) GroupCall.cam.startCapture(640, 480, 15); }
+                else { if (NativeCall.cam != null && NativeCall.callId != null) NativeCall.cam.startCapture(640, 480, 20); final org.webrtc.SurfaceViewRenderer lv = NativeCallActivity.localView; if (lv != null) lv.post(() -> lv.setMirror(NativeCall.camFront)); }
+              } catch (Exception e) { }
+              if (CallService.sharing) {
+                CallService.sharing = false;
+                boolean live = forGroup ? GroupCall.active() : NativeCall.callId != null;
+                if (live && was) try { c.startService(new Intent(c, CallService.class).putExtra("keep", true)); } catch (Exception e) { }
+              }
+              if (changed != null) ui.post(changed);
             }
           }
           JAVA
@@ -4367,12 +4486,13 @@ jobs:
           s = s.replace("<activity", '<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"', 1)
           comps += """
               <service android:name=".CallService" android:exported="false"
-                  android:foregroundServiceType="microphone|camera" />
+                  android:foregroundServiceType="microphone|camera|mediaProjection" />
           """
           perms += """
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
           """
 
           s = s.replace("</application>", comps + "</application>", 1)
@@ -4773,6 +4893,7 @@ jobs:
             static void leave(String msg) {
               if (callId == null || over) return;
               over = true;
+              if (ScreenShare.on && ScreenShare.forGroup && ctx != null) ScreenShare.stop(ctx);
               final String id = callId;
               final ExecutorService w = work;
               if (msg != null && ctx != null) try { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show(); } catch (Exception e) { }
@@ -4962,12 +5083,15 @@ jobs:
                 if (!active()) { finish(); return; }
                 try { NativeCall.factory(getApplicationContext()); } catch (Exception e) { }
                 paint(); ui.post(clock); ui.postDelayed(autoHide, 10000);
+                ScreenShare.changed = GroupCall::redraw;
               }
               @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
               /* back = keep the call and show the small floating box (like the one-to-one call) */
               @Override public void onBackPressed() { if (active()) NativeCallActivity.FloatingCall.showGroup(this); moveTaskToBack(true); }
               /* home / recents: the same small box */
               @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); if (active()) NativeCallActivity.FloatingCall.showGroup(this); }
+              /* Android's screen-share question answered */
+              @Override protected void onActivityResult(int req, int code, Intent data) { super.onActivityResult(req, code, data); if (req == ScreenShare.REQ) ScreenShare.onResult(this, code, data); }
               @Override protected void onDestroy() { closeTiles(); if (inst == this) inst = null; super.onDestroy(); }
 
               int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -5019,6 +5143,7 @@ jobs:
                 bar.removeAllViews();
                 bar.addView(btn(muted ? R.drawable.ic_mic_off : android.R.drawable.ic_btn_speak_now, "Mute", false, muted, x -> toggleMute()));
                 if (video && vTrack != null) { bar.addView(btn(R.drawable.ic_video_cam, "Camera", false, camOff, x -> toggleCam())); bar.addView(btn(R.drawable.ic_flip_cam, "Flip", false, false, x -> flip())); }
+                if (video && vTrack != null) bar.addView(btn(R.drawable.ic_screen_share, ScreenShare.on ? "Stop" : "Share", false, ScreenShare.on, x -> ScreenShare.toggle(this, true)));
                 bar.addView(btn(R.drawable.ic_end_call, "End Call", true, false, x -> leave(null)));
                 bar.addView(btn(speaker ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, "Speaker", false, false, x -> toggleSpeaker()));
 
@@ -5117,7 +5242,7 @@ jobs:
                     else { synchronized (remoteVid) { t = remoteVid.get(uid); } Long lf; synchronized (lastFrame) { lf = lastFrame.get(uid); } show = video && t != null && lf != null && now - lf < 2000; }
                     SurfaceViewRenderer sv = rends.get(uid);
                     if (sv != null) {
-                      if (mine) sv.setMirror(front);
+                      if (mine) sv.setMirror(front && !ScreenShare.on);
                       VideoTrack old = attached.get(uid);
                       if (t != old) { try { if (old != null) old.removeSink(sv); } catch (Exception e) { } if (t != null) t.addSink(sv); attached.put(uid, t); }
                       sv.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
