@@ -938,16 +938,28 @@ jobs:
                 }
               }, new MediaConstraints());
             }
+            /* the camera facing the other way (first one found): switching straight to it is quick, instead of stepping through every back lens */
+            static String otherCam(Context c, boolean wantFront) {
+              try {
+                Camera2Enumerator en = new Camera2Enumerator(c);
+                for (String n : en.getDeviceNames()) if (en.isFrontFacing(n) == wantFront) return n;
+              } catch (Exception e) { }
+              return null;
+            }
+            static volatile boolean switching = false;
             static void switchCam() {
-              if (cam == null) return;
-              cam.switchCamera(new CameraVideoCapturer.CameraSwitchHandler() {
+              if (cam == null || switching) return;
+              switching = true;
+              CameraVideoCapturer.CameraSwitchHandler h = new CameraVideoCapturer.CameraSwitchHandler() {
                 public void onCameraSwitchDone(boolean isFront) {
-                  camFront = isFront;
+                  camFront = isFront; switching = false;
                   final org.webrtc.SurfaceViewRenderer lv = NativeCallActivity.localView;
                   if (lv != null) lv.post(() -> lv.setMirror(isFront));
                 }
-                public void onCameraSwitchError(String err) { Log.w(TAG, "switch cam " + err); }
-              });
+                public void onCameraSwitchError(String err) { switching = false; Log.w(TAG, "switch cam " + err); }
+              };
+              String to = NativeSignal.appCtx == null ? null : otherCam(NativeSignal.appCtx, !camFront);
+              try { if (to != null) cam.switchCamera(h, to); else cam.switchCamera(h); } catch (Exception e) { switching = false; }
             }
             /* diagnostic: the speaker state at each step of a call */
             static void diagRoute(String tag) {
@@ -1200,8 +1212,9 @@ jobs:
                 if (group) {
                   try {
                     if (!GroupCall.active()) { hide(); return; }
-                    org.webrtc.VideoTrack rt = null; String who = null;
-                    synchronized (GroupCall.remoteVid) { for (java.util.Map.Entry<String, org.webrtc.VideoTrack> e : GroupCall.remoteVid.entrySet()) { rt = e.getValue(); who = e.getKey(); break; } }
+                    /* the box shows my own camera */
+                    org.webrtc.VideoTrack rt = GroupCall.camOff ? null : GroupCall.vTrack; String who = "@me";
+                    if (vr != null) vr.setMirror(GroupCall.front);
                     if (vr != null && rt != attached) {
                       try { if (attached != null) attached.removeSink(vr); } catch (Exception x) { }
                       if (rt != null) rt.addSink(vr);
@@ -1211,7 +1224,7 @@ jobs:
                     boolean showVid = rt != null && lf != null && System.currentTimeMillis() - lf < 2000;
                     if (vr != null) vr.setVisibility(showVid ? android.view.View.VISIBLE : android.view.View.GONE);
                     if (phPic != null) phPic.setVisibility(android.view.View.GONE);
-                    if (phL != null) { phL.setText("\uD83D\uDC65"); phL.setVisibility(showVid ? android.view.View.GONE : android.view.View.VISIBLE); }
+                    if (phL != null) { phL.setText("You"); phL.setVisibility(showVid ? android.view.View.GONE : android.view.View.VISIBLE); }
                     if (tv != null) { long sec = (System.currentTimeMillis() - GroupCall.t0) / 1000; tv.setText(String.format("%02d:%02d", sec / 60, sec % 60)); }
                   } catch (Exception e) { }
                   fh.postDelayed(this, 1000);
@@ -1634,6 +1647,40 @@ jobs:
               if (on) { topTxtV.setVisibility(View.VISIBLE); topTxtV.animate().alpha(1f).setDuration(200).start(); }
               else { topTxtV.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { if (topTxtV != null) topTxtV.setVisibility(View.INVISIBLE); } }).start(); }
             }
+            /* the Add button in the top-right corner, and how far the self box has moved down for it (0 = in the corner, 1 = moved) */
+            ImageView addTopV;
+            float boxK = 0f;
+            android.animation.ValueAnimator boxAnim;
+            void setCtlShown(boolean on) {
+              if (addTopV != null) {
+                addTopV.animate().cancel();
+                if (on) { addTopV.setVisibility(View.VISIBLE); addTopV.bringToFront(); addTopV.animate().alpha(1f).setDuration(200).start(); }
+                else addTopV.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { if (addTopV != null) addTopV.setVisibility(View.INVISIBLE); } }).start();
+              }
+              float to = on ? 1f : 0f;
+              if (boxAnim != null) boxAnim.cancel();
+              boxAnim = android.animation.ValueAnimator.ofFloat(boxK, to);
+              boxAnim.setDuration(220);
+              boxAnim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(android.animation.ValueAnimator a) { boxK = (Float) a.getAnimatedValue(); applyBox(); } });
+              boxAnim.start();
+            }
+            /* self box size and place: a little bigger and lower while the controls show */
+            int boxW() { return (int) (smallW() * (1f + 0.15f * boxK)); }
+            int boxH() { return (int) (smallH() * (1f + 0.15f * boxK)); }
+            int boxTop() { return dp(8) + (int) (dp(60) * boxK); }
+            void applyBox() {
+              if (local == null) return;
+              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(boxW(), boxH());
+              sp.gravity = Gravity.TOP | Gravity.END;
+              sp.setMargins(0, boxTop(), dp(8), 0);
+              local.setLayoutParams(sp);
+              if (selfBorder != null) {
+                FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(boxW() + dp(4), boxH() + dp(4));
+                bl.gravity = Gravity.TOP | Gravity.END;
+                bl.setMargins(0, boxTop() - dp(2), dp(8) - dp(2), 0);
+                selfBorder.setLayoutParams(bl);
+              }
+            }
             void showBarNow() {
               if (barView == null || barH == null || hideBarR == null) return;
               barH.removeCallbacks(hideBarR);
@@ -1641,6 +1688,7 @@ jobs:
               barView.setVisibility(View.VISIBLE);
               barView.animate().alpha(1f).translationY(0f).setDuration(200).start();
               setTopShown(true);
+              setCtlShown(true);
               barH.postDelayed(hideBarR, 10000L);
             }
 
@@ -1775,7 +1823,14 @@ jobs:
               /* add people: the call becomes a group call */
               ImageView bAdd = mkIcon(android.R.drawable.ic_menu_add, 0x66222233, 58);
               bAdd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { GroupCall.upgradeFrom1to1(NativeCallScreen.this); } });
-              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker")); bar.addView(ctl(bAdd, "Add"));
+              bar.addView(ctl(bMute, "Mute")); bar.addView(ctl(bVid, "Camera")); bar.addView(flipCol); bar.addView(ctl(bEnd, "End Call")); bar.addView(ctl(bSpk, "Speaker"));
+              /* Add sits in the top-right corner and comes and goes with the bar */
+              bAdd.setPadding(dp(10), dp(10), dp(10), dp(10));
+              FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(dp(46), dp(46));
+              addLp.gravity = Gravity.TOP | Gravity.END;
+              addLp.setMargins(0, dp(10), dp(10), 0);
+              root.addView(bAdd, addLp);
+              addTopV = bAdd;
               FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2);
               bl.gravity = Gravity.BOTTOM;
               bl.setMargins(dp(12), 0, dp(12), dp(28));
@@ -1789,6 +1844,7 @@ jobs:
                 if (NativeCallActivity.connectedAt == 0) { barH.postDelayed(hideBarR, 10000L); return; }
                 barView.animate().alpha(0f).translationY(dp(40)).setDuration(250).withEndAction(new Runnable() { public void run() { if (barView != null) barView.setVisibility(View.INVISIBLE); } }).start();
                 setTopShown(false);
+                setCtlShown(false);
               } };
               barH.postDelayed(hideBarR, 10000L);
               /* mute mark: a mic with a red slash, on the left side at the middle, only while muted */
@@ -1987,9 +2043,9 @@ jobs:
               remote.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
               remote.setTranslationX(0); remote.setTranslationY(0);
               remote.setVisibility(View.VISIBLE);
-              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(smallW(), smallH());
+              FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(boxW(), boxH());
               sp.gravity = Gravity.TOP | Gravity.END;
-              sp.setMargins(0, dp(8), dp(8), 0);
+              sp.setMargins(0, boxTop(), dp(8), 0);
               local.setLayoutParams(sp);
               if (flipSmall != null) {
                 boolean showFlip = false; /* the flip button moved to the bottom bar */
@@ -2029,15 +2085,16 @@ jobs:
               if (ringV != null) ringV.setVisibility(bigOff ? View.VISIBLE : View.GONE);
               if (pillV != null) pillV.setVisibility(NativeCallActivity.audioOnly ? View.VISIBLE : View.GONE);
               if (selfBorder != null) {
-                FrameLayout.LayoutParams borderLp = new FrameLayout.LayoutParams(smallW() + dp(4), smallH() + dp(4));
+                FrameLayout.LayoutParams borderLp = new FrameLayout.LayoutParams(boxW() + dp(4), boxH() + dp(4));
                 borderLp.gravity = Gravity.TOP | Gravity.END;
-                borderLp.setMargins(0, dp(8) - dp(2), dp(8) - dp(2), 0);
+                borderLp.setMargins(0, boxTop() - dp(2), dp(8) - dp(2), 0);
                 selfBorder.setLayoutParams(borderLp);
                 selfBorder.setVisibility(local.getVisibility());
                 selfBorder.setTranslationX(local.getTranslationX());
                 selfBorder.setTranslationY(local.getTranslationY());
               }
               local.bringToFront();
+              if (addTopV != null) addTopV.bringToFront();
             }
 
             /* released half off the screen: the box goes off the edge and a small tab stays on that edge */
@@ -3956,7 +4013,7 @@ jobs:
           col.addView(bell, new LinearLayout.LayoutParams(-2, -2));
 
           TextView title = new TextView(this);
-          title.setText(video ? "Incoming Video Call" : "Incoming Call");
+          title.setText(isGroupCall ? (video ? "Group Video Call" : "Group Voice Call") : (video ? "Incoming Video Call" : "Incoming Call"));
           title.setTextColor(Color.WHITE);
           title.setTextSize(26);
           col.addView(title, new LinearLayout.LayoutParams(-2, -2));
@@ -4683,12 +4740,16 @@ jobs:
               work.execute(() -> { try { vSender.setTrack(off ? null : vTrack, false); vTrack.setEnabled(!off); } catch (Exception e) { } });
               redraw();
             }
+            static volatile boolean flipping = false;
             static void flip() {
-              if (cam == null) return;
-              cam.switchCamera(new CameraVideoCapturer.CameraSwitchHandler() {
-                public void onCameraSwitchDone(boolean f) { front = f; ui.post(GroupCall::redraw); }
-                public void onCameraSwitchError(String e) { }
-              });
+              if (cam == null || flipping) return;
+              flipping = true;
+              CameraVideoCapturer.CameraSwitchHandler h = new CameraVideoCapturer.CameraSwitchHandler() {
+                public void onCameraSwitchDone(boolean f) { front = f; flipping = false; ui.post(GroupCall::redraw); }
+                public void onCameraSwitchError(String e) { flipping = false; }
+              };
+              String to = ctx == null ? null : NativeCall.otherCam(ctx, !front);
+              try { if (to != null) cam.switchCamera(h, to); else cam.switchCamera(h); } catch (Exception e) { flipping = false; }
             }
             static void toggleSpeaker() { speaker = !speaker; NativeCall.setSpeaker(ctx, speaker); redraw(); }
 
@@ -4802,6 +4863,35 @@ jobs:
               static Screen inst;
               LinearLayout grid; TextView title; LinearLayout bar;
               FrameLayout selfBox; /* my own camera: a small box in the corner, like WhatsApp */
+              ImageView addTop;
+              boolean ctlOn = true;
+              final Runnable autoHide = () -> setCtl(false);
+              /* a tap anywhere (not on the bar) shows or hides the bar and the Add button; they hide by themselves after 10 seconds */
+              void setCtl(boolean on) {
+                ctlOn = on;
+                ui.removeCallbacks(autoHide);
+                for (View v : new View[]{bar, addTop}) {
+                  if (v == null) continue;
+                  v.animate().cancel();
+                  if (on) { v.setVisibility(View.VISIBLE); v.animate().alpha(1f).setDuration(200).start(); }
+                  else { final View vv = v; v.animate().alpha(0f).setDuration(250).withEndAction(() -> vv.setVisibility(View.INVISIBLE)).start(); }
+                }
+                if (addTop != null) addTop.bringToFront();
+                if (on) ui.postDelayed(autoHide, 10000);
+              }
+              @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                  boolean onCtl = false;
+                  for (View v : new View[]{bar, addTop}) {
+                    if (v == null || v.getVisibility() != View.VISIBLE) continue;
+                    int[] l = new int[2]; v.getLocationOnScreen(l);
+                    if (e.getRawX() >= l[0] && e.getRawX() <= l[0] + v.getWidth() && e.getRawY() >= l[1] && e.getRawY() <= l[1] + v.getHeight()) onCtl = true;
+                  }
+                  if (onCtl) { if (ctlOn) { ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 10000); } }
+                  else setCtl(!ctlOn);
+                }
+                return super.dispatchTouchEvent(e);
+              }
               final Map<String, SurfaceViewRenderer> rends = new HashMap<>();
               final Map<String, VideoTrack> attached = new HashMap<>();
               final Map<String, Bitmap> photos = new HashMap<>();
@@ -4825,6 +4915,13 @@ jobs:
                 selfBox.setBackground(sbg); selfBox.setClipToOutline(true); selfBox.setElevation(dp(6)); selfBox.setVisibility(View.GONE);
                 FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(110), dp(160), Gravity.TOP | Gravity.END); slp.setMargins(0, dp(10), dp(14), 0);
                 stage.addView(selfBox, slp);
+                /* Add: a round button in the top-right corner; it comes and goes with the bottom bar */
+                addTop = new ImageView(this);
+                addTop.setImageResource(android.R.drawable.ic_menu_add); addTop.setColorFilter(0xFFFFFFFF);
+                addTop.setBackground(disc(false)); addTop.setPadding(dp(10), dp(10), dp(10), dp(10)); addTop.setElevation(dp(8));
+                addTop.setOnClickListener(x -> addPeople(this));
+                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END); alp.setMargins(0, dp(8), dp(10), 0);
+                stage.addView(addTop, alp);
                 root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
                 /* bottom bar: the same look as the one-to-one call (round icons with a blue ring and a label under each) */
                 bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER);
@@ -4844,7 +4941,7 @@ jobs:
                 }
                 if (!active()) { finish(); return; }
                 try { NativeCall.factory(getApplicationContext()); } catch (Exception e) { }
-                paint(); ui.post(clock);
+                paint(); ui.post(clock); ui.postDelayed(autoHide, 10000);
               }
               @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
               /* back = keep the call and show the small floating box (like the one-to-one call) */
@@ -4904,15 +5001,18 @@ jobs:
                 if (video && vTrack != null) { bar.addView(btn(R.drawable.ic_video_cam, "Camera", false, camOff, x -> toggleCam())); bar.addView(btn(R.drawable.ic_flip_cam, "Flip", false, false, x -> flip())); }
                 bar.addView(btn(R.drawable.ic_end_call, "End Call", true, false, x -> leave(null)));
                 bar.addView(btn(speaker ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, "Speaker", false, false, x -> toggleSpeaker()));
-                bar.addView(btn(android.R.drawable.ic_menu_add, "Add", false, false, x -> addPeople(this)));
+
 
                 /* the people shown: me + everyone joined or still ringing */
                 String me = NativeSignal.userId == null ? "me" : NativeSignal.userId;
                 List<JSONObject> ppl = new ArrayList<>();
                 boolean haveMe = false;
+                boolean someoneIn = false;
+                for (int i = 0; i < members.length(); i++) { JSONObject m = members.optJSONObject(i); if (m != null && !m.optString("id").equals(me) && "joined".equals(m.optString("state"))) someoneIn = true; }
                 for (int i = 0; i < members.length(); i++) {
                   JSONObject m = members.optJSONObject(i); String s = m.optString("state");
-                  if ("joined".equals(s) || "invited".equals(s) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
+                  /* once somebody is in the call, only the people in the call get a box (no "ringing" boxes) */
+                  if ("joined".equals(s) || (!someoneIn && "invited".equals(s)) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
                 }
                 if (!haveMe) { try { ppl.add(0, new JSONObject().put("id", me).put("name", "You").put("state", "joined")); } catch (Exception e) { } }
                 /* I am a normal grid tile, the same size as everybody else (the corner box is kept but off) */
