@@ -138,3 +138,25 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 #call-ui.cl-swap.cl-pcoff .cl-rv{visibility:hidden !important}
 #call-ui.cl-swap.cl-pcoff .cl-poff{inset:auto !important;top:calc(env(safe-area-inset-top,0px) + 14px) !important;right:14px !important;width:96px !important;height:136px !important;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3 !important}
 #call-ui.cl-swap.cl-pcoff .cl-poff .av{width:56px !important;height:56px !important;font-size:20px !important}
+
+/* photo tray: mark photos, then send */
+.ptray{padding:8px 10px 4px}
+.ptray .pt-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.ptray .pt-it{position:relative;flex:none;width:74px;height:74px;border-radius:14px;border:3px solid transparent;padding:0;overflow:hidden;background:#fff;opacity:.55}
+.ptray .pt-it.on{border-color:#2F6BFF;opacity:1}
+.ptray .pt-it img{width:100%;height:100%;object-fit:cover;display:block}
+.ptray .pt-it i{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;background:#2F6BFF;color:#fff;font-style:normal;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff}
+.ptray .pt-it:not(.on) i{background:rgba(0,0,0,.35)}
+.ptray .pt-add{flex:none;width:74px;height:74px;border-radius:14px;border:2px dashed #9db4ff;background:rgba(255,255,255,.8);color:#2F6BFF;font-size:30px}
+.ptray .pt-bar{display:flex;align-items:center;gap:10px;font-weight:700;color:#1B2A6B}
+.ptray .pt-bar span{flex:1;text-align:center}
+.ptray .pt-x{border:0;background:#fff;color:#ef4444;font-weight:700;border-radius:20px;padding:8px 14px;box-shadow:var(--shadow)}
+.ptray .pt-go{width:auto;padding:8px 18px}
+.ptray .pt-go[disabled]{opacity:.5}
+/* voice: stop to listen */
+.vrec .vst{color:#1B2A6B;font-size:16px}
+.vrec .vpbox{padding:0 8px}
+.vrec .vpbox audio{width:100%;height:40px}
+/* share button on the full-screen photo */
+.lb-sh{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:8px;border:0;border-radius:24px;padding:10px 20px;background:rgba(255,255,255,.95);color:#1B2A6B;font-weight:700;font-size:15px}
+.lb-sh svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}

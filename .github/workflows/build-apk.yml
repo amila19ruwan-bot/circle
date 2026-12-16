@@ -2526,6 +2526,21 @@ jobs:
 
                 @JavascriptInterface
                 public void saveConfig(String url, String key, String uid) { CallHelper.saveConfig(MainActivity.this, url, key, uid); }
+                /* Android share sheet (WhatsApp, Messenger, …) for a text / link */
+                @JavascriptInterface
+                public void shareText(String title, String text) {
+                  runOnUiThread(() -> {
+                    try {
+                      android.content.Intent si = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                      si.setType("text/plain");
+                      si.putExtra(android.content.Intent.EXTRA_TEXT, text == null ? "" : text);
+                      if (title != null && !title.isEmpty()) si.putExtra(android.content.Intent.EXTRA_SUBJECT, title);
+                      android.content.Intent ch = android.content.Intent.createChooser(si, "Share");
+                      ch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(ch);
+                    } catch (Exception e) { }
+                  });
+                }
 
                 @JavascriptInterface
                 public String getPendingAccept() { return CallHelper.getPendingAccept(); }

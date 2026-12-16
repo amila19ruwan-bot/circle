@@ -381,7 +381,10 @@ window.addEventListener("popstate", e => {
   }
   if (me) show(st && st.t ? st : { t: "home", n: 0 });
 });
-function openPhoto(url){ $("lb-img").src = url; $("lb").classList.remove("hidden"); ovOpen("lb", lbRaw); }
+function openPhoto(url){
+  $("lb-img").src = url; $("lb").classList.remove("hidden"); ovOpen("lb", lbRaw);
+  if (!$("lb-sh")) $("lb").insertAdjacentHTML("beforeend", `<button id="lb-sh" class="lb-sh" onclick="event.stopPropagation();sharePhoto()" aria-label="Share">${ICON_SHARE}<span>Share</span></button>`);
+}
 function lbRaw(){ const l = $("lb"); if (l) l.classList.add("hidden"); ovDrop("lb"); }
 function closeLb(){ if (!ovClose("lb")) lbRaw(); }
 let viewId = null;
@@ -484,14 +487,20 @@ function toggleSave(id){
   try { localStorage.setItem("circle_saved", JSON.stringify([...saved])); } catch (e) {}
   drawPost(id);
 }
+/* share anything: Android share sheet in the APK, the browser share sheet, or copy the link */
+const APP_URL = "https://circle-indol-tau.vercel.app/";
+async function shareIt(data){
+  const text = [data.text, data.url].filter(Boolean).join("\n");
+  try { if (window.CircleNative && CircleNative.shareText){ CircleNative.shareText(data.title || "Circle", text); return; } } catch (e) {}
+  try { if (navigator.share){ await navigator.share({ title: data.title || "Circle", text: data.text || "", url: data.url || undefined }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(text); soon("Link copied"); } catch (e) { prompt("Copy this:", text); }
+}
 async function sharePost(id){
   const p = feed.find(x => x.id === id); if (!p) return;
-  const data = { title: "Circle", text: (p.body || "A photo on Circle").slice(0, 200), url: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" };
-  try {
-    if (navigator.share) await navigator.share(data);
-    else { await navigator.clipboard.writeText(data.url); alert("Link copied"); }
-  } catch (e) {}
+  shareIt({ text: (p.body || "A photo on Circle").slice(0, 200), url: p.image_url || APP_URL });
 }
+function sharePhoto(){ const s = $("lb-img") && $("lb-img").src; if (s && !s.startsWith("blob:")) shareIt({ text: "Photo from Circle", url: s }); }
+function shareApp(){ shareIt({ text: "Join me on Circle, a private app for friends and family:", url: APP_URL + (me ? "?inv=" + me.id : "") }); }
 const REACTS = { like: ["👍", "Like"], love: ["❤️", "Love"], haha: ["😂", "Haha"], wow: ["😮", "Wow"], sad: ["😢", "Sad"], angry: ["😡", "Angry"] };
 const rkey = l => REACTS[l.reaction] ? l.reaction : "like";
 function topRx(likes){
@@ -807,10 +816,7 @@ async function shareProfile(name){
   /* my own profile: an invite link, so whoever opens it and signs up sends me a friend request */
   const data = name ? { title: "Circle", text: name + " on Circle", url: base }
     : { title: "Circle", text: "Add me on Circle, a private app for friends and family:", url: base + "?inv=" + me.id };
-  try {
-    if (navigator.share) await navigator.share(data);
-    else { await navigator.clipboard.writeText(data.url); alert("Link copied"); }
-  } catch (e) {}
+  shareIt(data);
 }
 function renderEdit(){
   const f = (id, label, val, ph, max) => `<label class="fld" for="${id}">${label}</label><input id="${id}" maxlength="${max || 80}" value="${esc(val || "")}" placeholder="${ph || ""}">`;
@@ -1118,7 +1124,7 @@ async function renderChat(id){
   $("chat-who").onclick = () => openProfile(id);
   paintChatStatus(); refreshSeen();
   $("chat-foot").innerHTML = f
-    ? `<div id="emo" class="emo-tray hidden">${EMOJIS.map(e => `<button onmousedown="event.preventDefault()" onclick="addEmo('${e}')" aria-label="${e}">${e}</button>`).join("")}</div><div class="chat-bar"><div class="cb-field"><button class="cb-ico" onmousedown="event.preventDefault()" onclick="toggleEmo()" aria-label="Emoji">${ICON_SMILE}</button><textarea id="chat-in" rows="1" maxlength="1000" placeholder="Message…" aria-label="Message" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(46,this.scrollHeight))+'px'" onfocus="setTimeout(chatBottom,350)"></textarea><button class="cb-ico" id="chat-mic" onclick="startVoice()" aria-label="Voice message">${ICON_MIC}</button><button class="cb-ico" onclick="$('chat-file').click()" aria-label="Attach">${ICON_CLIP}</button><input id="chat-file" type="file" accept="image/*" class="hidden" onchange="sendChatPhoto(this)"></div><button class="btn send" id="chat-send" onclick="sendChat()" aria-label="Send">${ICON_SEND}</button></div>`
+    ? `<div id="emo" class="emo-tray hidden">${EMOJIS.map(e => `<button onmousedown="event.preventDefault()" onclick="addEmo('${e}')" aria-label="${e}">${e}</button>`).join("")}</div><div class="chat-bar"><div class="cb-field"><button class="cb-ico" onmousedown="event.preventDefault()" onclick="toggleEmo()" aria-label="Emoji">${ICON_SMILE}</button><textarea id="chat-in" rows="1" maxlength="1000" placeholder="Message…" aria-label="Message" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(46,this.scrollHeight))+'px'" onfocus="setTimeout(chatBottom,350)"></textarea><button class="cb-ico" id="chat-mic" onclick="startVoice()" aria-label="Voice message">${ICON_MIC}</button><button class="cb-ico" onclick="$('chat-file').click()" aria-label="Attach">${ICON_CLIP}</button><input id="chat-file" type="file" accept="image/*" multiple class="hidden" onchange="pickChatPhotos(this)"></div><button class="btn send" id="chat-send" onclick="sendChat()" aria-label="Send">${ICON_SEND}</button></div>`
     : `<div class="chat-note">You can only message people who are your friends.</div>`;
   await blocksP;
   if (f && blockSet.has(id)) $("chat-foot").innerHTML = `<div class="chat-note">You blocked this person. <button class="lnk" onclick="unblockUser('${id}')">Unblock</button></div>`;
@@ -1239,6 +1245,7 @@ function drawSettings(){
   const back = `<button class="back" onclick="goBack()">‹ Back</button>`;
   if (sec && SET_SEC[sec]) m.innerHTML = back + SET_SEC[sec]();
   else m.innerHTML = back +
+    `<div class="card sg setrow" onclick="shareApp()">${setHead("📤", "linear-gradient(135deg,#f59e0b,#ea580c)", "Share Circle", "Invite friends and family")}<span class="chev">›</span></div>` +
     setRow("sound", "🔊", "linear-gradient(135deg,#60a5fa,#1d4ed8)", "Vibration & Sound", "Tones, volume and vibration") +
     setRow("status", "💬", "linear-gradient(135deg,#22c55e,#15803d)", "Message Status", "Control sent, delivered and seen options") +
     setRow("quality", "🎥", "linear-gradient(135deg,#a855f7,#7c3aed)", "Video Call Quality", "Low, Medium or High") +
@@ -1310,21 +1317,48 @@ function chatMenu(){
     { label: pins.includes(id) ? "📌 Unpin chat" : "📌 Pin chat to top", fn: () => togglePin(id) },
     { label: "⚙️ Tones & seen settings", fn: openSettings },
     { label: "👤 View profile", fn: () => openProfile(id) },
+    { label: "📤 Share profile", fn: async () => { const { data: u } = await sb.from("profiles").select("name").eq("id", id).maybeSingle(); shareIt({ text: ((u && u.name) || "A friend") + " on Circle", url: APP_URL }); } },
     blockSet.has(id) ? { label: "✅ Unblock", fn: () => unblockUser(id) } : { label: "🚫 Block", cls: "red", fn: () => blockUser(id) }
   ]);
 }
 
 /* ---------- photos in chat ---------- */
-async function sendChatPhoto(input){
-  const f = input.files && input.files[0]; input.value = "";
+/* chosen photos wait in a tray above the message bar: tap to mark / unmark, + adds more, Send sends the marked ones */
+let photoTray = [];
+function pickChatPhotos(input){
+  const fs = [...(input.files || [])].filter(f => /^image\//.test(f.type)); input.value = "";
+  if (!fs.length || !chatId) return;
+  fs.forEach(f => photoTray.push({ f, url: URL.createObjectURL(f), on: true }));
+  if (photoTray.length > 20){ photoTray.slice(20).forEach(x => URL.revokeObjectURL(x.url)); photoTray = photoTray.slice(0, 20); soon("Up to 20 photos at a time"); }
+  drawTray();
+}
+function drawTray(){
+  let t = $("ptray");
+  if (!photoTray.length){ if (t) t.remove(); return; }
+  const foot = $("chat-foot"); if (!foot) return;
+  if (!t){ foot.insertAdjacentHTML("afterbegin", `<div id="ptray" class="ptray"></div>`); t = $("ptray"); }
+  const n = photoTray.filter(x => x.on).length;
+  t.innerHTML = `<div class="pt-row">${photoTray.map((x, i) => `<button class="pt-it${x.on ? " on" : ""}" onclick="trayToggle(${i})" aria-label="Photo ${i + 1}"><img src="${x.url}" alt=""><i>${x.on ? "✓" : ""}</i></button>`).join("")}<button class="pt-add" onclick="$('chat-file').click()" aria-label="Add photos">+</button></div>
+    <div class="pt-bar"><button class="pt-x" onclick="clearTray()">Cancel</button><span>${n} selected</span><button class="btn pt-go" onclick="sendTray()" ${n ? "" : "disabled"}>Send${n > 1 ? " (" + n + ")" : ""}</button></div>`;
+}
+function trayToggle(i){ if (photoTray[i]){ photoTray[i].on = !photoTray[i].on; drawTray(); } }
+function clearTray(){ photoTray.forEach(x => URL.revokeObjectURL(x.url)); photoTray = []; drawTray(); }
+async function sendTray(){
+  const list = photoTray.filter(x => x.on).map(x => x.f);
+  photoTray.forEach(x => URL.revokeObjectURL(x.url)); photoTray = []; drawTray();
+  const el = $("chat-in"), cap = el ? el.value.trim() : "";
+  if (el){ el.value = ""; el.style.height = "46px"; }
+  for (let i = 0; i < list.length; i++) await sendChatPhoto(list[i], i === 0 ? cap : "");
+}
+async function sendChatPhoto(f, caption){
   if (!f || !chatId || blockSet.has(chatId)) return;
   unlockAudio();
-  const el = $("chat-in"), cap = (el && el.value.trim()) || "📷 Photo";
+  const el = null, cap = caption || "📷 Photo";
   const url = URL.createObjectURL(f);
   const tmp = { id: "t" + Date.now(), sender: me.id, receiver: chatId, body: cap, image_url: url, created_at: new Date().toISOString(), pending: true };
-  chatPending.push(tmp); if (el){ el.value = ""; el.style.height = "46px"; } drawChat(true);
+  chatPending.push(tmp); drawChat(true);
   const fail = msg => { chatPending = chatPending.filter(m => m !== tmp); drawChat(true); alert(msg); };
-  const blob = await shrink(f), path = `${me.id}/chat-${Date.now()}.jpg`;
+  const blob = await shrink(f), path = `${me.id}/chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
   let image_url;
   try { image_url = await uploadMedia(BUCKET, path, blob, "image/jpeg"); }
   catch (ue) { return fail("Photo upload failed: " + ue.message); }
@@ -1368,17 +1402,36 @@ async function startVoice(){
     const f = $("chat-foot"); if (f) f.classList.remove("rec");
     const bar = $("vrec"); if (bar) bar.remove();
     if (vr === v) vr = null;
-    if (!v.cancelled) uploadVoice(v);
+    if (v.cancelled) return;
+    if (v.preview) voicePreview(v); else uploadVoice(v);
   };
   const foot = $("chat-foot");
   if (foot){
     foot.classList.add("rec");
-    foot.insertAdjacentHTML("beforeend", `<div id="vrec" class="vrec"><button class="vx" onclick="cancelVoice()" aria-label="Cancel">✕</button><div class="vbox"><i class="vdot"></i><span id="vrec-t">0:00</span><small>Recording…</small></div><button class="btn send" onclick="sendVoice()" aria-label="Send voice message">${ICON_SEND}</button></div>`);
+    foot.insertAdjacentHTML("beforeend", `<div id="vrec" class="vrec"><button class="vx" onclick="cancelVoice()" aria-label="Cancel">✕</button><div class="vbox"><i class="vdot"></i><span id="vrec-t">0:00</span><small>Recording…</small></div><button class="vx vst" onclick="stopVoice()" aria-label="Stop and listen">■</button><button class="btn send" onclick="sendVoice()" aria-label="Send voice message">${ICON_SEND}</button></div>`);
   }
   rec.start(1000);
   v.tick = setInterval(vrPaint, 500);
 }
 function cancelVoice(){ if (!vr) return; vr.cancelled = true; try { vr.rec.stop(); } catch (e) {} }
+/* stop recording and listen to it before sending */
+function stopVoice(){
+  if (!vr) return;
+  if (Date.now() - vr.t0 < 800) return cancelVoice();
+  vr.preview = true; try { vr.rec.stop(); } catch (e) {}
+}
+let vPrev = null;
+function voicePreview(v){
+  const foot = $("chat-foot"); if (!foot) return;
+  const blob = new Blob(v.chunks, { type: v.mime });
+  if (blob.size < 500) return;
+  vPrev = v; v.purl = URL.createObjectURL(blob);
+  foot.classList.add("rec");
+  foot.insertAdjacentHTML("beforeend", `<div id="vprev" class="vrec"><button class="vx" onclick="dropVoice()" aria-label="Delete">🗑</button><div class="vbox vpbox"><audio controls src="${v.purl}"></audio></div><button class="btn send" onclick="sendPrev()" aria-label="Send voice message">${ICON_SEND}</button></div>`);
+}
+function closePrev(){ const b = $("vprev"); if (b) b.remove(); const f = $("chat-foot"); if (f) f.classList.remove("rec"); }
+function dropVoice(){ if (vPrev && vPrev.purl) URL.revokeObjectURL(vPrev.purl); vPrev = null; closePrev(); }
+function sendPrev(){ const v = vPrev; vPrev = null; closePrev(); if (v) uploadVoice(v); }
 function sendVoice(){
   if (!vr) return;
   if (Date.now() - vr.t0 < 800) return cancelVoice(); /* too short: a tap by mistake */
