@@ -30,6 +30,8 @@ const authStore = {
     if (w.user && w.user.id === n.user.id && (n.expires_at || 0) > (w.expires_at || 0)) localStorage.setItem(k, JSON.stringify(n));
   } catch (e) {}
 })();
+/* backend moved: drop saved logins that belong to another Supabase project (they can never work here) */
+(function(){ try { const mine = "sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token"; [localStorage, sessionStorage].forEach(st => Object.keys(st).forEach(k => { if (/^sb-.*-auth-token$/.test(k) && k !== mine) st.removeItem(k); })); } catch (e) {} })();
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
