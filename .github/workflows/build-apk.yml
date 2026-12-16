@@ -1192,8 +1192,31 @@ jobs:
               static android.widget.TextView phL = null;
               static android.widget.ImageView phPic = null;
               static final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
+              /* true: the box shows a group call (the first person with video), not the one-to-one call */
+              static boolean group = false;
+              public static void showGroup(android.content.Context c) { if (view != null) return; group = true; show(c); }
               static final Runnable fTick = new Runnable() { public void run() {
                 if (view == null) return;
+                if (group) {
+                  try {
+                    if (!GroupCall.active()) { hide(); return; }
+                    org.webrtc.VideoTrack rt = null; String who = null;
+                    synchronized (GroupCall.remoteVid) { for (java.util.Map.Entry<String, org.webrtc.VideoTrack> e : GroupCall.remoteVid.entrySet()) { rt = e.getValue(); who = e.getKey(); break; } }
+                    if (vr != null && rt != attached) {
+                      try { if (attached != null) attached.removeSink(vr); } catch (Exception x) { }
+                      if (rt != null) rt.addSink(vr);
+                      attached = rt;
+                    }
+                    Long lf = null; if (who != null) synchronized (GroupCall.lastFrame) { lf = GroupCall.lastFrame.get(who); }
+                    boolean showVid = rt != null && lf != null && System.currentTimeMillis() - lf < 2000;
+                    if (vr != null) vr.setVisibility(showVid ? android.view.View.VISIBLE : android.view.View.GONE);
+                    if (phPic != null) phPic.setVisibility(android.view.View.GONE);
+                    if (phL != null) { phL.setText("\uD83D\uDC65"); phL.setVisibility(showVid ? android.view.View.GONE : android.view.View.VISIBLE); }
+                    if (tv != null) { long sec = (System.currentTimeMillis() - GroupCall.t0) / 1000; tv.setText(String.format("%02d:%02d", sec / 60, sec % 60)); }
+                  } catch (Exception e) { }
+                  fh.postDelayed(this, 1000);
+                  return;
+                }
                 try {
                   org.webrtc.VideoTrack rt = remoteTrack;
                   if (vr != null && rt != null && rt != attached) {
@@ -1385,7 +1408,7 @@ jobs:
                 android.widget.FrameLayout.LayoutParams eLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
                 eLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
                 eLp.setMargins(dpc(c, 8), 0, 0, dpc(c, 8));
-                row.addView(icon(c, android.R.drawable.sym_action_call, 0x00000000, v -> { FloatingCall.hide(); NativeCallActivity.endNow(); }), eLp);
+                row.addView(icon(c, android.R.drawable.sym_action_call, 0x00000000, v -> { boolean g = group; FloatingCall.hide(); if (g) GroupCall.leave(null); else NativeCallActivity.endNow(); }), eLp);
                 android.widget.FrameLayout.LayoutParams aLp = new android.widget.FrameLayout.LayoutParams(ic, ic);
                 aLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
                 aLp.setMargins(0, 0, dpc(c, 8), dpc(c, 8));
@@ -1400,8 +1423,10 @@ jobs:
                 expBg.setStroke(dpc(c, 1), 0x66FFFFFF);
                 expT.setBackground(expBg);
                 expT.setOnClickListener(v -> {
+                  boolean g = group;
                   FloatingCall.hide();
-                  c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                  if (g) c.startActivity(new android.content.Intent(c, GroupCall.Screen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                  else c.startActivity(new android.content.Intent(c, NativeCallScreen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 });
                 row.addView(expT, aLp);
                 vid.addView(row, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -1409,7 +1434,7 @@ jobs:
                 /* drag anywhere on the box; double tap = switch camera */
                 final android.view.GestureDetector gd = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
                   @Override public boolean onDown(android.view.MotionEvent e) { return true; }
-                  @Override public boolean onDoubleTap(android.view.MotionEvent e) { NativeCall.switchCam(); return true; }
+                  @Override public boolean onDoubleTap(android.view.MotionEvent e) { if (group) GroupCall.flip(); else NativeCall.switchCam(); return true; }
                   @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) {
                     popGrow();
                     if (row == null) return true;
@@ -1467,7 +1492,7 @@ jobs:
                 try { if (view != null && wm != null) wm.removeView(view); } catch (Exception e) { }
                 try { if (attached != null && vr != null) attached.removeSink(vr); } catch (Exception e) { }
                 try { if (vr != null) vr.release(); } catch (Exception e) { }
-                view = null; tv = null; vr = null; attached = null;
+                view = null; tv = null; vr = null; attached = null; group = false;
               }
             }
 
@@ -4674,6 +4699,7 @@ jobs:
               final ExecutorService w = work;
               if (msg != null && ctx != null) try { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show(); } catch (Exception e) { }
               Screen s = Screen.inst; if (s != null) s.closeTiles();
+              ui.post(() -> { if (NativeCallActivity.FloatingCall.group) NativeCallActivity.FloatingCall.hide(); });
               new Thread(() -> {
                 try { api(new JSONObject().put("action", "leave").put("callId", id)); } catch (Exception e) { }
               }).start();
@@ -4821,7 +4847,10 @@ jobs:
                 paint(); ui.post(clock);
               }
               @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
-              @Override public void onBackPressed() { moveTaskToBack(true); } /* back = keep the call, go to the home screen */
+              /* back = keep the call and show the small floating box (like the one-to-one call) */
+              @Override public void onBackPressed() { if (active()) NativeCallActivity.FloatingCall.showGroup(this); moveTaskToBack(true); }
+              /* home / recents: the same small box */
+              @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); if (active()) NativeCallActivity.FloatingCall.showGroup(this); }
               @Override protected void onDestroy() { closeTiles(); if (inst == this) inst = null; super.onDestroy(); }
 
               int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -4977,7 +5006,11 @@ jobs:
                   }
                 }
               }
-              @Override protected void onResume() { super.onResume(); ui.removeCallbacks(repaint); ui.post(repaint); }
+              @Override protected void onResume() {
+                super.onResume(); ui.removeCallbacks(repaint); ui.post(repaint);
+                /* back on the call page: the small floating box goes */
+                NativeCallActivity.FloatingCall.fh.post(() -> { if (NativeCallActivity.FloatingCall.group) NativeCallActivity.FloatingCall.hide(); });
+              }
               final Runnable repaint = new Runnable() { public void run() { if (inst == Screen.this && !isFinishing()) { paint(); ui.postDelayed(this, 1000); } } };
 
               void loadPhoto(final String uid, final String url) {

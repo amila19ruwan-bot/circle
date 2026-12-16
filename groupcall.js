@@ -72,9 +72,21 @@
         const names = g.people.map(p => (p.name || "Friend").split(" ")[0]).join(", ");
         const how = g.missed ? "↙ Missed" : g.outgoing ? "↗ Outgoing" : "↙ Incoming";
         const ic = g.kind === "audio" ? "📞" : "📹";
+        if (g.live) return `<div class="card crow" onclick="gcJoinLive(${i})"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="top"><span class="name">${E(names)}<span class="gclive">LIVE</span></span></div><div class="last">${ic} Group call going on now</div></div><div class="qcalls"><button class="gcjoin" onclick="event.stopPropagation();gcJoinLive(${i})">Join</button></div></div>`;
         return `<div class="card crow" onclick="gcOpenGroup(${i})"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="top"><span class="name">${E(names)}</span><span class="meta">${typeof ago === "function" ? ago(g.at) : ""}</span></div><div class="last"${g.missed ? ' style="color:#e5334b"' : ""}>${ic} Group call · ${how}</div></div><div class="qcalls"><button class="qb grn" onclick="event.stopPropagation();gcCallGroup(${i},'audio')" aria-label="Group voice call">${typeof ICON_PHONE !== "undefined" ? ICON_PHONE : "📞"}</button><button class="qb blu" onclick="event.stopPropagation();gcCallGroup(${i},'video')" aria-label="Group video call">${typeof ICON_VIDEO !== "undefined" ? ICON_VIDEO : "📹"}</button></div></div>`;
-      }).join("");
+      }).join("") || `<div class="meta" style="padding:18px 22px">No group calls yet</div>`;
+      /* keep the LIVE labels fresh while this page is open */
+      clearTimeout(window.gcHistT); window.gcHistT = setTimeout(() => { if (document.getElementById("gc-hist")) gcHistory(); }, 8000);
     } catch (e) {}
+  };
+  /* a group call is still going on: join that same call (no new call, nobody is rung again) */
+  window.gcJoinLive = async function(i){
+    const g = gcGroups[i]; if (!g) return;
+    try { if (window.CircleNative && CircleNative.groupActive && CircleNative.groupActive()){ if (CircleNative.showGroup) CircleNative.showGroup(); return; } } catch (e) {}
+    if (gc) return soon("You are already in a group call");
+    if (typeof call !== "undefined" && call) return soon("Finish the current call first");
+    if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(g.callId, g.kind)) alert("Finish the current call first"); return; }
+    await gcJoin(g.callId, g.kind, false);
   };
   /* call the same people again */
   window.gcCallGroup = function(i, kind){

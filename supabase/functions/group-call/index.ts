@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
       const { data: mineRows } = await admin.from("group_call_members").select("call_id").eq("user_id", me).order("updated_at", { ascending: false }).limit(60);
       const cids = [...new Set((mineRows || []).map((r: any) => r.call_id))];
       if (!cids.length) return json({ groups: [] });
-      const { data: calls } = await admin.from("group_calls").select("id,host,kind,created_at").in("id", cids).order("created_at", { ascending: false });
+      const { data: calls } = await admin.from("group_calls").select("id,host,kind,created_at,ended_at").in("id", cids).order("created_at", { ascending: false });
       const { data: rows } = await admin.from("group_call_members").select("call_id,user_id,state").in("call_id", cids);
       const byCall: Record<string, any[]> = {}; (rows || []).forEach((r: any) => (byCall[r.call_id] = byCall[r.call_id] || []).push(r));
       const ok = new Set(await friendsOf([...new Set((rows || []).map((r: any) => r.user_id))] as string[]));
@@ -137,7 +137,9 @@ Deno.serve(async (req) => {
         if (!ppl.length) continue;
         const k = ppl.join(","); if (seen.has(k)) continue; seen.add(k);
         const myRow = (byCall[c.id] || []).find((r: any) => r.user_id === me);
-        out.push({ callId: c.id, kind: c.kind, at: c.created_at, outgoing: c.host === me, missed: c.host !== me && myRow && (myRow.state === "invited" || myRow.state === "declined"), people: ppl });
+        // live: the call has not ended and somebody other than me is in it right now (I can join)
+        const live = !c.ended_at && (byCall[c.id] || []).some((r: any) => r.user_id !== me && r.state === "joined");
+        out.push({ callId: c.id, kind: c.kind, at: c.created_at, outgoing: c.host === me, live, inCall: !!myRow && myRow.state === "joined", missed: c.host !== me && myRow && (myRow.state === "invited" || myRow.state === "declined"), people: ppl });
         if (out.length >= 10) break;
       }
       const all = [...new Set(out.flatMap((g) => g.people))];

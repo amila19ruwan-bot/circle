@@ -346,9 +346,14 @@ header h1{cursor:pointer;font-size:34px;font-weight:800}
 #hb-chat .dotc{fill:#5B5BFF}
 #hb-new{border-radius:18px}
 #hb-new,.hav{display:none}
-#app[data-view=inbox] #hb-new{display:flex}
 #app[data-view=inbox] #hb-search,#app[data-view=inbox] #hb-chat{display:none}
-#app[data-view=inbox] .hav{display:block}
+/* Messages: the compose and profile icons are gone; a Groups button sits under the header instead */
+.gbar{display:flex;justify-content:flex-end;padding:4px 16px 10px}
+.gbtn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:11px 20px;font:700 16px/1 inherit;color:#fff;background:linear-gradient(135deg,#7C3AED,#2563EB);box-shadow:0 6px 18px rgba(37,99,235,.35)}
+.gbtn span{font-size:19px}
+.gclive{display:inline-block;margin-left:8px;padding:3px 8px;border-radius:7px;background:#e5334b;color:#fff;font:800 11px/1.2 inherit;letter-spacing:.06em;vertical-align:middle;animation:gcpulse 1.4s ease-in-out infinite}
+@keyframes gcpulse{50%{opacity:.55}}
+.gcjoin{border:0;border-radius:999px;padding:12px 22px;font:800 15px/1 inherit;color:#fff;background:#16a34a;box-shadow:0 6px 16px rgba(22,163,74,.35)}
 .hav .av{width:52px;height:52px;border:3px solid rgba(255,255,255,.75);box-shadow:0 0 0 3px rgba(255,255,255,.2)}
 .badge{background:#F0364F;border:2px solid #fff;top:-3px;right:-3px;box-shadow:0 2px 6px rgba(200,20,50,.4)}
 

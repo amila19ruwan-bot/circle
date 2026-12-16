@@ -266,7 +266,7 @@ async function refreshBell(){
 let lastUnread = -1, rtOk = false;
 /* ---------- navigation (with phone Back button support) ---------- */
 let cur = null;
-const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
+const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", groups: "Groups", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
 function show(v, keep){
   cur = v; tab = v.t;
   try { sessionStorage.setItem("circle_view", JSON.stringify(v)); } catch (e) {}
@@ -290,6 +290,7 @@ function show(v, keep){
   else if (v.t === "compose") renderCompose();
   else if (v.t === "reelnew") renderReelNew();
   else if (v.t === "inbox") renderInbox();
+  else if (v.t === "groups") renderGroups();
   else if (v.t === "chat") renderChat(v.id);
   else ({ home: renderHome, friends: renderFriends, reels: renderReels, market: () => renderSoon(v.t), search: renderSearch })[v.t]();
 }
@@ -1088,8 +1089,7 @@ async function renderInbox(){
   let ppl = {};
   if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids); (pp || []).forEach(p => ppl[p.id] = p); window.profCache = Object.assign(window.profCache || {}, ppl); }
   if (!(cur && cur.t === "inbox")) return;
-  let h = `<div class="card crow" onclick="openGroupPicker()"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="name">Group call</div><div class="meta">Voice or video with up to 8 people</div></div></div>`;
-  h += `<div id="gc-hist"></div>`;
+  let h = `<div class="gbar"><button class="gbtn" onclick="go('groups')"><span aria-hidden="true">👥</span>Groups</button></div>`;
   if (conv.size){
     const rc = recentMap(), ts = c => Math.max(c.last ? Date.parse(c.last.created_at) || 0 : 0, rc[c.id] || 0);
     const list = [...conv.values()].sort((a, b) => { const x = pins.indexOf(a.id), y = pins.indexOf(b.id); return x > -1 && y > -1 ? x - y : x > -1 ? -1 : y > -1 ? 1 : ts(b) - ts(a); });
@@ -1108,6 +1108,10 @@ async function renderInbox(){
     h += `<div class="empty">Add some friends first, then you can message them.</div>`;
   }
   $("main").innerHTML = h; refreshSeen();
+}
+/* Groups page: start a new group call, and the groups you called before (live ones can be joined) */
+function renderGroups(){
+  $("main").innerHTML = `<div class="card crow" onclick="openGroupPicker()"><span class="av gcav" aria-hidden="true">👥</span><div class="mid"><div class="name">New group call</div><div class="meta">Voice or video with up to 8 people</div></div></div><div id="gc-hist"><div class="meta" style="padding:18px 22px">Loading…</div></div>`;
   if (window.gcHistory) gcHistory();
 }
 async function renderChat(id){
