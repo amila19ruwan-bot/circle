@@ -2333,6 +2333,7 @@ jobs:
             static volatile MainActivity cur;
 
             static void endCallFromNative(android.content.Context c) {
+              if (GroupCall.active()) { GroupCall.leave(null); return; }
               NativeCallActivity.endNow();
               try { c.stopService(new android.content.Intent(c, CallService.class)); } catch (Exception e) {}
             }
@@ -2544,6 +2545,21 @@ jobs:
 
                 @JavascriptInterface
                 public String getPendingAccept() { return CallHelper.getPendingAccept(); }
+
+                /* the web page created a group call: run it in the native call screen */
+                @JavascriptInterface
+                public boolean startGroup(String callId, String kind) {
+                  if (NativeCall.callId != null) return false;
+                  try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
+                  final String cid = callId, k = kind;
+                  NativeSignal.freshenToken(() -> {
+                    android.content.Intent gi = new android.content.Intent(MainActivity.this, GroupCall.Screen.class)
+                      .putExtra("callId", cid).putExtra("kind", k)
+                      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(gi);
+                  });
+                  return true;
+                }
 
                 /* group call accepted on the native ring screen: "callId|kind", once, within 60s */
                 @JavascriptInterface
@@ -3444,11 +3460,12 @@ jobs:
               String name = (i != null && i.getStringExtra("name") != null) ? i.getStringExtra("name") : "Circle";
               boolean video = i != null && i.getBooleanExtra("video", false);
               boolean dialing = i != null && i.getBooleanExtra("dialing", false);
+              boolean group = i != null && i.getBooleanExtra("group", false);
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
               }
-              Intent open = new Intent(this, NativeCallScreen.class)
+              Intent open = new Intent(this, group ? GroupCall.Screen.class : NativeCallScreen.class)
                   .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
               int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
               PendingIntent pi = PendingIntent.getActivity(this, 21, open, pf);
@@ -3456,7 +3473,7 @@ jobs:
               PendingIntent endPi = PendingIntent.getBroadcast(this, 22, endI, pf);
               /* if the call bar is swiped away, it is posted again at once (the call is still going) */
               Intent repostI = new Intent(this, CallService.class).setAction("com.circle.test.CALL_REPOST")
-                  .putExtra("name", name).putExtra("video", video);
+                  .putExtra("name", name).putExtra("video", video).putExtra("group", group);
               PendingIntent repostPi = PendingIntent.getService(this, 23, repostI, pf);
               /* big icon like the reference: a red circle with the white Circle mark inside */
               int bigPx = (int) (48 * getResources().getDisplayMetrics().density);
@@ -4092,15 +4109,21 @@ jobs:
                 long waitStart = 0;
                 public void run() {
                   if (isGroupCall) {
+                    /* the saved login is still loading (app was closed): wait up to 5s */
+                    if ((NativeSignal.token == null || NativeSignal.userId == null)) {
+                      if (waitStart == 0) waitStart = System.currentTimeMillis();
+                      if (System.currentTimeMillis() - waitStart < 5000) { h.postDelayed(this, 200); return; }
+                    }
                     CallHelper.markDone(callId);
-                    CallHelper.pendingGroup = callId + "|" + callKind;
-                    CallHelper.pendingGroupAt = System.currentTimeMillis();
-                    try {
-                      Intent gi = new Intent(IncomingCallActivity.this, MainActivity.class);
-                      gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                      startActivity(gi);
-                    } catch (Exception e) { }
-                    finish();
+                    NativeSignal.freshenToken(() -> {
+                      try {
+                        Intent gi = new Intent(IncomingCallActivity.this, GroupCall.Screen.class)
+                          .putExtra("callId", callId).putExtra("kind", callKind)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(gi);
+                      } catch (Exception e) { }
+                      finish();
+                    });
                     return;
                   }
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
@@ -4165,6 +4188,9 @@ jobs:
               <activity android:name=".NativeCallScreen" android:exported="false"
                   android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <activity android:name=".GroupCall$Screen" android:exported="false"
+                  android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".IncomingCallActivity" android:exported="false"
                   android:launchMode="singleTask" android:excludeFromRecents="true"
                   android:showWhenLocked="true" android:turnScreenOn="true"
@@ -4211,6 +4237,510 @@ jobs:
           open(p, "w").write(s)
           PY
           cat AndroidManifest.xml
+
+      - name: Add native group call (SFU)
+        run: |
+          cd app/android/app
+          cat > src/main/java/com/circle/test/GroupCall.java <<'JAVA'
+          package com.circle.test;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.Log;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+          import okhttp3.MediaType;
+          import okhttp3.Request;
+          import okhttp3.RequestBody;
+          import okhttp3.Response;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import org.webrtc.AudioSource;
+          import org.webrtc.AudioTrack;
+          import org.webrtc.Camera2Enumerator;
+          import org.webrtc.CameraVideoCapturer;
+          import org.webrtc.DataChannel;
+          import org.webrtc.IceCandidate;
+          import org.webrtc.MediaConstraints;
+          import org.webrtc.MediaStream;
+          import org.webrtc.MediaStreamTrack;
+          import org.webrtc.PeerConnection;
+          import org.webrtc.PeerConnectionFactory;
+          import org.webrtc.RendererCommon;
+          import org.webrtc.RtpReceiver;
+          import org.webrtc.RtpSender;
+          import org.webrtc.RtpTransceiver;
+          import org.webrtc.SdpObserver;
+          import org.webrtc.SessionDescription;
+          import org.webrtc.SurfaceTextureHelper;
+          import org.webrtc.SurfaceViewRenderer;
+          import org.webrtc.VideoFrame;
+          import org.webrtc.VideoSink;
+          import org.webrtc.VideoSource;
+          import org.webrtc.VideoTrack;
+
+          /* Native group call (up to 8 people) through the Cloudflare Realtime SFU.
+             The server function "group-call" keeps the member list and talks to the SFU.
+             One connection sends my mic + camera, a second one receives everybody else. */
+          public class GroupCall {
+            static final String TAG = "CircleGroup";
+            static final Handler ui = new Handler(Looper.getMainLooper());
+
+            /* one call at a time */
+            static volatile String callId = null;
+            static volatile boolean video = true, muted = false, camOff = false, speaker = true, front = true, over = true;
+            static volatile long t0 = 0, aloneSince = 0;
+            static Context ctx;
+            static ExecutorService work;
+            static PeerConnection pub, pull;
+            static AudioSource aSrc; static AudioTrack aTrack;
+            static VideoSource vSrc; static VideoTrack vTrack; static CameraVideoCapturer cam; static SurfaceTextureHelper camHelper;
+            static RtpSender vSender;
+            static JSONArray members = new JSONArray();
+            static final Map<String, String[]> mids = new HashMap<>();          /* mid -> {userId, kind} */
+            static final java.util.Set<String> pulled = new java.util.HashSet<>(); /* sessionId/trackName */
+            static final Map<String, VideoTrack> remoteVid = new HashMap<>();   /* userId -> video track */
+            static final Map<String, Long> lastFrame = new HashMap<>();         /* userId -> time of the last video frame */
+
+            static boolean active() { return callId != null && !over; }
+
+            /* ---------- server ---------- */
+            static JSONObject api(JSONObject body) throws Exception {
+              String tok = NativeSignal.token;
+              if (tok == null) tok = ctx.getSharedPreferences("circle_native", 0).getString("access", null);
+              Request rq = new Request.Builder()
+                .url("https://" + NativeCall.HOST + "/functions/v1/group-call")
+                .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + NativeSignal.KEY)
+                .addHeader("x-user-token", tok == null ? "" : tok)
+                .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
+              try (Response r = NativeCall.http.newCall(rq).execute()) {
+                String t = r.body() == null ? "{}" : r.body().string();
+                JSONObject j = new JSONObject(t.isEmpty() ? "{}" : t);
+                if (!r.isSuccessful() || j.has("error")) throw new Exception(j.optString("error", "error " + r.code()));
+                return j;
+              }
+            }
+            static JSONObject act(String a) throws Exception { return new JSONObject().put("action", a).put("callId", callId); }
+
+            /* ---------- blocking SDP helpers (run on the work thread) ---------- */
+            static class Sync implements SdpObserver {
+              final CountDownLatch l = new CountDownLatch(1); SessionDescription sd; String err;
+              public void onCreateSuccess(SessionDescription d) { sd = d; l.countDown(); }
+              public void onSetSuccess() { l.countDown(); }
+              public void onCreateFailure(String e) { err = e; l.countDown(); }
+              public void onSetFailure(String e) { err = e; l.countDown(); }
+              SessionDescription await() throws Exception { if (!l.await(10, TimeUnit.SECONDS)) throw new Exception("sdp timeout"); if (err != null) throw new Exception(err); return sd; }
+            }
+            static SessionDescription offer(PeerConnection p) throws Exception { Sync s = new Sync(); p.createOffer(s, new MediaConstraints()); return s.await(); }
+            static SessionDescription answer(PeerConnection p) throws Exception { Sync s = new Sync(); p.createAnswer(s, new MediaConstraints()); return s.await(); }
+            static void setLocal(PeerConnection p, SessionDescription d) throws Exception { Sync s = new Sync(); p.setLocalDescription(s, d); s.await(); }
+            static void setRemote(PeerConnection p, SessionDescription d) throws Exception { Sync s = new Sync(); p.setRemoteDescription(s, d); s.await(); }
+            static SessionDescription sd(JSONObject j) { return new SessionDescription(SessionDescription.Type.fromCanonicalForm(j.optString("type")), j.optString("sdp")); }
+
+            static PeerConnection newPc(PeerConnectionFactory f, final boolean receiving) {
+              List<PeerConnection.IceServer> ice = new ArrayList<>();
+              ice.add(PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer());
+              PeerConnection.RTCConfiguration cfg = new PeerConnection.RTCConfiguration(ice);
+              cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+              cfg.bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE;
+              return f.createPeerConnection(cfg, new PeerConnection.Observer() {
+                public void onSignalingChange(PeerConnection.SignalingState s) { }
+                public void onIceConnectionChange(PeerConnection.IceConnectionState s) {
+                  if (!receiving && s == PeerConnection.IceConnectionState.FAILED) ui.post(() -> leave("Connection lost"));
+                }
+                public void onIceConnectionReceivingChange(boolean b) { }
+                public void onIceGatheringChange(PeerConnection.IceGatheringState s) { }
+                public void onIceCandidate(IceCandidate c) { }
+                public void onIceCandidatesRemoved(IceCandidate[] cs) { }
+                public void onAddStream(MediaStream s) { }
+                public void onRemoveStream(MediaStream s) { }
+                public void onDataChannel(DataChannel d) { }
+                public void onRenegotiationNeeded() { }
+                public void onAddTrack(RtpReceiver r, MediaStream[] s) { }
+                public void onTrack(RtpTransceiver t) {
+                  if (!receiving) return;
+                  String[] who = mids.get(t.getMid());
+                  MediaStreamTrack tr = t.getReceiver().track();
+                  if (who == null || tr == null) return;
+                  if (tr instanceof VideoTrack) {
+                    final String uid = who[0];
+                    VideoTrack vt = (VideoTrack) tr;
+                    synchronized (remoteVid) { remoteVid.put(uid, vt); }
+                    vt.addSink(new VideoSink() { public void onFrame(VideoFrame fr) { synchronized (lastFrame) { lastFrame.put(uid, System.currentTimeMillis()); } } });
+                    ui.post(GroupCall::redraw);
+                  }
+                }
+              });
+            }
+
+            /* ---------- start / join ---------- */
+            static void start(final Context c, final String id, final boolean vid) {
+              if (active()) return;
+              ctx = c.getApplicationContext();
+              callId = id; video = vid; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0;
+              members = new JSONArray(); mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); } synchronized (lastFrame) { lastFrame.clear(); }
+              work = Executors.newSingleThreadExecutor();
+              NativeCall.audioMode(ctx, true);
+              try {
+                androidx.core.content.ContextCompat.startForegroundService(ctx, new Intent(ctx, CallService.class).putExtra("name", "Group call").putExtra("video", vid).putExtra("group", true));
+              } catch (Exception e) { }
+              work.execute(() -> {
+                try {
+                  PeerConnectionFactory f = NativeCall.factory(ctx);
+                  aSrc = f.createAudioSource(new MediaConstraints());
+                  aTrack = f.createAudioTrack("gc-audio", aSrc);
+                  if (video) {
+                    Camera2Enumerator en = new Camera2Enumerator(ctx);
+                    String pick = null;
+                    for (String n : en.getDeviceNames()) if (en.isFrontFacing(n)) { pick = n; break; }
+                    if (pick == null && en.getDeviceNames().length > 0) pick = en.getDeviceNames()[0];
+                    if (pick != null) {
+                      cam = en.createCapturer(pick, null);
+                      camHelper = SurfaceTextureHelper.create("gc-cam", NativeCall.egl.getEglBaseContext());
+                      vSrc = f.createVideoSource(false);
+                      cam.initialize(camHelper, ctx, vSrc.getCapturerObserver());
+                      cam.startCapture(640, 480, 15);
+                      vTrack = f.createVideoTrack("gc-video", vSrc);
+                    }
+                  }
+                  ui.post(GroupCall::redraw);
+                  api(act("join"));
+                  pub = newPc(f, false);
+                  RtpTransceiver.RtpTransceiverInit so = new RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY);
+                  RtpTransceiver ta = pub.addTransceiver(aTrack, so);
+                  RtpTransceiver tv = vTrack != null ? pub.addTransceiver(vTrack, so) : null;
+                  SessionDescription o = offer(pub); setLocal(pub, o);
+                  JSONArray tr = new JSONArray().put(new JSONObject().put("mid", ta.getMid()).put("kind", "audio"));
+                  if (tv != null) { tr.put(new JSONObject().put("mid", tv.getMid()).put("kind", "video")); vSender = tv.getSender(); }
+                  JSONObject r = api(act("publish").put("sdp", pub.getLocalDescription().description).put("tracks", tr));
+                  setRemote(pub, sd(r.getJSONObject("sessionDescription")));
+                  pull = newPc(f, true);
+                  tick();
+                } catch (Exception e) {
+                  Log.w(TAG, "start " + e);
+                  final String m = e.getMessage();
+                  ui.post(() -> leave("Group call failed: " + m));
+                }
+              });
+            }
+
+            /* every 2.5s: who is in the call; receive the tracks of anybody new */
+            static void tick() {
+              if (!active() || work == null) return;
+              work.execute(() -> {
+                try {
+                  JSONObject st = api(act("state"));
+                  if (!active()) return;
+                  if (st.optBoolean("ended")) { ui.post(() -> leave("Call ended")); return; }
+                  members = st.optJSONArray("members") == null ? new JSONArray() : st.getJSONArray("members");
+                  String me = NativeSignal.userId;
+                  JSONArray want = new JSONArray(); List<String[]> wantInfo = new ArrayList<>();
+                  java.util.Set<String> live = new java.util.HashSet<>();
+                  int others = 0;
+                  for (int i = 0; i < members.length(); i++) {
+                    JSONObject m = members.getJSONObject(i);
+                    String s = m.optString("state");
+                    if (!m.optString("id").equals(me) && ("joined".equals(s) || "invited".equals(s))) others++;
+                    if (!"joined".equals(s) || m.optString("id").equals(me) || m.isNull("sessionId")) continue;
+                    String sid = m.optString("sessionId"); live.add(sid);
+                    JSONArray ts = m.optJSONArray("tracks");
+                    for (int k = 0; ts != null && k < ts.length(); k++) {
+                      String tn = ts.getJSONObject(k).optString("trackName");
+                      if (pulled.contains(sid + "/" + tn)) continue;
+                      want.put(new JSONObject().put("sessionId", sid).put("trackName", tn));
+                      wantInfo.add(new String[]{ sid, tn, m.optString("id") });
+                    }
+                  }
+                  /* nobody else left in the call for 20 seconds: end it */
+                  if (others == 0) { if (aloneSince == 0) aloneSince = System.currentTimeMillis(); else if (System.currentTimeMillis() - aloneSince > 20000) { ui.post(() -> leave(System.currentTimeMillis() - t0 < 70000 ? "No answer" : "Call ended")); return; } }
+                  else aloneSince = 0;
+                  /* people who left: forget them so a rejoin is received again */
+                  for (String k : new ArrayList<>(pulled)) if (!live.contains(k.split("/")[0])) pulled.remove(k);
+                  if (want.length() > 0) {
+                    JSONObject r = api(act("pull").put("tracks", want));
+                    JSONArray got = r.optJSONArray("tracks");
+                    for (int i = 0; got != null && i < got.length(); i++) {
+                      JSONObject t = got.getJSONObject(i);
+                      String tn = t.optString("trackName"), sid = t.optString("sessionId"), mid = t.optString("mid", null);
+                      for (String[] w : wantInfo) if (w[1].equals(tn) && (sid.isEmpty() || w[0].equals(sid))) {
+                        if (mid != null) { mids.put(mid, new String[]{ w[2], tn.endsWith("video") ? "video" : "audio" }); pulled.add(w[0] + "/" + w[1]); }
+                        break;
+                      }
+                    }
+                    if (r.has("sessionDescription") && r.optBoolean("requiresImmediateRenegotiation", true)) {
+                      setRemote(pull, sd(r.getJSONObject("sessionDescription")));
+                      SessionDescription a = answer(pull); setLocal(pull, a);
+                      api(act("renegotiate").put("sdp", a.description));
+                    }
+                  }
+                  ui.post(GroupCall::redraw);
+                } catch (Exception e) { Log.w(TAG, "tick " + e); }
+                ui.postDelayed(GroupCall::tick, 2500);
+              });
+            }
+
+            /* ---------- controls ---------- */
+            static void toggleMute() { muted = !muted; if (aTrack != null) aTrack.setEnabled(!muted); redraw(); }
+            static void toggleCam() {
+              if (vTrack == null || vSender == null) return;
+              camOff = !camOff;
+              final boolean off = camOff;
+              work.execute(() -> { try { vSender.setTrack(off ? null : vTrack, false); vTrack.setEnabled(!off); } catch (Exception e) { } });
+              redraw();
+            }
+            static void flip() {
+              if (cam == null) return;
+              cam.switchCamera(new CameraVideoCapturer.CameraSwitchHandler() {
+                public void onCameraSwitchDone(boolean f) { front = f; ui.post(GroupCall::redraw); }
+                public void onCameraSwitchError(String e) { }
+              });
+            }
+            static void toggleSpeaker() { speaker = !speaker; NativeCall.setSpeaker(ctx, speaker); redraw(); }
+
+            static void leave(String msg) {
+              if (callId == null || over) return;
+              over = true;
+              final String id = callId;
+              final ExecutorService w = work;
+              if (msg != null && ctx != null) try { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show(); } catch (Exception e) { }
+              Screen s = Screen.inst; if (s != null) s.closeTiles();
+              new Thread(() -> {
+                try { api(new JSONObject().put("action", "leave").put("callId", id)); } catch (Exception e) { }
+              }).start();
+              if (w != null) w.execute(() -> {
+                try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
+                cam = null;
+                try { if (pub != null) pub.close(); } catch (Exception e) { }
+                try { if (pull != null) pull.close(); } catch (Exception e) { }
+                pub = null; pull = null; vSender = null;
+                w.shutdown();
+              });
+              try { NativeCall.audioRestore(ctx); } catch (Exception e) { }
+              try { ctx.stopService(new Intent(ctx, CallService.class)); } catch (Exception e) { }
+              callId = null;
+              if (s != null) s.finish();
+            }
+
+            /* add people while in the call: my friends who are not in the call yet */
+            static void addPeople(final Activity a) {
+              new Thread(() -> {
+                try {
+                  String me = NativeSignal.userId, tok = NativeSignal.token;
+                  Request rq = new Request.Builder().url("https://" + NativeCall.HOST + "/rest/v1/friendships?select=requester,addressee&status=eq.accepted&or=(requester.eq." + me + ",addressee.eq." + me + ")")
+                    .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + tok).build();
+                  JSONArray fr; try (Response r = NativeCall.http.newCall(rq).execute()) { fr = new JSONArray(r.body().string()); }
+                  java.util.Set<String> inCall = new java.util.HashSet<>();
+                  for (int i = 0; i < members.length(); i++) { JSONObject m = members.getJSONObject(i); String s = m.optString("state"); if ("joined".equals(s) || "invited".equals(s)) inCall.add(m.optString("id")); }
+                  StringBuilder ids = new StringBuilder();
+                  for (int i = 0; i < fr.length(); i++) { JSONObject f = fr.getJSONObject(i); String o = me.equals(f.optString("requester")) ? f.optString("addressee") : f.optString("requester"); if (!inCall.contains(o)) { if (ids.length() > 0) ids.append(","); ids.append(o); } }
+                  if (ids.length() == 0) { ui.post(() -> Toast.makeText(a, "Everyone is already in the call", Toast.LENGTH_SHORT).show()); return; }
+                  Request pq = new Request.Builder().url("https://" + NativeCall.HOST + "/rest/v1/profiles?select=id,name&order=name&id=in.(" + ids + ")")
+                    .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + tok).build();
+                  final JSONArray ps; try (Response r = NativeCall.http.newCall(pq).execute()) { ps = new JSONArray(r.body().string()); }
+                  final String[] names = new String[ps.length()]; final String[] pids = new String[ps.length()]; final boolean[] on = new boolean[ps.length()];
+                  for (int i = 0; i < ps.length(); i++) { names[i] = ps.getJSONObject(i).optString("name"); pids[i] = ps.getJSONObject(i).optString("id"); }
+                  ui.post(() -> new AlertDialog.Builder(a).setTitle("Add to the call")
+                    .setMultiChoiceItems(names, on, (d, i, c) -> on[i] = c)
+                    .setPositiveButton("Call", (d, x) -> {
+                      JSONArray inv = new JSONArray(); for (int i = 0; i < on.length; i++) if (on[i]) inv.put(pids[i]);
+                      if (inv.length() == 0) return;
+                      new Thread(() -> { try { api(act("invite").put("invite", inv)); ui.post(() -> Toast.makeText(a, "Calling…", Toast.LENGTH_SHORT).show()); }
+                        catch (Exception e) { final String m = e.getMessage(); ui.post(() -> Toast.makeText(a, m, Toast.LENGTH_LONG).show()); } }).start();
+                    }).setNegativeButton("Cancel", null).show());
+                } catch (Exception e) { Log.w(TAG, "add " + e); }
+              }).start();
+            }
+
+            static void redraw() { Screen s = Screen.inst; if (s != null) s.paint(); }
+
+            /* ---------- the call screen ---------- */
+            public static class Screen extends Activity {
+              static Screen inst;
+              LinearLayout grid; TextView title; LinearLayout bar;
+              final Map<String, SurfaceViewRenderer> rends = new HashMap<>();
+              final Map<String, VideoTrack> attached = new HashMap<>();
+              final Map<String, Bitmap> photos = new HashMap<>();
+              String layoutKey = "";
+              final Runnable clock = new Runnable() { public void run() { paintTitle(); if (inst == Screen.this) ui.postDelayed(this, 1000); } };
+
+              @Override protected void onCreate(Bundle b) {
+                super.onCreate(b);
+                inst = this;
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+                getWindow().setStatusBarColor(0xFF0D0D12);
+                LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0D0D12);
+                title = new TextView(this); title.setTextColor(Color.WHITE); title.setTextSize(15); title.setGravity(Gravity.CENTER); title.setPadding(0, dp(14), 0, dp(10));
+                root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+                grid = new LinearLayout(this); grid.setOrientation(LinearLayout.VERTICAL); grid.setPadding(dp(4), 0, dp(4), 0);
+                root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1f));
+                bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER); bar.setPadding(0, dp(12), 0, dp(26));
+                root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+                setContentView(root);
+                Intent in = getIntent();
+                String id = in.getStringExtra("callId");
+                if (id != null && !id.equals(callId)) {
+                  if (active()) leave(null);
+                  if (NativeCall.callId != null) { Toast.makeText(this, "Finish the current call first", Toast.LENGTH_LONG).show(); finish(); return; }
+                  start(this, id, !"audio".equals(in.getStringExtra("kind")));
+                }
+                if (!active()) { finish(); return; }
+                paint(); ui.post(clock);
+              }
+              @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
+              @Override public void onBackPressed() { moveTaskToBack(true); } /* back = keep the call, go to the home screen */
+              @Override protected void onDestroy() { closeTiles(); if (inst == this) inst = null; super.onDestroy(); }
+
+              int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              void closeTiles() {
+                for (Map.Entry<String, SurfaceViewRenderer> e : rends.entrySet()) {
+                  VideoTrack t = attached.get(e.getKey());
+                  try { if (t != null) t.removeSink(e.getValue()); } catch (Exception x) { }
+                  try { e.getValue().release(); } catch (Exception x) { }
+                }
+                rends.clear(); attached.clear(); layoutKey = "";
+                if (grid != null) grid.removeAllViews();
+              }
+
+              void paintTitle() {
+                if (title == null) return;
+                int on = 0; for (int i = 0; i < members.length(); i++) if ("joined".equals(members.optJSONObject(i).optString("state"))) on++;
+                long s = (System.currentTimeMillis() - t0) / 1000;
+                title.setText("Group call · " + Math.max(on, 1) + " in call · " + String.format("%d:%02d", s / 60, s % 60));
+              }
+
+              TextView btn(String t, boolean red, boolean off, View.OnClickListener l) {
+                TextView v = new TextView(this); v.setText(t); v.setTextSize(22); v.setGravity(Gravity.CENTER); v.setTextColor(Color.WHITE);
+                GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(red ? 0xFFE5334B : off ? 0xFFFFFFFF : 0x33FFFFFF); v.setBackground(g);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(56), dp(56)); lp.setMargins(dp(7), 0, dp(7), 0); v.setLayoutParams(lp);
+                v.setOnClickListener(l); return v;
+              }
+
+              void paint() {
+                if (isFinishing()) return;
+                paintTitle();
+                bar.removeAllViews();
+                bar.addView(btn(muted ? "🔇" : "🎤", false, muted, x -> toggleMute()));
+                if (video && vTrack != null) { bar.addView(btn(camOff ? "🚫" : "📹", false, camOff, x -> toggleCam())); bar.addView(btn("🔄", false, false, x -> flip())); }
+                bar.addView(btn(speaker ? "🔊" : "🔈", false, !speaker, x -> toggleSpeaker()));
+                bar.addView(btn("➕", false, false, x -> addPeople(this)));
+                bar.addView(btn("✕", true, false, x -> leave(null)));
+
+                /* the people shown: me + everyone joined or still ringing */
+                String me = NativeSignal.userId == null ? "me" : NativeSignal.userId;
+                List<JSONObject> ppl = new ArrayList<>();
+                boolean haveMe = false;
+                for (int i = 0; i < members.length(); i++) {
+                  JSONObject m = members.optJSONObject(i); String s = m.optString("state");
+                  if ("joined".equals(s) || "invited".equals(s) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
+                }
+                if (!haveMe) { try { ppl.add(0, new JSONObject().put("id", me).put("name", "You").put("state", "joined")); } catch (Exception e) { } }
+                StringBuilder key = new StringBuilder();
+                for (JSONObject m : ppl) key.append(m.optString("id")).append(m.optString("state")).append(",");
+                if (!key.toString().equals(layoutKey)) {
+                  closeTiles(); layoutKey = key.toString();
+                  int n = ppl.size(), cols = n <= 2 ? 1 : 2, rows = (n + cols - 1) / cols;
+                  for (int r = 0; r < rows; r++) {
+                    LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+                    grid.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+                    for (int c = 0; c < cols; c++) {
+                      int i = r * cols + c;
+                      FrameLayout tile = new FrameLayout(this);
+                      LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -1, 1f); tl.setMargins(dp(3), dp(3), dp(3), dp(3));
+                      row.addView(tile, tl);
+                      if (i >= n) continue;
+                      JSONObject m = ppl.get(i); String uid = m.optString("id"); boolean mine = uid.equals(me);
+                      GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(dp(16)); bg.setColor(0xFF1B1B26); tile.setBackground(bg); tile.setClipToOutline(true);
+                      tile.setTag(uid);
+                      if (video) {
+                        SurfaceViewRenderer sv = new SurfaceViewRenderer(this);
+                        sv.init(NativeCall.egl.getEglBaseContext(), null);
+                        sv.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);
+                        sv.setEnableHardwareScaler(true);
+                        tile.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+                        rends.put(uid, sv);
+                      }
+                      /* picture / first letter, shown when there is no video */
+                      FrameLayout av = new FrameLayout(this); av.setTag("av");
+                      TextView letter = new TextView(this); String nm = mine ? "You" : m.optString("name", "Friend");
+                      letter.setText(nm.isEmpty() ? "?" : nm.substring(0, 1).toUpperCase()); letter.setTextColor(Color.WHITE); letter.setTextSize(30); letter.setGravity(Gravity.CENTER);
+                      GradientDrawable lg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{ 0xFFA855F7, 0xFF2F6BFF }); lg.setShape(GradientDrawable.OVAL); letter.setBackground(lg);
+                      av.addView(letter, new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER));
+                      ImageView pic = new ImageView(this); pic.setScaleType(ImageView.ScaleType.CENTER_CROP); pic.setClipToOutline(true);
+                      GradientDrawable pg = new GradientDrawable(); pg.setShape(GradientDrawable.OVAL); pic.setBackground(pg);
+                      av.addView(pic, new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER));
+                      Bitmap bm = photos.get(uid); if (bm != null) pic.setImageBitmap(bm); else loadPhoto(uid, m.optString("avatar"));
+                      tile.addView(av, new FrameLayout.LayoutParams(-1, -1));
+                      TextView name = new TextView(this);
+                      name.setText(nm + ("invited".equals(m.optString("state")) ? " · ringing…" : ""));
+                      name.setTextColor(Color.WHITE); name.setTextSize(13); name.setShadowLayer(4, 0, 1, Color.BLACK); name.setPadding(dp(10), 0, 0, dp(8));
+                      tile.addView(name, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START));
+                      if ("invited".equals(m.optString("state"))) tile.setAlpha(0.6f);
+                    }
+                  }
+                }
+                /* attach video and pick video or picture for each tile */
+                long now = System.currentTimeMillis();
+                for (int r = 0; r < grid.getChildCount(); r++) {
+                  LinearLayout row = (LinearLayout) grid.getChildAt(r);
+                  for (int c = 0; c < row.getChildCount(); c++) {
+                    FrameLayout tile = (FrameLayout) row.getChildAt(c);
+                    Object tg = tile.getTag(); if (tg == null) continue;
+                    String uid = (String) tg; boolean mine = uid.equals(me);
+                    VideoTrack t; boolean show;
+                    if (mine) { t = vTrack; show = video && t != null && !camOff; }
+                    else { synchronized (remoteVid) { t = remoteVid.get(uid); } Long lf; synchronized (lastFrame) { lf = lastFrame.get(uid); } show = video && t != null && lf != null && now - lf < 2000; }
+                    SurfaceViewRenderer sv = rends.get(uid);
+                    if (sv != null) {
+                      if (mine) sv.setMirror(front);
+                      VideoTrack old = attached.get(uid);
+                      if (t != old) { try { if (old != null) old.removeSink(sv); } catch (Exception e) { } if (t != null) t.addSink(sv); attached.put(uid, t); }
+                      sv.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+                    }
+                    View av = tile.findViewWithTag("av"); if (av != null) av.setVisibility(show ? View.GONE : View.VISIBLE);
+                  }
+                }
+              }
+              @Override protected void onResume() { super.onResume(); ui.removeCallbacks(repaint); ui.post(repaint); }
+              final Runnable repaint = new Runnable() { public void run() { if (inst == Screen.this && !isFinishing()) { paint(); ui.postDelayed(this, 1000); } } };
+
+              void loadPhoto(final String uid, final String url) {
+                if (url == null || !url.startsWith("http") || photos.containsKey(uid)) return;
+                photos.put(uid, null);
+                new Thread(() -> {
+                  try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                    try (java.io.InputStream is = c.getInputStream()) { Bitmap b = BitmapFactory.decodeStream(is); if (b != null) { photos.put(uid, b); ui.post(() -> { layoutKey = ""; paint(); }); } }
+                  } catch (Exception e) { }
+                }).start();
+              }
+            }
+          }
+          JAVA
 
       - name: Set app icon from repo
         run: |

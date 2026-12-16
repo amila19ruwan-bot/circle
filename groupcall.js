@@ -84,7 +84,12 @@
     const invite = [...document.querySelectorAll("#gc-pick input:checked")].map(i => i.value);
     if (!invite.length) return soon("Pick at least one friend");
     gcPickClose();
-    try { const d = await api({ action: "create", kind, invite }); await gcJoin(d.callId, kind, true); }
+    try {
+      const d = await api({ action: "create", kind, invite });
+      /* inside the Android app the call runs in the native call screen, never in the web page */
+      if (window.CircleNative && CircleNative.startGroup){ if (!CircleNative.startGroup(d.callId, kind)) alert("Finish the current call first"); return; }
+      await gcJoin(d.callId, kind, true);
+    }
     catch (e) { alert("Could not start the call: " + e.message); }
   };
 
