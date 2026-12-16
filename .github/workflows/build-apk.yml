@@ -616,7 +616,18 @@ jobs:
             }
 
             /* TURN from the same Edge Function the web call uses */
+            static volatile long iceAt = 0;
+            static volatile boolean iceReady = true;
+            /* stop a call that never connected: tell the other phone, show a short message, close the screen */
+            static void giveUp(final String cid, final String msg) {
+              if (callId == null || !callId.equals(cid) || NativeCallActivity.connectedAt > 0) return;
+              try { sendTo(new JSONObject().put("type", "end").put("callId", cid)); } catch (Exception e) { }
+              try { new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(NativeSignal.appCtx, msg, android.widget.Toast.LENGTH_LONG).show()); } catch (Exception e) { }
+              end();
+            }
             static void loadIce(String accessToken) {
+              /* TURN details are reused for 10 minutes, so the next call starts at once */
+              if (!stunOnly && iceAt > 0 && System.currentTimeMillis() - iceAt < 600000L && ice.size() > 1) return;
               ice = new ArrayList<>();
               ice.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
               try {
@@ -644,7 +655,7 @@ jobs:
                     if (s.has("credential")) b.setPassword(s.getString("credential"));
                     ice.add(b.createIceServer());
                   }
-                  stunOnly = false;
+                  stunOnly = false; iceAt = System.currentTimeMillis();
                 }
               } catch (Exception e) {
                 Log.w(TAG, "turn failed, STUN only: " + e);
@@ -659,14 +670,20 @@ jobs:
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               diagRoute("start");
+              NativeCallActivity.status("Connecting");
+              iceReady = false; lastOfferSdp = "";
+              /* accept goes out at once (the caller starts sending its offer); TURN + engine load at the same time */
               new Thread(() -> {
-                loadIce(accessToken);
-                factory(ctx);
                 try {
                   JSONObject acc = new JSONObject().put("type", "accept").put("callId", cid).put("from", me);
                   NativeSignal.sendTo(from, acc);
                 } catch (Exception e) { Log.w(TAG, "accept: " + e); }
               }).start();
+              new Thread(() -> {
+                try { loadIce(accessToken); factory(ctx); } catch (Throwable t) { Log.w(TAG, "answer prep: " + t); }
+                iceReady = true;
+              }).start();
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> giveUp(cid, "Could not connect the call. Try again."), 25000L);
             }
 
             static void buildPc(final Context ctx, boolean video) {
@@ -733,6 +750,7 @@ jobs:
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
               /* the same offer again (the caller resends it until answered) is ignored */
               if (sdp.equals(lastOfferSdp)) return;
+              if (pc == null && !iceReady) return; /* still loading: the next copy of the offer is used */
               lastOfferSdp = sdp;
               /* first offer: build the connection. A later offer in the same call is a renegotiation (camera turned on mid-call) */
               if (pc == null) {
@@ -1006,6 +1024,7 @@ jobs:
               outAccepted = true;
               stopRingback();
               NativeCallActivity.status("Accepted");
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> giveUp(cid, "Could not connect the call. Try again."), 25000L);
               new Thread(() -> {
                 while (callId != null && cid.equals(callId) && !outAnswered) {
                   String o = pendingOffer;
@@ -1069,6 +1088,7 @@ jobs:
             static volatile android.app.Activity screen;
             static volatile android.widget.TextView statusView;
             static volatile String last = "Starting...";
+            static volatile int phase = 0;
 
             static volatile long connectedAt = 0;
             static volatile String peerName = "", myName = "";
@@ -1412,14 +1432,18 @@ jobs:
             static String caption(String label) { return (peerName == null || peerName.isEmpty() ? "Circle" : peerName) + "\n" + label; }
 
             static void status(final String t0) {
-              String t = t0;
-              if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED") || t.contains("Video received")) t = "Connected";
-              else if (t.equals("Calling...") || t.startsWith("Join") || t.startsWith("My channel") || t.startsWith("Peer channel")) t = "Calling";
-              else if (t.startsWith("Sent: ring")) t = "Ringing";
-              else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.startsWith("Sending") || t.startsWith("Camera") || t.startsWith("Sent: ")) t = "Connecting";
-              /* once connected, keep the timer: ignore earlier labels and "Connecting" */
-              if (connectedAt > 0 && !t.equals("Connected")) return;
-              if (t.equals("Connecting")) return;
+              String t = t0 == null ? "" : t0;
+              int rank;
+              if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED") || t.contains("Video received")) { t = "Connected"; rank = 4; }
+              else if (t.equals("Calling...")) { t = "Calling"; rank = 1; }
+              else if (t.startsWith("Sent: ring ") || t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
+              else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.equals("Got: accept") || t.equals("Got: offer") || t.equals("Got: answer")) { t = "Connecting"; rank = 3; }
+              else if (t.equals("No answer") || t.startsWith("No camera") || t.startsWith("Camera error")) rank = 0;
+              else return; /* internal steps (signal, ice, camera) are not shown */
+              /* once connected, keep the timer; never go back from Connecting to Ringing */
+              if (connectedAt > 0 && rank != 4) return;
+              if (rank > 0 && rank < phase) return;
+              if (rank > 0) phase = rank;
               if (t.equals("Connected") && connectedAt == 0) { connectedAt = System.currentTimeMillis(); spkWanted = !audioOnly; startCallService(); applySpeaker();
                   /* WebRTC starts its audio a moment later and resets the route to the speaker: re-apply the user's choice after that */
                   for (long d : new long[]{1200L, 2500L, 4000L}) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(NativeCallActivity::applySpeaker, d);
@@ -1455,7 +1479,7 @@ jobs:
 
             static void closeScreen() {
               /* forget the old call's state so the next call starts clean (no stale "connected" layout) */
-              connectedAt = 0;
+              connectedAt = 0; phase = 0; last = "Calling";
               remoteTrack = null; localTrack = null;
               remoteCamOff = false; localCamOff = false; audioOnly = false;
               FloatingCall.fh.post(new Runnable() { public void run() { FloatingCall.hide(); } });
