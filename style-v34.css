@@ -162,3 +162,9 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 .lb-sh svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}
 
 #chat-list .msg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* WhatsApp-style share / forward button beside every message */
+#chat-list .msg{position:relative}
+#chat-list .msg .fwd{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.92);box-shadow:0 2px 8px rgba(0,0,0,.15);display:flex;align-items:center;justify-content:center}
+#chat-list .msg .fwd svg{width:18px;height:18px;fill:#5B6B9A}
+#chat-list .msg.me .fwd{left:-42px}
+#chat-list .msg.them .fwd{right:-42px}

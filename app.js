@@ -1148,7 +1148,7 @@ function drawChat(first){
     const mine = m.sender === me.id, st = mine && cfg.ticks ? msgState(m) : "";
     const voice = !!(m.image_url && m.body === "🎤 Voice message");
     const cap = m.image_url && (voice || m.body === "📷 Photo") ? "" : esc(m.body);
-    html += `<div data-mid="${esc(String(m.id))}" class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? (voice ? " voice" : " img") : ""}">${m.image_url ? (voice ? `<audio controls preload="metadata" src="${esc(m.image_url)}"></audio>` : `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">`) : ""}${cap}<i>${clock(m.created_at)}</i></div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
+    html += `<div data-mid="${esc(String(m.id))}" class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? (voice ? " voice" : " img") : ""}">${m.image_url ? (voice ? `<audio controls preload="metadata" src="${esc(m.image_url)}"></audio>` : `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">`) : ""}${cap}<i>${clock(m.created_at)}</i>${m.pending ? "" : `<button class="fwd" onclick="event.stopPropagation();msgMenu('${esc(String(m.id))}')" aria-label="Share or forward"><svg viewBox="0 0 24 24"><path d="M14 5l7 7-7 7v-4.2c-5 0-8.5 1.6-11 5.2 1-5 4-10 11-11z"/></svg></button>`}</div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
   });
   const last = msgs[msgs.length - 1];
   if (cfg.ticks && last && last.sender === me.id){
