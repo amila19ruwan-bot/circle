@@ -50,6 +50,12 @@ async function sfu(path: string, method: string, body?: unknown) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
+    if (new URL(req.url).searchParams.get("diag")) {
+      // phones report where a group call stopped (step names only)
+      const t = await req.text();
+      console.log("GCDIAG " + t.slice(0, 400));
+      return json({ ok: true });
+    }
     const jwt = req.headers.get("x-user-token") || (req.headers.get("Authorization") || "").replace("Bearer ", "");
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const { data: { user } } = await admin.auth.getUser(jwt);

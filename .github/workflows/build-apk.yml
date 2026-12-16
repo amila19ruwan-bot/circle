@@ -864,6 +864,21 @@ jobs:
             static void sendTo(JSONObject payload) throws Exception {
               payload.put("from", myId);
               NativeSignal.sendTo(peerId, payload);
+              if ("end".equals(payload.optString("type"))) pushEnd(peerId, payload.optString("callId"));
+            }
+            /* "call ended" through the push service as well (arrives even when the other phone's socket is slow) */
+            static void pushEnd(final String to, final String cid) {
+              if (to == null || cid == null || cid.isEmpty()) return;
+              final String tok = NativeSignal.token;
+              new Thread(() -> {
+                try {
+                  Request rq = new Request.Builder().url("https://" + HOST + "/functions/v1/send-push")
+                    .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + NativeSignal.KEY)
+                    .addHeader("x-user-token", tok == null ? "" : tok)
+                    .post(RequestBody.create(new JSONObject().put("to", to).put("kind", "call_cancel").put("callId", cid).toString(), okhttp3.MediaType.parse("application/json"))).build();
+                  try (Response r = http.newCall(rq).execute()) { }
+                } catch (Exception e) { }
+              }).start();
             }
 
             static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
@@ -1506,6 +1521,12 @@ jobs:
             }
 
             /* end the native call: tell the other side, stop the media, close the screen */
+            /* the other side ended: close here without sending "end" back */
+            static void endNowQuiet() {
+              NativeCall.end();
+              closeScreen();
+              try { if (NativeSignal.appCtx != null) NativeSignal.appCtx.stopService(new android.content.Intent(NativeSignal.appCtx, CallService.class)); } catch (Exception e) { }
+            }
             static void endNow() {
               try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "end").put("callId", NativeCall.callId)); } catch (Exception e) { }
               NativeCall.end();
@@ -3570,6 +3591,8 @@ jobs:
               }
               if ("call_cancel".equals(type)) {
                 String id = d.get("callId");
+                /* the other side hung up a call that is going on here: end it */
+                if (id != null && id.equals(NativeCall.callId)) { new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> { if (id.equals(NativeCall.callId)) NativeCallActivity.endNowQuiet(); }); }
                 CallHelper.markDone(id);
                 CallHelper.stopRing();
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -4109,6 +4132,7 @@ jobs:
                 long waitStart = 0;
                 public void run() {
                   if (isGroupCall) {
+                    if (waitStart == 0) GroupCall.diag("accept tapped tok=" + (NativeSignal.token != null) + " uid=" + (NativeSignal.userId != null));
                     /* the saved login is still loading (app was closed): wait up to 5s */
                     if ((NativeSignal.token == null || NativeSignal.userId == null)) {
                       if (waitStart == 0) waitStart = System.currentTimeMillis();
@@ -4313,6 +4337,7 @@ jobs:
             static volatile String callId = null;
             static volatile boolean video = true, muted = false, camOff = false, speaker = true, front = true, over = true;
             static volatile long t0 = 0, aloneSince = 0;
+            static volatile boolean hadOthers = false;
             static Context ctx;
             static ExecutorService work;
             static PeerConnection pub, pull;
@@ -4326,6 +4351,20 @@ jobs:
             static final Map<String, Long> lastFrame = new HashMap<>();         /* userId -> time of the last video frame */
 
             static boolean active() { return callId != null && !over; }
+
+            /* tells the server where a group call stopped, so problems can be found (step names only) */
+            static void diag(final String step) {
+              Log.i(TAG, step);
+              new Thread(() -> {
+                try {
+                  String u = NativeSignal.userId == null ? "?" : NativeSignal.userId.substring(0, 6);
+                  Request rq = new Request.Builder().url("https://" + NativeCall.HOST + "/functions/v1/group-call?diag=1")
+                    .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + NativeSignal.KEY)
+                    .post(RequestBody.create(u + " " + (callId == null ? "-" : callId.substring(0, 8)) + " " + step, MediaType.parse("text/plain"))).build();
+                  try (Response r = NativeCall.http.newCall(rq).execute()) { }
+                } catch (Exception e) { }
+              }).start();
+            }
 
             /* ---------- server ---------- */
             static JSONObject api(JSONObject body) throws Exception {
@@ -4400,7 +4439,7 @@ jobs:
             static void start(final Context c, final String id, final boolean vid) {
               if (active()) return;
               ctx = c.getApplicationContext();
-              callId = id; video = vid; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0;
+              callId = id; video = vid; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0; hadOthers = false;
               members = new JSONArray(); mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); } synchronized (lastFrame) { lastFrame.clear(); }
               work = Executors.newSingleThreadExecutor();
               NativeCall.audioMode(ctx, true);
@@ -4427,7 +4466,9 @@ jobs:
                     }
                   }
                   ui.post(GroupCall::redraw);
+                  diag("media ok cam=" + (vTrack != null) + " tok=" + (NativeSignal.token != null));
                   api(act("join"));
+                  diag("joined");
                   pub = newPc(f, false);
                   RtpTransceiver.RtpTransceiverInit so = new RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY);
                   RtpTransceiver ta = pub.addTransceiver(aTrack, so);
@@ -4438,9 +4479,11 @@ jobs:
                   JSONObject r = api(act("publish").put("sdp", pub.getLocalDescription().description).put("tracks", tr));
                   setRemote(pub, sd(r.getJSONObject("sessionDescription")));
                   pull = newPc(f, true);
+                  diag("published");
                   tick();
                 } catch (Exception e) {
                   Log.w(TAG, "start " + e);
+                  diag("start failed: " + e);
                   final String m = e.getMessage();
                   ui.post(() -> leave("Group call failed: " + m));
                 }
@@ -4459,11 +4502,12 @@ jobs:
                   String me = NativeSignal.userId;
                   JSONArray want = new JSONArray(); List<String[]> wantInfo = new ArrayList<>();
                   java.util.Set<String> live = new java.util.HashSet<>();
-                  int others = 0;
+                  int others = 0, joinedOthers = 0;
                   for (int i = 0; i < members.length(); i++) {
                     JSONObject m = members.getJSONObject(i);
                     String s = m.optString("state");
                     if (!m.optString("id").equals(me) && ("joined".equals(s) || "invited".equals(s))) others++;
+                    if (!m.optString("id").equals(me) && "joined".equals(s)) { joinedOthers++; hadOthers = true; }
                     if (!"joined".equals(s) || m.optString("id").equals(me) || m.isNull("sessionId")) continue;
                     String sid = m.optString("sessionId"); live.add(sid);
                     JSONArray ts = m.optJSONArray("tracks");
@@ -4475,8 +4519,7 @@ jobs:
                     }
                   }
                   /* nobody else left in the call for 20 seconds: end it */
-                  if (others == 0) { if (aloneSince == 0) aloneSince = System.currentTimeMillis(); else if (System.currentTimeMillis() - aloneSince > 20000) { ui.post(() -> leave(System.currentTimeMillis() - t0 < 70000 ? "No answer" : "Call ended")); return; } }
-                  else aloneSince = 0;
+                  if (others == 0) { final String why = hadOthers ? "Call ended" : "No answer"; ui.post(() -> leave(why)); return; }
                   /* people who left: forget them so a rejoin is received again */
                   for (String k : new ArrayList<>(pulled)) if (!live.contains(k.split("/")[0])) pulled.remove(k);
                   if (want.length() > 0) {
@@ -4497,7 +4540,7 @@ jobs:
                     }
                   }
                   ui.post(GroupCall::redraw);
-                } catch (Exception e) { Log.w(TAG, "tick " + e); }
+                } catch (Exception e) { Log.w(TAG, "tick " + e); diag("tick failed: " + e); }
                 ui.postDelayed(GroupCall::tick, 2500);
               });
             }
@@ -4601,6 +4644,7 @@ jobs:
                 setContentView(root);
                 Intent in = getIntent();
                 String id = in.getStringExtra("callId");
+                diag("screen open id=" + (id == null ? "null" : id.substring(0, 8)) + " active=" + active() + " oneToOne=" + (NativeCall.callId != null));
                 if (id != null && !id.equals(callId)) {
                   if (active()) leave(null);
                   if (NativeCall.callId != null) { Toast.makeText(this, "Finish the current call first", Toast.LENGTH_LONG).show(); finish(); return; }
