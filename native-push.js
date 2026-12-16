@@ -469,8 +469,8 @@
           /* start one download only; the button stays disabled until the download has finished */
           let busy = false; try { busy = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
           if (!busy) N.installUpdate(url);
-          b.disabled = true; b.textContent = "Downloading…";
-          t.textContent = "Downloading the new version of Circle…";
+          b.disabled = true; b.textContent = "Please wait…";
+          t.textContent = "Please wait… the update is getting ready";
           const poll = setInterval(() => {
             let on = false; try { on = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
             if (on || !document.getElementById("upd-go")) return;

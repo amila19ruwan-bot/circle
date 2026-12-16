@@ -2556,7 +2556,7 @@ jobs:
                       if (url == null || !url.startsWith("https://github.com/")) return;
                       /* a download is already running: do not start a second one */
                       if (NativeSignal.updating) {
-                        android.widget.Toast.makeText(MainActivity.this, "Update is already downloading…", android.widget.Toast.LENGTH_SHORT).show();
+                        android.widget.Toast.makeText(MainActivity.this, "Please wait…", android.widget.Toast.LENGTH_SHORT).show();
                         return;
                       }
                       if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
