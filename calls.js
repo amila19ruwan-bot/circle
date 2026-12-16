@@ -316,7 +316,6 @@ function makePc(){
   pc.onicecandidate = e => {
     if (e.candidate){
       const t = e.candidate.type; if (c.cands[t] != null) c.cands[t]++;
-      try { dbgSt(); } catch (x) {}
       const cj = e.candidate.toJSON(); c.myCands.push(cj); c.candBuf.push(cj);
       if (!c.candT) c.candT = setTimeout(flushCands, 150);
     }
@@ -329,24 +328,7 @@ function makePc(){
   };
   setTimeout(resendCands, 3000); setTimeout(resendCands, 7000);
   pc.onicecandidateerror = e => { c.iceErr = (e.errorCode || "") + " " + (e.errorText || "") + " " + (e.url || ""); console.warn("ICE error", c.iceErr); };
-  /* DEBUG: show ICE state + candidate counts (host/srflx/relay) while connecting. Remove later. */
-  const dbgSt = () => { if (call === c && c.state === "connecting") setSt("Connecting…"); };
-  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); dbgSt();
-    /* TEMP diagnostic (this phone only): ICE state with seconds since start, then the path used (host / srflx / relay) */
-    try {
-      if (call === c && c.state === "connecting") { const t0 = c.iceT0 || (c.iceT0 = Date.now()); setSt("ICE " + pc.iceConnectionState + " " + Math.round((Date.now() - t0) / 1000) + "s"); }
-      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
-        pc.getStats().then(rep => {
-          let pair = null, loc = null;
-          rep.forEach(r => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r; });
-          if (pair) rep.forEach(r => { if (r.id === pair.localCandidateId) loc = r; });
-          if (loc && call === c) setSt("Path: " + (loc.candidateType || "?") + " / " + (loc.protocol || "?"));
-        }).catch(() => {});
-      }
-    } catch (e) {}
-  };
-  pc.onicegatheringstatechange = dbgSt;
-  c.dbgI = setInterval(() => { if (call !== c) return clearInterval(c.dbgI); dbgSt(); }, 1000);
+  pc.oniceconnectionstatechange = () => { console.log("ICE state", pc.iceConnectionState, JSON.stringify(c.cands)); };
   pc.ontrack = e => {
     c.rs = e.streams[0]; /* v79: kept, so a redraw of the call screen can attach it again */
     const v = document.getElementById("cl-rv");
@@ -356,7 +338,7 @@ function makePc(){
     if (!call || call !== c) return;
     const s = pc.connectionState;
     if (s === "connected") connected();
-    else if (s === "disconnected"){ setSt("Reconnecting…"); clearTimeout(c.dcT); c.dcT = setTimeout(() => { if (call === c && c.pc && c.pc.connectionState !== "connected") endCall("lost"); }, 9000); }
+    else if (s === "disconnected"){ setSt("Reconnecting…"); clearTimeout(c.dcT); c.dcT = setTimeout(() => { if (call === c && c.pc && c.pc.connectionState !== "connected") endCall("lost"); }, 7000); }
     else if (s === "failed"){ c.failWhy = "ice failed " + JSON.stringify(c.cands) + (c.iceErr ? " err:" + c.iceErr : ""); endCall("failed"); }
   };
   return pc;
@@ -524,7 +506,6 @@ function connected(){
   /* APK: start the native foreground service (keeps mic/camera alive in background + ongoing notification) */
   try { window.CircleNative && window.CircleNative.callStart && window.CircleNative.callStart(c.u ? c.u.name : "Call", c.kind === "video"); } catch (e) {}
   if (c.camOff) sendSig(c.peer, { type: "cam", callId: c.id, off: true }); /* camera was switched off before the call connected */
-  if (c.tConn) soon("Connected in " + Math.round((Date.now() - c.tConn) / 1000) + "s · cands " + (c.cands ? c.cands.host + "/" + c.cands.srflx + "/" + c.cands.relay : "?") + " · turn " + (turnOkFlag ? "ok" : "FAILED"));
 }
 function paintTime(){
   if (!call || !call.t0) return;
@@ -580,7 +561,7 @@ async function endCall(why, fromRemote){
     }, () => {});
   }
   if (why === "noanswer") soon("No answer");
-  if (why === "failed") { const m = "Call failed" + (c.failWhy ? " [" + c.failWhy + "]" : ""); soon(m + ". Check your internet and try again"); setTimeout(() => alert(m), 300); }
+  if (why === "failed") { try { console.warn("Call failed", c.failWhy); } catch (e) {} soon("Call failed. Check your internet and try again"); }
   if (why === "lost") soon("Call lost");
   if (c.state === "connected" || c.t0){ const s = Math.floor((Date.now() - c.t0) / 1000); soon("Call ended · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")); }
   killRing(); clearTimeout(c.ringT); clearTimeout(c.dcT); clearTimeout(c.connT); clearInterval(c.tick); clearInterval(c.cancelI); clearInterval(c.statsI); clearInterval(c.dbgI); clearInterval(c.candI);
@@ -617,6 +598,7 @@ function toggleCam(){
   const b = document.getElementById("cl-cam"); if (b){ b.classList.toggle("off", call.camOff); b.innerHTML = call.camOff ? CALL_IC.camOff : CALL_IC.cam; }
   /* v75: camera off hides your own small box, camera on shows it again */
   const lv = document.getElementById("cl-lv"); if (lv) lv.classList.toggle("hidden", call.camOff);
+  clAutoLayout();
   /* tell the other side, so they show your picture instead of a black screen */
   if (call.state === "connected" || call.state === "connecting") sendSig(call.peer, { type: "cam", callId: call.id, off: call.camOff });
 }
@@ -624,6 +606,15 @@ function toggleCam(){
 function paintPeerCam(){
   const p = document.getElementById("cl-poff");
   if (p) p.classList.toggle("hidden", !(call && call.peerCamOff));
+  clAutoLayout();
+}
+/* big/small boxes: they have their camera off and mine is on -> I am the big picture and they become a small box;
+   when they switch their camera on again (or mine goes off) it goes back to them big, me small */
+function clAutoLayout(){
+  const ui = document.getElementById("call-ui"); if (!ui || !call || call.kind !== "video") return;
+  const me_big = !!(call.peerCamOff && !call.camOff);
+  ui.classList.toggle("cl-swap", me_big);
+  ui.classList.toggle("cl-pcoff", !!call.peerCamOff);
 }
 async function flipCam(){
   const c = call; if (!c || c.kind !== "video" || !c.stream || c.flipping) return;
@@ -691,6 +682,7 @@ function drawCall(){
   { const rv = document.getElementById("cl-rv"); if (c.rs && rv){ rv.srcObject = c.rs; if (c.kind === "video") rv.classList.remove("hidden"); rv.play().catch(() => {}); } }
   paintBtns();
   const lv = document.getElementById("cl-lv"); if (lv && c.stream){ lv.srcObject = c.stream; lv.play().catch(() => {}); }
+  clAutoLayout();
 }
 const CALL_IC = {
   mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
@@ -773,7 +765,7 @@ async function clStats(){
   if (pk != null){
     if (c.lastPk != null && pk <= c.lastPk) c.noPk = (c.noPk || 0) + 1; else c.noPk = 0;
     c.lastPk = pk;
-    if (c.noPk >= 5){ c.failWhy = "no packets"; return endCall("lost"); }
+    if (c.noPk >= 3){ c.failWhy = "no packets"; return endCall("lost"); }
   }
   /* adaptive quality: video calls in Auto mode only */
   if (c.kind !== "video" || vq !== "auto") return;
@@ -1201,3 +1193,12 @@ window.addEventListener("resize", () => { const ui = document.getElementById("ca
 
 /* a call came or went while the app was in the background: re-draw the list so that chat is at the top */
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { if (cur && cur.t === "inbox" && typeof renderInbox === "function") renderInbox(); } catch (e) {} } });
+
+/* own internet lost during a call: say so, and end it after 10s (the other side would otherwise wait on a frozen screen) */
+let clOffT = null;
+window.addEventListener("offline", () => {
+  if (!call || call.state !== "connected") return;
+  setSt("No internet…"); clearTimeout(clOffT);
+  clOffT = setTimeout(() => { if (call && !navigator.onLine){ call.failWhy = "own offline"; endCall("lost"); } }, 10000);
+});
+window.addEventListener("online", () => { clearTimeout(clOffT); if (call && call.state === "connected") setSt(""); });

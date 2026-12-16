@@ -158,8 +158,7 @@
   let started = false, token = null, saved = "", fails = 0;
 
   function warn(msg) {
-    try { if (typeof soon === "function") soon(msg); } catch (e) {}
-    try { console.warn(msg); } catch (e) {}
+        try { console.warn(msg); } catch (e) {}
   }
 
   async function saveToken() {

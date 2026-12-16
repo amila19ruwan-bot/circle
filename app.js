@@ -1,3 +1,4 @@
+window.__t0 = Date.now();
 const SUPABASE_URL = "https://ggdhjgolamlkcubqvwrw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_FI4NgKFzyvp1WM_CVHtUjQ_nYHt7hzg";
 let recovering = /type=recovery/.test(location.hash);
@@ -257,7 +258,7 @@ async function refreshBell(){
   if (mb){ mb.textContent = mn > 9 ? "9+" : mn; mb.classList.toggle("hidden", !mn); }
   if (!me2){
     /* first check after opening the app only remembers the count: old unread messages are not "new", so no sound */
-    if (lastUnread >= 0 && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
+    if (lastUnread >= 0 && Date.now() - (window.__t0 || 0) > 5000 && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
     lastUnread = mn;
     if (mn) sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("receiver", me.id).is("delivered_at", null).then(() => {}, () => {});
   }
@@ -942,7 +943,8 @@ function onIncoming(m){
   if (!m || blockSet.has(m.sender)) return;
   sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("id", m.id).is("delivered_at", null).then(() => {}, () => {});
   const inThis = cur && cur.t === "chat" && cur.id === m.sender;
-  tone("in");
+  /* only a fresh message makes a sound (nothing when the app is just being opened) */
+  if (Date.now() - new Date(m.created_at || Date.now()).getTime() < 15000 && Date.now() - (window.__t0 || 0) > 5000) tone("in");
   if (inThis) loadChat(false);
   else { refreshBell(); if (cur && cur.t === "inbox") renderInbox(); }
 }

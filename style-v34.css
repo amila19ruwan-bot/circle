@@ -133,3 +133,8 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 
 /* profile card: the generic .card padding (!important) pushed the name up behind the photo; keep room under it */
 .card.pinfo { padding: 62px 18px 16px !important; }
+
+/* peer camera off + mine on: I am big, their picture is a small box */
+#call-ui.cl-swap.cl-pcoff .cl-rv{visibility:hidden !important}
+#call-ui.cl-swap.cl-pcoff .cl-poff{inset:auto !important;top:calc(env(safe-area-inset-top,0px) + 14px) !important;right:14px !important;width:96px !important;height:136px !important;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3 !important}
+#call-ui.cl-swap.cl-pcoff .cl-poff .av{width:56px !important;height:56px !important;font-size:20px !important}
