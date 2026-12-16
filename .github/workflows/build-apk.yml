@@ -4452,7 +4452,6 @@ jobs:
                 public void onRenegotiationNeeded() { }
                 public void onAddTrack(RtpReceiver r, MediaStream[] s) { }
                 public void onTrack(RtpTransceiver t) {
-                  if (!receiving) return;
                   String[] who = mids.get(t.getMid());
                   MediaStreamTrack tr = t.getReceiver().track();
                   if (who == null || tr == null) return;
@@ -4531,7 +4530,7 @@ jobs:
                   if (tv != null) { tr.put(new JSONObject().put("mid", tv.getMid()).put("kind", "video")); vSender = tv.getSender(); }
                   JSONObject r = api(act("publish").put("sdp", pub.getLocalDescription().description).put("tracks", tr));
                   setRemote(pub, sd(r.getJSONObject("sessionDescription")));
-                  pull = newPc(f, true);
+                  pull = pub; /* Cloudflare: one connection per session, so the same connection also receives */
                   stage = "published";
                   diag("published");
                   tick();
@@ -4631,7 +4630,7 @@ jobs:
                 try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
                 cam = null;
                 try { if (pub != null) pub.close(); } catch (Exception e) { }
-                try { if (pull != null) pull.close(); } catch (Exception e) { }
+                try { if (pull != null && pull != pub) pull.close(); } catch (Exception e) { }
                 pub = null; pull = null; vSender = null;
                 w.shutdown();
               });
@@ -4706,6 +4705,7 @@ jobs:
                   start(this, id, !"audio".equals(in.getStringExtra("kind")));
                 }
                 if (!active()) { finish(); return; }
+                try { NativeCall.factory(getApplicationContext()); } catch (Exception e) { }
                 paint(); ui.post(clock);
               }
               @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
@@ -4774,7 +4774,7 @@ jobs:
                       JSONObject m = ppl.get(i); String uid = m.optString("id"); boolean mine = uid.equals(me);
                       GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(dp(16)); bg.setColor(0xFF1B1B26); tile.setBackground(bg); tile.setClipToOutline(true);
                       tile.setTag(uid);
-                      if (video) {
+                      if (video && NativeCall.egl != null) {
                         SurfaceViewRenderer sv = new SurfaceViewRenderer(this);
                         sv.init(NativeCall.egl.getEglBaseContext(), null);
                         sv.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);

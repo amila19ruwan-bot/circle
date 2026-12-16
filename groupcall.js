@@ -113,8 +113,8 @@
       const pub = await api({ action: "publish", callId, sdp: pc.localDescription.sdp, tracks: sent.map(s => ({ mid: s.tr.mid, kind: s.kind })) });
       await pc.setRemoteDescription(pub.sessionDescription);
       G.sender = sent.find(s => s.kind === "video") ? sent.find(s => s.kind === "video").tr.sender : null;
-      const pl = G.pull = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: "max-bundle" });
-      pl.ontrack = e => gcOnTrack(e);
+      G.pull = pc; /* Cloudflare: one connection per session sends and receives */
+      pc.ontrack = e => gcOnTrack(e);
       pc.onconnectionstatechange = () => { if (gc === G && pc.connectionState === "failed") gcLeave("Connection lost"); };
       G.poll = setInterval(gcTick, 2500); gcTick();
       G.tick = setInterval(gcClock, 1000);
@@ -238,7 +238,7 @@
     const G = gc; if (!G) return; gc = null; G.over = true;
     clearInterval(G.poll); clearInterval(G.tick);
     try { G.local && G.local.getTracks().forEach(t => t.stop()); } catch (e) {}
-    try { G.pc && G.pc.close(); } catch (e) {} try { G.pull && G.pull.close(); } catch (e) {}
+    try { G.pc && G.pc.close(); } catch (e) {}
     const ui = document.getElementById("gc-ui"); if (ui) ui.remove();
     try { window.CircleNative && CircleNative.callEnd && CircleNative.callEnd(); } catch (e) {}
     try { if (typeof wakeOff === "function") wakeOff(); } catch (e) {}
