@@ -586,7 +586,7 @@ jobs:
           public class NativeCall {
             static final String TAG = "CircleCall";
             static final String HOST = "ggdhjgolamlkcubqvwrw.supabase.co";
-            static final OkHttpClient http = new OkHttpClient();
+            static final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build();
 
             static EglBase egl;
             static PeerConnectionFactory pcf;
@@ -929,7 +929,7 @@ jobs:
               am.setSpeakerphoneOn(false);
             }
             /* ---- outgoing call (we ring; when the other phone accepts we send the offer) ---- */
-            static volatile boolean outAccepted, outAnswered;
+            static volatile boolean outAccepted, outAnswered, outReady;
             static volatile String pendingOffer;
 
             /* caller side: ringback tone from the call start until the other person answers */
@@ -955,7 +955,7 @@ jobs:
               NativeSignal.appCtx = ctx.getApplicationContext();
               callId = cid; peerId = peer; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
-              outAccepted = false; outAnswered = false; pendingOffer = null;
+              outAccepted = false; outAnswered = false; outReady = false; pendingOffer = null;
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               diagRoute("start");
@@ -967,12 +967,21 @@ jobs:
                         .putExtra("name", (peer == null || peer.isEmpty()) ? "Circle" : peer)
                         .putExtra("video", video).putExtra("dialing", true));
               } catch (Exception e) { }
+              /* watchdog: if the call never got past "Starting..." (setup stuck), close the screen instead of leaving it black */
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (callId != null && cid.equals(callId) && !outReady) {
+                  try { android.widget.Toast.makeText(NativeSignal.appCtx, "Could not start the call. Try again.", android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { }
+                  end();
+                }
+              }, 15000L);
               new Thread(() -> {
+                try {
+                NativeCallActivity.status("Calling...");
                 loadIce(accessToken);
                 factory(ctx);
                 synchronized (NativeCall.class) { buildPc(ctx, video); }
-                if (pc == null) return;
-                NativeCallActivity.status("Calling...");
+                if (pc == null) { Log.w(TAG, "pc null"); if (callId != null && cid.equals(callId)) end(); return; }
+                outReady = true;
                 pc.createOffer(new SdpObserverAdapter() {
                   public void onCreateSuccess(final SessionDescription o) {
                     pc.setLocalDescription(new SdpObserverAdapter() {
@@ -987,6 +996,7 @@ jobs:
                   try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
+                } catch (Throwable t) { Log.w(TAG, "startOutgoing: " + t); if (callId != null && cid.equals(callId)) end(); }
               }).start();
             }
 
