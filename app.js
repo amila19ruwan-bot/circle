@@ -1,6 +1,14 @@
 const SUPABASE_URL = "https://swmokmlkpkojbjevxunj.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ZPXOX4-iPM2xRCwt--xx1g_LB0kjXZG";
 let recovering = /type=recovery/.test(location.hash);
+/* invite link: circle-app.../?inv=<friend id>. Remember who invited this person; the friend request is sent once they are signed in */
+(function(){
+  try {
+    const u = new URL(location.href), inv = u.searchParams.get("inv");
+    if (inv && /^[0-9a-f-]{36}$/i.test(inv)) localStorage.setItem("circle_inv", inv.toLowerCase());
+    if (u.searchParams.has("inv")){ u.searchParams.delete("inv"); history.replaceState(history.state, "", u.pathname + (u.search || "") + u.hash); }
+  } catch (e) {}
+})();
 const REM_KEY = "circle_remember";
 /* "Remember me" ticked = stay logged in on this phone; unticked = log out when the app is closed */
 const authStore = {
@@ -223,6 +231,7 @@ async function boot(user){
   enablePush(false).catch(() => {});
   startPresence();
   blocksP = loadBlocks(); beat();
+  handleInvite().catch(() => {});
   let st = history.state && history.state.t ? history.state : null;
   let restore = null;
   if (!st){ try { const sv = JSON.parse(sessionStorage.getItem("circle_view") || "null"); if (sv && sv.t && sv.t !== "home") restore = sv; } catch (e) {} }
@@ -778,8 +787,23 @@ function setPfTab(t){
   ["posts", "photos", "videos"].forEach(x => { const b = $("sg-" + x); if (b) b.classList.toggle("on", x === t); });
   if ($("feed") && feed) drawFeed();
 }
+async function handleInvite(){
+  let inv = null; try { inv = localStorage.getItem("circle_inv"); } catch (e) {}
+  if (!inv) return;
+  try { localStorage.removeItem("circle_inv"); } catch (e) {}
+  if (!me || inv === me.id) return;
+  const { data: ex } = await sb.from("friendships").select("id").or(`and(requester.eq.${me.id},addressee.eq.${inv}),and(requester.eq.${inv},addressee.eq.${me.id})`).limit(1);
+  if (ex && ex.length) return;
+  const { data: p } = await sb.from("profiles").select("name").eq("id", inv).maybeSingle();
+  if (!p) return; /* the person who invited you is not found (or blocked you) */
+  const { error } = await sb.from("friendships").insert({ requester: me.id, addressee: inv });
+  if (!error) alert("Friend request sent to " + p.name + " (they invited you to Circle).");
+}
 async function shareProfile(name){
-  const data = { title: "Circle", text: (name || me.name) + " on Circle", url: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" };
+  const base = (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/";
+  /* my own profile: an invite link, so whoever opens it and signs up sends me a friend request */
+  const data = name ? { title: "Circle", text: name + " on Circle", url: base }
+    : { title: "Circle", text: "Add me on Circle, a private app for friends and family:", url: base + "?inv=" + me.id };
   try {
     if (navigator.share) await navigator.share(data);
     else { await navigator.clipboard.writeText(data.url); alert("Link copied"); }
