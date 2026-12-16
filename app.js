@@ -1148,7 +1148,7 @@ function drawChat(first){
     const mine = m.sender === me.id, st = mine && cfg.ticks ? msgState(m) : "";
     const voice = !!(m.image_url && m.body === "🎤 Voice message");
     const cap = m.image_url && (voice || m.body === "📷 Photo") ? "" : esc(m.body);
-    html += `<div class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? (voice ? " voice" : " img") : ""}">${m.image_url ? (voice ? `<audio controls preload="metadata" src="${esc(m.image_url)}"></audio>` : `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">`) : ""}${cap}<i>${clock(m.created_at)}</i></div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
+    html += `<div data-mid="${esc(String(m.id))}" class="msg ${mine ? "me" : "them"}${!m.image_url && emojiOnly(m.body) ? " emo" : ""}${m.image_url ? (voice ? " voice" : " img") : ""}">${m.image_url ? (voice ? `<audio controls preload="metadata" src="${esc(m.image_url)}"></audio>` : `<img class="mimg" src="${esc(m.image_url)}" alt="Photo" onclick="openPhoto(this.src)">`) : ""}${cap}<i>${clock(m.created_at)}</i></div>${st ? `<div class="tkrow s-${st}">${tickHtml(st)}</div>` : ""}`;
   });
   const last = msgs[msgs.length - 1];
   if (cfg.ticks && last && last.sender === me.id){
@@ -1310,6 +1310,41 @@ function sheet(items){
   d.querySelectorAll("button").forEach(b => b.onclick = () => { const i = +b.dataset.i; const fn = i >= 0 ? items[i].fn : null; if (!ovClose("sheet", fn)){ closeSheetRaw(); if (fn) fn(); } });
   document.body.appendChild(d);
   ovOpen("sheet", closeSheetRaw);
+}
+/* hold a message (sent or received) for: Share, Forward to a friend, Copy */
+let msgHoldT = null, msgHoldXY = null;
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest && e.target.closest("#chat-list .msg[data-mid]"); if (!b) return;
+  if (e.target.closest("audio")) return;
+  msgHoldXY = [e.clientX, e.clientY]; clearTimeout(msgHoldT);
+  msgHoldT = setTimeout(() => { msgHoldT = null; try { navigator.vibrate && navigator.vibrate(25); } catch (x) {} msgMenu(b.dataset.mid); }, 500);
+}, true);
+["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, () => { clearTimeout(msgHoldT); msgHoldT = null; }, true));
+document.addEventListener("pointermove", e => { if (msgHoldT && msgHoldXY && Math.hypot(e.clientX - msgHoldXY[0], e.clientY - msgHoldXY[1]) > 10){ clearTimeout(msgHoldT); msgHoldT = null; } }, true);
+document.addEventListener("contextmenu", e => { if (e.target.closest && e.target.closest("#chat-list .msg[data-mid]")) e.preventDefault(); }, true);
+function msgFind(mid){ return chatServer.concat(chatPending).find(m => String(m.id) === String(mid)); }
+function msgMenu(mid){
+  const m = msgFind(mid); if (!m || m.pending) return;
+  const voice = !!(m.image_url && m.body === "🎤 Voice message"), photo = !!(m.image_url && !voice);
+  const txt = m.image_url ? (photo && m.body !== "📷 Photo" ? m.body : "") : m.body;
+  const items = [
+    { label: "📤 Share", fn: () => shareIt({ text: txt || (voice ? "Voice message from Circle" : "Photo from Circle"), url: m.image_url || "" }) },
+    { label: "↪️ Forward to a friend", fn: () => forwardMsg(m) }
+  ];
+  if (txt) items.push({ label: "📋 Copy text", fn: async () => { try { await navigator.clipboard.writeText(txt); soon("Copied"); } catch (e) { prompt("Copy this:", txt); } } });
+  sheet(items);
+}
+async function forwardMsg(m){
+  const { data: fr } = await sb.from("friendships").select("requester,addressee").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`);
+  const ids = (fr || []).map(f => f.requester === me.id ? f.addressee : f.requester).filter(x => !blockSet.has(x));
+  if (!ids.length) return soon("No friends to forward to");
+  const { data: ps } = await sb.from("profiles").select("id,name").in("id", ids).order("name");
+  sheet((ps || []).map(p => ({ label: "👤 " + esc(p.name), fn: async () => {
+    const { error } = await sb.from("messages").insert({ sender: me.id, receiver: p.id, body: m.body, image_url: m.image_url || null });
+    if (error) return alert(msgErr(error.message));
+    pushNotify(p.id, { kind: "message", text: m.image_url ? m.body : m.body.slice(0, 100) });
+    soon("Forwarded to " + p.name);
+  } })));
 }
 function chatMenu(){
   const id = chatId;

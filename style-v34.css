@@ -160,3 +160,5 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 /* share button on the full-screen photo */
 .lb-sh{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:8px;border:0;border-radius:24px;padding:10px 20px;background:rgba(255,255,255,.95);color:#1B2A6B;font-weight:700;font-size:15px}
 .lb-sh svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}
+
+#chat-list .msg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
