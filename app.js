@@ -1475,7 +1475,7 @@ if ("serviceWorker" in navigator){
 
 
 /* ---------- web push: notifications even when the app is closed (v30) ---------- */
-const VAPID_PUBLIC = "BH4YWQAS2G6kHPrdjhZqAOxbvZX5CoGvAdDsyLSCf71NyKd6IrwlBNc5XrDUnHSWyXCROMa94jsFGrXeFwEqYGE";
+const VAPID_PUBLIC = "BA18Gi8u-hIuKPv-d3VlPz2L2xDXmsJk7uTAvIPM0WTrq1sPr_Qj04g7AxN4qvviS9jxqPfXJVtt6OyDyR7QhIo";
 const PUSH_URL = SUPABASE_URL + "/functions/v1/send-push";
 function b64ToU8(s){ const p = "=".repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); }
 function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
