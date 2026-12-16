@@ -3699,7 +3699,9 @@ jobs:
               }
               if (isGroup) { GroupCall.installCrashReport(); GroupCall.diag("ring fg=" + CallHelper.foreground + " locked=" + locked + " ov=" + CallHelper.canOverlay(this) + " fs=" + CallHelper.canFullScreen(this)); }
               /* app open on screen: show the ring screen at once, the same as a one-to-one call (the banner alone was easy to miss) */
-              if (isGroup && CallHelper.foreground && !locked) {
+              /* group call while the phone is in use: open the ring screen at once when the app is open, or when
+                 "Display over other apps" is allowed (the small banner alone was missed, so the call never connected) */
+              if (isGroup && !locked && (CallHelper.foreground || CallHelper.canOverlay(this))) {
                 try { startActivity(full); } catch (Exception e) { GroupCall.diag("ring open failed " + e); }
               } else if (locked && (CallHelper.canOverlay(this) || CallHelper.canFullScreen(this))) {
                 try { startActivity(full); } catch (Exception e) {}
@@ -4884,8 +4886,8 @@ jobs:
                   if ("joined".equals(s) || "invited".equals(s) || m.optString("id").equals(me)) { ppl.add(m); if (m.optString("id").equals(me)) haveMe = true; }
                 }
                 if (!haveMe) { try { ppl.add(0, new JSONObject().put("id", me).put("name", "You").put("state", "joined")); } catch (Exception e) { } }
-                /* with other people in the call, I am not a grid tile: I go in the small corner box */
-                boolean pip = ppl.size() > 1;
+                /* I am a normal grid tile, the same size as everybody else (the corner box is kept but off) */
+                boolean pip = false;
                 if (pip) { for (int i = ppl.size() - 1; i >= 0; i--) if (ppl.get(i).optString("id").equals(me)) ppl.remove(i); }
                 StringBuilder key = new StringBuilder(pip ? "pip;" : "grid;");
                 for (JSONObject m : ppl) key.append(m.optString("id")).append(m.optString("state")).append(",");
