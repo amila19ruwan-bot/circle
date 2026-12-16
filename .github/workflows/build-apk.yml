@@ -3684,7 +3684,11 @@ jobs:
                   wl.acquire(30000);
                 } catch (Exception e) {}
               }
-              if (locked && (CallHelper.canOverlay(this) || CallHelper.canFullScreen(this))) {
+              if (isGroup) { GroupCall.installCrashReport(); GroupCall.diag("ring fg=" + CallHelper.foreground + " locked=" + locked + " ov=" + CallHelper.canOverlay(this) + " fs=" + CallHelper.canFullScreen(this)); }
+              /* app open on screen: show the ring screen at once, the same as a one-to-one call (the banner alone was easy to miss) */
+              if (isGroup && CallHelper.foreground && !locked) {
+                try { startActivity(full); } catch (Exception e) { GroupCall.diag("ring open failed " + e); }
+              } else if (locked && (CallHelper.canOverlay(this) || CallHelper.canFullScreen(this))) {
                 try { startActivity(full); } catch (Exception e) {}
               }
             }
@@ -3880,6 +3884,7 @@ jobs:
               if (in.getStringExtra("avatar") != null) avatar = in.getStringExtra("avatar");
               if (in.getStringExtra("callKind") != null) callKind = in.getStringExtra("callKind");
               isGroupCall = in.getBooleanExtra("group", false);
+              if (isGroupCall) { GroupCall.installCrashReport(); GroupCall.diag("ring screen open auto=" + in.getBooleanExtra("autoAccept", false) + " fg=" + CallHelper.foreground); }
               boolean video = "video".equals(callKind);
               if (callId != null && !callId.isEmpty()) CallHelper.nativeSeen.add(callId);
 
