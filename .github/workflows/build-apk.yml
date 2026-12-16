@@ -3547,8 +3547,8 @@ jobs:
                 return;
               }
               if ("group_call".equals(type)) {
-                /* app open: the web page shows its own group-call screen; otherwise ring like a normal call */
-                if (!CallHelper.foreground) showCall(d);
+                /* the APK always rings natively (the web page shows no invite inside the APK) */
+                showCall(d);
                 return;
               }
               if ("call_cancel".equals(type)) {
@@ -4088,22 +4088,21 @@ jobs:
               stopCam();
               CallHelper.stopRing();
               cancelNotif();
-              if (isGroupCall) {
-                /* group call: open the app, the web page joins the call */
-                CallHelper.markDone(callId);
-                CallHelper.pendingGroup = callId + "|" + callKind;
-                CallHelper.pendingGroupAt = System.currentTimeMillis();
-                try {
-                  Intent gi = new Intent(this, MainActivity.class);
-                  gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                  startActivity(gi);
-                } catch (Exception e) { }
-                finish();
-                return;
-              }
               final Runnable launch = new Runnable() {
                 long waitStart = 0;
                 public void run() {
+                  if (isGroupCall) {
+                    CallHelper.markDone(callId);
+                    CallHelper.pendingGroup = callId + "|" + callKind;
+                    CallHelper.pendingGroupAt = System.currentTimeMillis();
+                    try {
+                      Intent gi = new Intent(IncomingCallActivity.this, MainActivity.class);
+                      gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                      startActivity(gi);
+                    } catch (Exception e) { }
+                    finish();
+                    return;
+                  }
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
                     CallHelper.markDone(callId);
                     NativeSignal.freshenToken(() -> {

@@ -31,6 +31,7 @@
   /* an invite that came while the app was closed (push): ask the server for open invites */
   async function gcCheckPending(){
     if (!me || gc || gcInv) return;
+    if (window.CircleNative) return;
     try { const d = await api({ action: "pending" }); if (d.invite) gcInvite(d.invite); } catch (e) {}
   }
   window.gcCheckPending = gcCheckPending;
@@ -44,6 +45,7 @@
   }, 700);
 
   function gcInvite(p){
+    if (window.CircleNative) return; /* inside the app only the phone's own ring screen is used */
     if (!p || !p.callId || gc || gcInv || (typeof call !== "undefined" && call)) return;
     gcInv = p;
     const ui = document.createElement("div"); ui.id = "gc-inv";
