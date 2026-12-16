@@ -168,8 +168,8 @@ jobs:
              The web call keeps working as before. */
           public class NativeSignal {
             static final String TAG = "CircleSig";
-            static final String HOST = "swmokmlkpkojbjevxunj.supabase.co";
-            static final String KEY = "sb_publishable_ZPXOX4-iPM2xRCwt--xx1g_LB0kjXZG";
+            static final String HOST = "ggdhjgolamlkcubqvwrw.supabase.co";
+            static final String KEY = "sb_publishable_FI4NgKFzyvp1WM_CVHtUjQ_nYHt7hzg";
             static final Handler h = new Handler(Looper.getMainLooper());
             static final OkHttpClient http = new OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build();
             static boolean started = false;
@@ -585,7 +585,7 @@ jobs:
              messages as calls.js (accept, offer, answer, ice). Not wired to the accept button yet. */
           public class NativeCall {
             static final String TAG = "CircleCall";
-            static final String HOST = "swmokmlkpkojbjevxunj.supabase.co";
+            static final String HOST = "ggdhjgolamlkcubqvwrw.supabase.co";
             static final OkHttpClient http = new OkHttpClient();
 
             static EglBase egl;

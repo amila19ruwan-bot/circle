@@ -1,5 +1,5 @@
-const SUPABASE_URL = "https://swmokmlkpkojbjevxunj.supabase.co";
-const SUPABASE_KEY = "sb_publishable_ZPXOX4-iPM2xRCwt--xx1g_LB0kjXZG";
+const SUPABASE_URL = "https://ggdhjgolamlkcubqvwrw.supabase.co";
+const SUPABASE_KEY = "sb_publishable_FI4NgKFzyvp1WM_CVHtUjQ_nYHt7hzg";
 let recovering = /type=recovery/.test(location.hash);
 /* invite link: circle-app.../?inv=<friend id>. Remember who invited this person; the friend request is sent once they are signed in */
 (function(){
