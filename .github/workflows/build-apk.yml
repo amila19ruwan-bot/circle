@@ -586,7 +586,7 @@ jobs:
           public class NativeCall {
             static final String TAG = "CircleCall";
             static final String HOST = "ggdhjgolamlkcubqvwrw.supabase.co";
-            static final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build();
+            static final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS).readTimeout(8, java.util.concurrent.TimeUnit.SECONDS).callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build();
 
             static EglBase egl;
             static PeerConnectionFactory pcf;
