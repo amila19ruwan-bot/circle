@@ -211,3 +211,25 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 .post-img{width:100%;height:auto;max-height:min(calc((100vw - 64px) * 1.25), 580px);object-fit:cover}
 #feed{gap:6px!important}
 #app main{gap:8px}
+
+/* profile redesign */
+.pfmb{position:absolute;top:30px;left:14px;z-index:3;width:42px;height:42px;border-radius:50%;border:0;background:#EEF2FB;color:var(--blue);display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 2px 8px rgba(36,87,214,.15)}
+.pfmb svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.fgrid.sm{grid-template-columns:repeat(6,1fr);gap:6px}
+.fgrid.sm .av{border-radius:12px;font-size:16px;margin-bottom:3px}
+.fgrid.sm .f{font-size:11px}
+.fcard .ctitle{display:flex;align-items:center;gap:8px;font-weight:800}
+.fcard .ctitle.lnk{cursor:pointer;color:var(--blue)}
+.fcard .ctitle small{color:var(--mute);font-weight:600}
+.pvc{padding:10px!important}
+.pvc .seg{box-shadow:none!important;background:#EEF2FB;margin-bottom:10px}
+.pvc .seg button{box-shadow:none}
+.pvc .pgrid{gap:6px}
+.pvt{position:relative;aspect-ratio:1;border-radius:18px;overflow:hidden;background:#000;cursor:pointer}
+.pvt video{width:100%;height:100%;object-fit:cover;display:block}
+.pvp{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;text-shadow:0 2px 8px rgba(0,0,0,.6);pointer-events:none}
+#pf-menu{position:fixed;inset:0;z-index:200;background:rgba(10,20,60,.45);display:flex;align-items:flex-end;justify-content:center}
+#pf-menu .lp-card{width:100%;max-width:520px;background:#fff;border-radius:24px 24px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));color:#1b2559}
+#pf-menu .lp-h{display:flex;align-items:center;justify-content:space-between;font-size:18px;margin-bottom:10px}
+#pf-menu .lp-x{border:0;background:#eef2ff;border-radius:50%;width:32px;height:32px;font-size:15px;color:#1b2559}
+#pf-menu .lp-i{display:flex;align-items:center;width:100%;padding:14px 16px;margin-top:8px;border:1.5px solid #dbe4ff;border-radius:14px;background:#f6f8ff;font-size:17px;font-weight:600;color:#1b2559;text-align:start}
