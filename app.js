@@ -265,8 +265,15 @@ async function boot(user){
   show(st);
 }
 function updateHeader(){ $("h-av").innerHTML = avatar(me.name, false, me.avatar_url, me.id); }
+function frKey(){ return "circle_fr_seen_" + (me ? me.id : ""); }
+function frSeen(){ try { return new Set(JSON.parse(localStorage.getItem(frKey()) || "[]")); } catch (e) { return new Set(); } }
+function frMarkSeen(ids){ try { localStorage.setItem(frKey(), JSON.stringify(ids)); } catch (e) {} document.querySelectorAll(".frb").forEach(b => b.classList.add("hidden")); }
 async function refreshBell(){
-  const { count } = await sb.from("friendships").select("id", { count: "exact", head: true }).eq("addressee", me.id).eq("status", "pending");
+  /* the Friends badge counts only NEW requests: ones not yet seen on the Friends page */
+  const { data: pend } = await sb.from("friendships").select("id").eq("addressee", me.id).eq("status", "pending");
+  const pids = (pend || []).map(r => r.id);
+  if (cur && cur.t === "friends") frMarkSeen(pids);
+  const sn = frSeen(), count = pids.filter(i => !sn.has(i)).length;
   document.querySelectorAll(".frb").forEach(b => { b.textContent = count > 9 ? "9+" : count; b.classList.toggle("hidden", !count); });
   const { count: mc, error: me2 } = await sb.from("messages").select("id", { count: "exact", head: true }).eq("receiver", me.id).is("read_at", null);
   const mb = $("mbadge"), mn = me2 ? 0 : (mc || 0);
@@ -533,7 +540,9 @@ async function shareIt(data){
 }
 async function sharePost(id){
   const p = feed.find(x => x.id === id); if (!p) return;
-  shareIt({ text: (p.body || "A photo on Circle").slice(0, 200), url: p.image_url || APP_URL });
+  /* the real photo goes out (with the caption), not a web address */
+  if (p.image_url) shareIt({ text: (p.body || "").slice(0, 200), file: p.image_url, mime: "image/jpeg", name: "Circle-photo", noLink: true });
+  else shareIt({ text: (p.body || "").slice(0, 200) || "Circle", noLink: true });
 }
 function sharePhoto(){ const s = $("lb-img") && $("lb-img").src; if (s && !s.startsWith("blob:")) shareIt({ url: s, file: s, mime: "image/jpeg", name: "Circle-photo" }); }
 function shareApp(){ shareIt({ text: "Join me on Circle, a private app for friends and family:", url: APP_URL + (me ? "?inv=" + me.id : "") }); }
@@ -682,6 +691,7 @@ function renderSoon(t){
 /* ---------- friends ---------- */
 async function renderFriends(){
   $("main").innerHTML = `<div class="empty">Loading…</div>`;
+  sb.from("friendships").select("id").eq("addressee", me.id).eq("status", "pending").then(r => frMarkSeen((r.data || []).map(x => x.id)), () => {});
   const [{ data: people }, { data: fr }, { data: rmsgs }] = await Promise.all([
     sb.from("profiles").select("id,name,bio,avatar_url").neq("id", me.id).order("name"),
     sb.from("friendships").select("id,requester,addressee,status")

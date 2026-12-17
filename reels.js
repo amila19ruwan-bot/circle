@@ -250,7 +250,8 @@ function toggleReelPlay(v){
 async function shareReel(id){
   const r = findReel(id); if (!r) return;
   const url = (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin), text = (r.caption ? r.caption + " - " : "") + "Watch this reel on Circle";
-  shareIt({ text, url: r.video_url || url });
+  /* the real video file goes out (with the caption), not a web address */
+  shareIt({ text: r.caption || "Circle", file: r.video_url, mime: "video/mp4", name: "Circle-video", noLink: true });
 }
 async function deleteReel(id){
   const r = reelList.find(x => x.id === id); if (!r || r.user_id !== me.id) return;
