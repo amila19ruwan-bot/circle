@@ -356,6 +356,7 @@ window.__appBack = function(){
     if (!me || !cur || cur.t === "home") return false;
     if (ovStack.length || ovPending > 0) return false;            /* photo viewer / menus use the normal history */
     if (typeof call !== "undefined" && call) return false;        /* a running call has its own back steps */
+    if (backHold()) return true;                                  /* scrolled down: first Back goes to the top of the page */
     if (history.state && history.state.n > 0) return false;       /* there is a page below: normal Back */
     navTo({ t: cur.t === "chat" ? "inbox" : "home" }, true);
     return true;
@@ -372,7 +373,7 @@ window.__softRefresh = function(){
 };
 /* Back on the Home feed: 1) close the keyboard / stop typing, 2) scroll the feed back to the top, 3) then really go back */
 function backHold(){
-  if (!cur || cur.t !== "home") return false;
+  if (!cur || cur.t === "chat" || cur.t === "reels") return false;
   const a = document.activeElement;
   if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName)){ a.blur(); return true; }
   const m = $("main");
