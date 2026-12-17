@@ -288,7 +288,7 @@ async function refreshBell(){
 let lastUnread = -1, rtOk = false;
 /* ---------- navigation (with phone Back button support) ---------- */
 let cur = null;
-const TITLES = { home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", groups: "Groups", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
+const TITLES = { pfmenu: "Menu", album: "Album", home: "Circle", friends: "Friends", reels: "Reels", market: "Marketplace", me: "My profile", profile: "Profile", edit: "Edit profile", saved: "Saved", post: "Post", search: "Search", inbox: "Messages", groups: "Groups", chat: "Chat", settings: "Settings", compose: "New post", reelnew: "New reel" };
 function show(v, keep){
   cur = v; tab = v.t;
   try { sessionStorage.setItem("circle_view", JSON.stringify(v)); } catch (e) {}
@@ -297,7 +297,7 @@ function show(v, keep){
   if (v.t !== "chat") stopChatPoll();
   $("app").classList.toggle("chatmode", v.t === "chat");
   $("app").dataset.view = v.t;
-  const hl = v.t === "edit" ? "me" : v.t === "compose" ? "home" : v.t === "reelnew" ? "reels" : v.t;
+  const hl = v.t === "edit" || v.t === "pfmenu" || v.t === "album" ? "me" : v.t === "compose" ? "home" : v.t === "reelnew" ? "reels" : v.t;
   TABS.forEach(x => $("t-" + x).classList.toggle("on", x === hl));
   { const hs = $("hb-share"); if (hs){ if (!hs.firstChild) hs.innerHTML = ic("share"); hs.classList.toggle("hidden", !(v.t === "me" || v.t === "profile")); } }
   $("title").textContent = TITLES[v.t] || "Circle";
@@ -306,6 +306,8 @@ function show(v, keep){
   refreshBell();
   if (v.t === "profile"){ viewId = v.id; renderProfile(v.id); }
   else if (v.t === "me") renderProfile(me.id);
+  else if (v.t === "pfmenu") renderPfMenu(v.id);
+  else if (v.t === "album") renderAlbum(v.id, v.k);
   else if (v.t === "edit") renderEdit();
   else if (v.t === "saved") renderSaved();
   else if (v.t === "post") renderPost(v.id);
@@ -485,28 +487,48 @@ async function loadPfReels(id){
     if ((tab === "me" || tab === "profile") && $("feed") && feed) drawFeed();
   } catch (e) {}
 }
-/* the three boxes under Photos / Videos / Posts */
+/* the three small boxes: Photos, Videos, Posts (each shows only its own kind) */
+const PV_N = 8;
 function drawPv(){
-  const box = $("pv"); if (!box) return;
   const posts = feed || [];
-  let items;
-  if (pfTab === "photos") items = posts.filter(p => p.image_url).slice(0, 3).map(p => `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPhoto(this.src)">`);
-  else if (pfTab === "videos") items = pfReels.slice(0, 3).map(r => `<div class="pvt" onclick="openReelFull(${r.id})"><video src="${esc(r.video_url)}#t=0.1"${r.thumb_url ? ` poster="${esc(r.thumb_url)}"` : ""} muted playsinline preload="metadata"></video><span class="pvp">▶</span></div>`);
-  else items = posts.slice(0, 3).map(p => p.image_url ? `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPost(${p.id})">` : `<div class="ptxt" onclick="openPost(${p.id})"><span>${esc(p.body)}</span></div>`);
-  box.innerHTML = items.length ? `<div class="pgrid">${items.join("")}</div>` : `<div class="empty">${pfTab === "photos" ? "No photos yet." : pfTab === "videos" ? "No videos yet." : "No posts yet."}</div>`;
+  const set = (k, items, empty) => { const b = $("pv-" + k); if (b) b.innerHTML = items.length ? `<div class="pgrid sm">${items.join("")}</div>` : `<div class="empty">${empty}</div>`; };
+  set("photos", posts.filter(p => p.image_url).slice(0, PV_N).map(p => `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy">`), "No photos yet.");
+  set("videos", pfReels.slice(0, PV_N).map(r => `<div class="pvt"><video src="${esc(r.video_url)}#t=0.1"${r.thumb_url ? ` poster="${esc(r.thumb_url)}"` : ""} muted playsinline preload="metadata"></video><span class="pvp">▶</span></div>`), "No videos yet.");
+  set("posts", posts.filter(p => p.body && p.body.trim()).slice(0, PV_N).map(p => `<div class="ptxt"><span>${esc(p.body)}</span></div>`), "No posts yet.");
 }
-/* the ☰ menu under the cover photo */
-function closePfMenu(){ const o = $("pf-menu"); if (o) o.remove(); }
-function openPfMenu(id){
-  closePfMenu();
-  const mine = id === me.id, row = (fn, label, extra) => `<button class="lp-i"${extra || ""} onclick="closePfMenu();${fn}"><span>${label}</span></button>`;
-  const items = mine
-    ? row("openEdit()", "Edit profile") + row("openLang()", "Language") + row("openSaved()", "Saved posts (" + saved.size + ")") + row("logout()", "Log out") + row("deleteAccount()", "Delete account", ' style="color:#c0392b"')
-    : row(`reportIt('user','${id}','${id}')`, "🚩 Report") + row(`${blockSet.has(id) ? "unblockUser" : "blockUser"}('${id}')`, "🚫 " + (blockSet.has(id) ? "Unblock" : "Block"));
-  const o = document.createElement("div");
-  o.id = "pf-menu"; o.onclick = e => { if (e.target === o) closePfMenu(); };
-  o.innerHTML = `<div class="lp-card"><div class="lp-h"><b>☰ Menu</b><button class="lp-x" aria-label="Close" onclick="closePfMenu()">✕</button></div>${items}</div>`;
-  document.body.appendChild(o);
+function openAlbum(k, id){ navTo({ t: "album", id, k }); }
+/* a full album of everything one person posted: all photos, all videos, or all posts */
+async function renderAlbum(id, k){
+  const title = k === "photos" ? "Photos" : k === "videos" ? "Videos" : "Posts";
+  $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card"><div class="pbt">${title}</div><div id="alb"><div class="empty">Loading…</div></div></div>`;
+  let items = [];
+  if (k === "videos"){
+    const { data } = await fetchReels(200, id); pfReels = data || [];
+    items = pfReels.map(r => `<div class="pvt" onclick="openReelFull(${r.id})"><video src="${esc(r.video_url)}#t=0.1"${r.thumb_url ? ` poster="${esc(r.thumb_url)}"` : ""} muted playsinline preload="metadata"></video><span class="pvp">▶</span></div>`);
+  } else {
+    const { data } = await sb.from("posts").select("id,body,image_url,created_at").eq("user_id", id).order("created_at", { ascending: false }).limit(300);
+    const list = data || [];
+    items = k === "photos"
+      ? list.filter(p => p.image_url).map(p => `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPhoto(this.src)">`)
+      : list.filter(p => p.body && p.body.trim()).map(p => `<div class="ptxt" onclick="openPost(${p.id})"><span>${esc(p.body)}</span></div>`);
+  }
+  if (!(cur && cur.t === "album") || !$("alb")) return;
+  $("alb").innerHTML = items.length ? `<div class="pgrid">${items.join("")}</div>` : `<div class="empty">${k === "photos" ? "No photos yet." : k === "videos" ? "No videos yet." : "No posts yet."}</div>`;
+}
+/* the ☰ menu: a full page in the app's own style */
+function openPfMenu(id){ navTo({ t: "pfmenu", id }); }
+function menuRow(fn, e, bg, t, sub, red){ return `<div class="card sg setrow" onclick="${fn}">${setHead(e, bg, t, sub)}<span class="chev"${red ? ' style="color:#c0392b"' : ""}>›</span></div>`; }
+function renderPfMenu(id){
+  const mine = id === me.id;
+  const body = mine
+    ? menuRow("openEdit()", "✏️", "linear-gradient(135deg,#60a5fa,#1d4ed8)", "Edit profile", "Name, bio and details")
+      + menuRow("openLang()", "🌐", "linear-gradient(135deg,#06b6d4,#0e7490)", "Language", "")
+      + menuRow("openSaved()", "🔖", "linear-gradient(135deg,#fb923c,#f59e0b)", "Saved posts (" + saved.size + ")", "")
+      + menuRow("logout()", "🚪", "linear-gradient(135deg,#a855f7,#7c3aed)", "Log out", "")
+      + menuRow("deleteAccount()", "🗑️", "linear-gradient(135deg,#ef4444,#b91c1c)", "Delete account", "", true)
+    : menuRow(`reportIt('user','${id}','${id}')`, "🚩", "linear-gradient(135deg,#ef4444,#b91c1c)", "Report", "")
+      + menuRow(`${blockSet.has(id) ? "unblockUser" : "blockUser"}('${id}')`, "🚫", "linear-gradient(135deg,#334155,#0f172a)", blockSet.has(id) ? "Unblock" : "Block", "");
+  $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button>` + body;
 }
 function shareFromHeader(){ if (!cur) return; if (cur.t === "me") shareProfile(); else shareProfile((nameCache[cur.id] || "Circle")); }
 function drawFeed(){
@@ -844,10 +866,10 @@ async function renderProfile(id){
   const topBtn = mine ? `<button class="cvcam" onclick="$('cv-file').click()">${ic("cam")}Cover</button>` : `<button class="cvb" onclick="goBack()" aria-label="Back">${ICON_BACK}</button>`;
   const avAct = mine ? `<button class="cam" onclick="$('av-file').click()" aria-label="Change photo">${ic("cam")}</button>` : "";
   const avImg = u.avatar_url ? avatar(u.name, "xl", u.avatar_url).replace("<img ", `<img onclick="openPhoto('${esc(u.avatar_url)}')" `) : avatar(u.name, "xl");
-  const tag = u.bio ? `<div class="pbio${u.bio.length <= 40 && !/\n/.test(u.bio) ? " ln" : ""}"><span>${esc(u.bio)}</span></div>` : mine ? `<div class="meta">Add a short bio</div>` : "";
+  const tag = u.bio ? `<div class="pbio${u.bio.length <= 40 && !/\n/.test(u.bio) ? " ln" : ""}"><span>${esc(u.bio)}</span></div>` : "";
   let h = `<div class="pcvr">${cover}${topBtn}</div><div class="card pinfo"><div class="pavw">${avImg}${avAct}</div><div class="nm">${esc(u.name)}${verified}</div>${tag}`;
   if (mine) h += `<input id="av-file" type="file" accept="image/*" class="hidden" onchange="setAvatar(this)"><input id="cv-file" type="file" accept="image/*" class="hidden" onchange="setCover(this)"><div id="av-msg" class="meta"></div>`;
-  h += `<button class="pfmb" onclick="openPfMenu('${id}')" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="stats" style="width:100%"><div>${ic("doc")}<b>${u._posts}</b><span>Posts</span></div><div>${ic("thumb", "fill")}<b id="st-likes">–</b><span>Likes</span></div></div>${mine ? "" : `<div class="pbtns">`}`;
+  h += `<button class="pfmb" onclick="openPfMenu('${id}')" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="pflk" aria-label="Likes">${ic("thumb", "fill")}<b id="st-likes">–</b></div>${mine ? "" : `<div class="pbtns">`}`;
   if (!mine){
     if (!fr) h += `<button class="btn" onclick="addFriend('${id}')">${ic("plus")}Add friend</button>`;
     else if (fr.status === "accepted") h += `<button class="btn" onclick="openChat('${id}')">${ic("chat")}Message</button><button class="btn alt" onclick="unfriend(${fr.id},'${id}')">${ic("userx")}Unfriend</button>`;
@@ -864,16 +886,11 @@ async function renderProfile(id){
   if (fppl.length){
     h += `<div class="card fcard"><div class="ctitle${mine ? " lnk" : ""}"${mine ? ` onclick="go('friends')"` : ""}>See all friends <small>${fcount}</small></div><div class="fgrid sm">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div></div>`;
   }
-  h += `<div class="card pvc"><div class="seg"><button id="sg-photos" class="on" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button><button id="sg-posts" onclick="setPfTab('posts')">${ic("grid")}Posts</button></div><div id="pv"><div class="empty">Loading…</div></div></div><div id="feed"><div class="empty">Loading…</div></div>`;
+  h += ["photos", "videos", "posts"].map(k => `<div class="card pbox" onclick="openAlbum('${k}','${id}')"><div class="pbt">${k === "photos" ? "Photos" : k === "videos" ? "Videos" : "Posts"}</div><div id="pv-${k}"><div class="empty">Loading…</div></div></div>`).join("") + `<div id="feed"><div class="empty">Loading…</div></div>`;
   $("main").innerHTML = h;
   if (mine) updateHeader();
   loadFeed(id);
   loadPfReels(id);
-}
-function setPfTab(t){
-  pfTab = t;
-  ["photos", "videos", "posts"].forEach(x => { const b = $("sg-" + x); if (b) b.classList.toggle("on", x === t); });
-  drawPv();
 }
 async function handleInvite(){
   let inv = null; try { inv = localStorage.getItem("circle_inv"); } catch (e) {}
