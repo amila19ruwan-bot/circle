@@ -124,6 +124,7 @@ async function submitAuth(){
   if (signup){
     const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name } } });
     if (error) return say(error.message);
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) return say("This email already has an account. Log in, or tap Forgot password.");
     if (!data.session) return showOtp(email, "We sent a code to " + email + ". Enter it to finish creating your account.");
     boot(data.user);
   } else {
