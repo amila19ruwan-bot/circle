@@ -815,7 +815,7 @@ async function renderProfile(id){
     h += `<div class="card"><div class="ctitle">Friends <small>${fcount} total</small></div><div class="fgrid">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div><div class="btns"><button class="btn soft" style="width:100%" onclick="go('friends')">See all friends</button></div></div>`;
   }
   h += `<div class="seg"><button id="sg-posts" class="on" onclick="setPfTab('posts')">${ic("grid")}Posts</button><button id="sg-photos" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button></div><div id="feed"><div class="empty">Loading…</div></div>`;
-  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button><button class="btn alt" style="width:100%;margin-top:8px;color:#c0392b" onclick="deleteAccount()">Delete account</button></div>`;
+  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openLang()">🌐 Language · <span data-lname>${window.circleLangName ? circleLangName() : "English"}</span></button><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button><button class="btn alt" style="width:100%;margin-top:8px;color:#c0392b" onclick="deleteAccount()">Delete account</button></div>`;
   $("main").innerHTML = h;
   if (mine) updateHeader();
   loadFeed(id);
@@ -1112,8 +1112,8 @@ function msgState(m){ return m.pending ? "sending" : (m.read_at && !m.hide_seen)
 const TICK1 = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>`;
 const TICK2 = `<svg class="tk tk2" viewBox="0 0 22 16" aria-hidden="true"><path d="M2 8.5l3.2 3.2L12 5"/><path d="M9 11.5l.7.7L18 5"/></svg>`;
 const TICKW = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>`;
-const TICKD = `<svg class="tk tkd" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/></svg>`;
-/* red: one tick = sent, two ticks = delivered, a round dot = seen */
+const TICKD = `<svg class="tk tkm" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="none" stroke="#E11D2E" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="80 20.5" transform="rotate(120 20 20)"/><circle cx="20" cy="20" r="6" fill="#2457D6" stroke="none"/></svg>`; /* seen = the Circle logo mark (ring + dot) */
+/* red: one tick = sent, two ticks = delivered, the Circle logo mark = seen */
 function tickHtml(s){ return s === "sending" ? TICKW : s === "sent" ? TICK1 : s === "delivered" ? TICK2 : TICKD; }
 
 /* avatar with a green dot that shows only while that person is online */
