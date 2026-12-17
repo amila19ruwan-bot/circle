@@ -3010,10 +3010,15 @@ jobs:
                   @Override
                   public void handleOnBackPressed() {
                     /* ask the page first: it can go up one level inside the app instead of closing it */
-                    webView.evaluateJavascript("(function(){try{return !!(window.__appBack && window.__appBack());}catch(e){return false;}})()", new android.webkit.ValueCallback<String>() {
+                    webView.evaluateJavascript("(function(){try{var r=window.__appBack&&window.__appBack();return r===\"exit\"?\"exit\":!!r;}catch(e){return false;}})()", new android.webkit.ValueCallback<String>() {
                       @Override
                       public void onReceiveValue(String v) {
                         if ("true".equals(v)) return;
+                        if ("\"exit\"".equals(v)) {
+                          setEnabled(false);
+                          getOnBackPressedDispatcher().onBackPressed();
+                          return;
+                        }
                         if (webView.canGoBack()) {
                           webView.goBack();
                         } else {
@@ -3037,6 +3042,8 @@ jobs:
               parent.addView(swipe, index, lp);
               /* true = the content can still scroll up, so do NOT start a refresh */
               swipe.setOnChildScrollUpCallback((p, c) -> !atTop || webView.getScrollY() > 0);
+              /* a longer pull before it refreshes, like other apps */
+              swipe.setDistanceToTriggerSync((int) (170 * getResources().getDisplayMetrics().density));
               swipe.setOnRefreshListener(() -> {
                 /* refresh the page you are on; reload the whole app only if the page cannot do it */
                 webView.evaluateJavascript("(function(){try{return !!(window.__softRefresh&&window.__softRefresh())}catch(e){return false}})()", v -> {
