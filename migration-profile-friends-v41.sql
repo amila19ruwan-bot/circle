@@ -1,0 +1,2 @@
+-- friends strip on any profile (applied to the live project as profile_friends_v41)
+-- see Supabase migration: function public.profile_friends(p_user uuid) returns up to 6 friends + total, hidden when blocked
