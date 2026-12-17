@@ -835,10 +835,8 @@ async function renderProfile(id){
   }
   /* friends of whoever's profile this is (shown for everyone) */
   try {
-    const { data: fa } = await sb.from("friendships").select("requester,addressee").eq("status", "accepted").or(`requester.eq.${id},addressee.eq.${id}`);
-    const ids = [...new Set((fa || []).map(f => f.requester === id ? f.addressee : f.requester))];
-    fcount = ids.length;
-    if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids.slice(0, 6)); fppl = pp || []; }
+    const { data: pf } = await sb.rpc("profile_friends", { p_user: id });
+    fppl = pf || []; fcount = fppl.length ? Number(fppl[0].total) : 0;
   } catch (e) {}
   if (!(cur && (cur.t === "me" || (cur.t === "profile" && cur.id === id)))) return;
   const verified = VERIFIED.includes(String(u.name || "").toLowerCase()) ? ICON_VERIFIED : "";
