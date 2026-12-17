@@ -39,11 +39,13 @@ async function playReelVideo(v){
 }
 
 /* ---------- data ---------- */
-async function fetchReels(limit){
+async function fetchReels(limit, uid){
   for (let k = 0; k < 3; k++){
-    const res = await sb.from("reels")
+    let q = sb.from("reels")
       .select("id,user_id,video_url," + (reelNoThumb ? "" : "thumb_url,") + "caption,created_at,profiles!user_id(name,avatar_url),reel_likes(user_id" + (reelNoRx ? "" : ",reaction") + "),reel_comments(id)")
       .order("created_at", { ascending: false }).limit(limit);
+    if (uid) q = q.eq("user_id", uid);
+    const res = await q;
     if (res.error && !reelNoThumb && /thumb_url/i.test(res.error.message)){ reelNoThumb = true; continue; }
     if (res.error && !reelNoRx && /reaction/i.test(res.error.message)){ reelNoRx = true; continue; }
     return res;
@@ -51,7 +53,7 @@ async function fetchReels(limit){
   return { data: null, error: { message: "load failed" } };
 }
 function findReel(id){
-  const lists = (cur && cur.t === "reels") ? [reelList, homeReels] : [homeReels, reelList];
+  const lists = (cur && cur.t === "reels") ? [reelList, homeReels, pfReels] : [pfReels, homeReels, reelList];
   for (const l of lists){ const r = l.find(x => x.id === id); if (r) return r; }
   return null;
 }

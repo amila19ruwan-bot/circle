@@ -299,6 +299,7 @@ function show(v, keep){
   $("app").dataset.view = v.t;
   const hl = v.t === "edit" ? "me" : v.t === "compose" ? "home" : v.t === "reelnew" ? "reels" : v.t;
   TABS.forEach(x => $("t-" + x).classList.toggle("on", x === hl));
+  { const hs = $("hb-share"); if (hs){ if (!hs.firstChild) hs.innerHTML = ic("share"); hs.classList.toggle("hidden", !(v.t === "me" || v.t === "profile")); } }
   $("title").textContent = TITLES[v.t] || "Circle";
   $("title").classList.toggle("long", ($("title").textContent || "").length > 8);
   if (!keep) $("main").scrollTop = 0;
@@ -474,15 +475,48 @@ async function loadFeed(userId, ids){
   }
   if (userId && $("st-likes")) $("st-likes").textContent = feed.reduce((a, p) => a + p.likes.length, 0);
 }
-let pfTab = "posts";
+let pfTab = "photos";
+let pfReels = [];
+async function loadPfReels(id){
+  try {
+    const { data, error } = await fetchReels(30, id);
+    if (error) return;
+    pfReels = data || [];
+    if ((tab === "me" || tab === "profile") && $("feed") && feed) drawFeed();
+  } catch (e) {}
+}
+/* the three boxes under Photos / Videos / Posts */
+function drawPv(){
+  const box = $("pv"); if (!box) return;
+  const posts = feed || [];
+  let items;
+  if (pfTab === "photos") items = posts.filter(p => p.image_url).slice(0, 3).map(p => `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPhoto(this.src)">`);
+  else if (pfTab === "videos") items = pfReels.slice(0, 3).map(r => `<div class="pvt" onclick="openReelFull(${r.id})"><video src="${esc(r.video_url)}#t=0.1"${r.thumb_url ? ` poster="${esc(r.thumb_url)}"` : ""} muted playsinline preload="metadata"></video><span class="pvp">▶</span></div>`);
+  else items = posts.slice(0, 3).map(p => p.image_url ? `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPost(${p.id})">` : `<div class="ptxt" onclick="openPost(${p.id})"><span>${esc(p.body)}</span></div>`);
+  box.innerHTML = items.length ? `<div class="pgrid">${items.join("")}</div>` : `<div class="empty">${pfTab === "photos" ? "No photos yet." : pfTab === "videos" ? "No videos yet." : "No posts yet."}</div>`;
+}
+/* the ☰ menu under the cover photo */
+function closePfMenu(){ const o = $("pf-menu"); if (o) o.remove(); }
+function openPfMenu(id){
+  closePfMenu();
+  const mine = id === me.id, row = (fn, label, extra) => `<button class="lp-i"${extra || ""} onclick="closePfMenu();${fn}"><span>${label}</span></button>`;
+  const items = mine
+    ? row("openEdit()", "Edit profile") + row("openLang()", "Language") + row("openSaved()", "Saved posts (" + saved.size + ")") + row("logout()", "Log out") + row("deleteAccount()", "Delete account", ' style="color:#c0392b"')
+    : row(`reportIt('user','${id}','${id}')`, "🚩 Report") + row(`${blockSet.has(id) ? "unblockUser" : "blockUser"}('${id}')`, "🚫 " + (blockSet.has(id) ? "Unblock" : "Block"));
+  const o = document.createElement("div");
+  o.id = "pf-menu"; o.onclick = e => { if (e.target === o) closePfMenu(); };
+  o.innerHTML = `<div class="lp-card"><div class="lp-h"><b>☰ Menu</b><button class="lp-x" aria-label="Close" onclick="closePfMenu()">✕</button></div>${items}</div>`;
+  document.body.appendChild(o);
+}
+function shareFromHeader(){ if (!cur) return; if (cur.t === "me") shareProfile(); else shareProfile((nameCache[cur.id] || "Circle")); }
 function drawFeed(){
   if (tab === "me" || tab === "profile"){
-    if (pfTab === "videos"){ $("feed").innerHTML = `<div class="empty">Videos are coming soon.</div>`; return; }
-    const list = pfTab === "photos" ? feed.filter(p => p.image_url) : feed;
-    if (!list.length){ $("feed").innerHTML = `<div class="empty">${pfTab === "photos" ? "No photos yet." : "No posts yet."}</div>`; return; }
-    $("feed").innerHTML = `<div class="pgrid">${list.map(p => p.image_url
-      ? `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="${pfTab === "photos" ? "openPhoto(this.src)" : `openPost(${p.id})`}">`
-      : `<div class="ptxt" onclick="openPost(${p.id})"><span>${esc(p.body)}</span></div>`).join("")}</div>`;
+    drawPv();
+    const all = (feed || []).map(p => ({ t: new Date(p.created_at).getTime(), h: () => postHtml(p) }))
+      .concat(pfReels.map(r => ({ t: new Date(r.created_at).getTime(), h: () => typeof homeReelHtml === "function" ? homeReelHtml(r) : "" })));
+    all.sort((x, y) => y.t - x.t);
+    $("feed").innerHTML = all.length ? all.map(x => x.h()).join("") : `<div class="empty">No posts here yet.</div>`;
+    setTimeout(() => { if (typeof initHomeVideos === "function") initHomeVideos(); }, 0);
     return;
   }
   const mixed = tab === "home" && typeof feedHtml === "function" ? feedHtml(feed) : null;
@@ -768,7 +802,7 @@ const IC = {
 };
 const ic = (n, c) => `<svg class="ic ${c || ""}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
 function siteUrl(w){ return /^https?:\/\//i.test(w) ? w : "https://" + w; }
-function joinedOn(u){ return u.created_at ? new Date(u.created_at).toLocaleDateString("en", { month: "long", year: "numeric" }) : ""; }
+function joinedOn(u){ if (!u.created_at) return ""; const d = new Date(u.created_at); return d.getFullYear() + "/" + String(d.getMonth() + 1).padStart(2, "0"); }
 function introRows(u){
   const r = [];
   if (u.location) r.push(["pin", "Lives in <b>" + esc(u.location) + "</b>"]);
@@ -780,7 +814,7 @@ function introRows(u){
 }
 async function renderProfile(id){
   const mine = id === me.id;
-  pfTab = "posts";
+  pfTab = "photos"; pfReels = [];
   $("main").innerHTML = `<div class="empty">Loading…</div>`;
   let u = me, fr = null, fcount = 0, fppl = [];
   const pc = sb.from("posts").select("id", { count: "exact", head: true }).eq("user_id", id);
@@ -795,14 +829,18 @@ async function renderProfile(id){
     if (!pr) { $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="empty">${error ? esc(error.message) : "Profile not found."}</div>`; return; }
     u = pr; fr = f; u._posts = pcount || 0; nameCache[id] = pr.name;
   } else {
-    const [{ count: pcount }, { data: fa }] = await Promise.all([pc, sb.from("friendships").select("requester,addressee").eq("status", "accepted")
-      .or(`requester.eq.${me.id},addressee.eq.${me.id}`)]);
-    const ids = [...new Set((fa || []).map(f => f.requester === me.id ? f.addressee : f.requester))];
-    fcount = ids.length;
-    if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids.slice(0, 6)); fppl = pp || []; }
+    const { count: pcount } = await pc;
     if (!(cur && cur.t === "me")) return;
     u = Object.assign({}, me, { _posts: pcount || 0 });
   }
+  /* friends of whoever's profile this is (shown for everyone) */
+  try {
+    const { data: fa } = await sb.from("friendships").select("requester,addressee").eq("status", "accepted").or(`requester.eq.${id},addressee.eq.${id}`);
+    const ids = [...new Set((fa || []).map(f => f.requester === id ? f.addressee : f.requester))];
+    fcount = ids.length;
+    if (ids.length){ const { data: pp } = await sb.from("profiles").select("id,name,avatar_url").in("id", ids.slice(0, 6)); fppl = pp || []; }
+  } catch (e) {}
+  if (!(cur && (cur.t === "me" || (cur.t === "profile" && cur.id === id)))) return;
   const verified = VERIFIED.includes(String(u.name || "").toLowerCase()) ? ICON_VERIFIED : "";
   const cover = u.cover_url ? `<img src="${esc(u.cover_url)}" alt="Cover photo" onclick="openPhoto(this.src)">` : COVER_WAVES;
   const topBtn = mine ? `<button class="cvcam" onclick="$('cv-file').click()">${ic("cam")}Cover</button>` : `<button class="cvb" onclick="goBack()" aria-label="Back">${ICON_BACK}</button>`;
@@ -811,39 +849,33 @@ async function renderProfile(id){
   const tag = u.bio ? `<div class="pbio${u.bio.length <= 40 && !/\n/.test(u.bio) ? " ln" : ""}"><span>${esc(u.bio)}</span></div>` : mine ? `<div class="meta">Add a short bio</div>` : "";
   let h = `<div class="pcvr">${cover}${topBtn}</div><div class="card pinfo"><div class="pavw">${avImg}${avAct}</div><div class="nm">${esc(u.name)}${verified}</div>${tag}`;
   if (mine) h += `<input id="av-file" type="file" accept="image/*" class="hidden" onchange="setAvatar(this)"><input id="cv-file" type="file" accept="image/*" class="hidden" onchange="setCover(this)"><div id="av-msg" class="meta"></div>`;
-  h += `<div class="stats" style="width:100%"><div>${ic("doc")}<b>${u._posts}</b><span>Posts</span></div>${mine ? `<div>${ic("people", "fill")}<b>${fcount}</b><span>Friends</span></div>` : ""}<div>${ic("thumb", "fill")}<b id="st-likes">–</b><span>Likes</span></div></div><div class="pbtns">`;
-  if (mine){
-    h += `<button class="btn" onclick="openEdit()">${ic("pen")}Edit profile</button><button class="btn alt" onclick="shareProfile()">${ic("share")}Share profile</button>`;
-  } else {
+  h += `<button class="pfmb" onclick="openPfMenu('${id}')" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="stats" style="width:100%"><div>${ic("doc")}<b>${u._posts}</b><span>Posts</span></div><div>${ic("thumb", "fill")}<b id="st-likes">–</b><span>Likes</span></div></div>${mine ? "" : `<div class="pbtns">`}`;
+  if (!mine){
     if (!fr) h += `<button class="btn" onclick="addFriend('${id}')">${ic("plus")}Add friend</button>`;
     else if (fr.status === "accepted") h += `<button class="btn" onclick="openChat('${id}')">${ic("chat")}Message</button><button class="btn alt" onclick="unfriend(${fr.id},'${id}')">${ic("userx")}Unfriend</button>`;
     else if (fr.status === "pending" && fr.requester === me.id) h += `<div class="meta">Request sent · waiting for a reply</div>`;
     else if (fr.status === "pending") h += `<button class="btn" onclick="answer(${fr.id},'accepted')">Confirm</button><button class="btn alt" onclick="answer(${fr.id},'declined')">Delete</button>`;
-    const isFr = fr && fr.status === "accepted";
-    h += `<button class="btn alt" ${isFr ? 'style="flex:none;width:50px;padding:0" aria-label="Share"' : ""} onclick="shareProfile('${esc(u.name).replace(/'/g, "")}')">${ic("share")}${isFr ? "" : "Share"}</button><button class="btn alt" style="flex:none;width:50px;padding:0" aria-label="Report" onclick="reportIt('user','${id}','${id}')">🚩</button>`;
   }
-  h += `</div>`;
-  if (!mine) h += `<div class="btns"><button class="btn soft" style="width:100%" onclick="${blockSet.has(id) ? "unblockUser" : "blockUser"}('${id}')">🚫 ${blockSet.has(id) ? "Unblock" : "Block"}</button></div>`;
+  if (!mine) h += `</div>`;
   h += `</div>`;
   const rows = introRows(u);
   if (rows.length || mine){
     h += `<div class="card intro"><svg class="swoosh" viewBox="0 0 120 74" aria-hidden="true"><path d="M30 0C80 4 112 30 120 74V0z" fill="rgba(90,140,255,.22)"/><path d="M62 0C98 6 116 26 120 52V0z" fill="#2F6BFF"/></svg><div class="ihead"><i>${ic("user")}</i>Intro</div>${rows.map(r => `<div class="irow"><span class="ico">${ic(r[0])}</span><span>${r[1]}</span></div>`).join("")}`;
-    if (mine && rows.length < 5) h += `<div class="btns"><button class="btn soft" style="width:100%" onclick="openEdit()">${ic("plus")}Add more details</button></div>`;
     h += `</div>`;
   }
-  if (mine && fppl.length){
-    h += `<div class="card"><div class="ctitle">Friends <small>${fcount} total</small></div><div class="fgrid">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div><div class="btns"><button class="btn soft" style="width:100%" onclick="go('friends')">See all friends</button></div></div>`;
+  if (fppl.length){
+    h += `<div class="card fcard"><div class="ctitle${mine ? " lnk" : ""}"${mine ? ` onclick="go('friends')"` : ""}>See all friends <small>${fcount}</small></div><div class="fgrid sm">${fppl.map(p => `<div class="f">${avatar(p.name, false, p.avatar_url, p.id)}<div class="nmx">${esc(p.name)}</div></div>`).join("")}</div></div>`;
   }
-  h += `<div class="seg"><button id="sg-posts" class="on" onclick="setPfTab('posts')">${ic("grid")}Posts</button><button id="sg-photos" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button></div><div id="feed"><div class="empty">Loading…</div></div>`;
-  if (mine) h += `<div class="card"><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openLang()">🌐 Language · <span data-lname>${window.circleLangName ? circleLangName() : "English"}</span></button><button class="btn alt" style="width:100%;margin-bottom:8px" onclick="openSaved()">🔖 Saved posts (${saved.size})</button><button class="btn alt" style="width:100%" onclick="logout()">Log out</button><button class="btn alt" style="width:100%;margin-top:8px;color:#c0392b" onclick="deleteAccount()">Delete account</button></div>`;
+  h += `<div class="card pvc"><div class="seg"><button id="sg-photos" class="on" onclick="setPfTab('photos')">${ic("img")}Photos</button><button id="sg-videos" onclick="setPfTab('videos')">${ic("vid")}Videos</button><button id="sg-posts" onclick="setPfTab('posts')">${ic("grid")}Posts</button></div><div id="pv"><div class="empty">Loading…</div></div></div><div id="feed"><div class="empty">Loading…</div></div>`;
   $("main").innerHTML = h;
   if (mine) updateHeader();
   loadFeed(id);
+  loadPfReels(id);
 }
 function setPfTab(t){
   pfTab = t;
-  ["posts", "photos", "videos"].forEach(x => { const b = $("sg-" + x); if (b) b.classList.toggle("on", x === t); });
-  if ($("feed") && feed) drawFeed();
+  ["photos", "videos", "posts"].forEach(x => { const b = $("sg-" + x); if (b) b.classList.toggle("on", x === t); });
+  drawPv();
 }
 async function handleInvite(){
   let inv = null; try { inv = localStorage.getItem("circle_inv"); } catch (e) {}
