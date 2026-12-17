@@ -852,3 +852,9 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .crow .last .tkl.s-sent,.crow .last .tkl.s-delivered,.crow .last .tkl.s-seen{color:#E11D2E}
 .seen.s-sent,.seen.s-delivered,.seen.s-seen{color:#E11D2E;font-weight:700}
 .crow .last .clast{font-weight:600}
+
+/* seen mark = Circle logo (ring + dot), red */
+.tk.tkm{width:15px;height:15px;fill:none;stroke:none}
+.tkrow .tk.tkm{width:17px;height:17px;stroke:none;fill:none}
+.tkl .tk.tkm{width:14px;height:14px}
+.tkrow.s-seen,.tkl.s-seen,.crow .last .tkl.s-seen,.seen.s-seen{color:#E11D2E}

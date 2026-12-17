@@ -1112,8 +1112,8 @@ function msgState(m){ return m.pending ? "sending" : (m.read_at && !m.hide_seen)
 const TICK1 = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>`;
 const TICK2 = `<svg class="tk tk2" viewBox="0 0 22 16" aria-hidden="true"><path d="M2 8.5l3.2 3.2L12 5"/><path d="M9 11.5l.7.7L18 5"/></svg>`;
 const TICKW = `<svg class="tk" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>`;
-const TICKD = `<svg class="tk tkd" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/></svg>`;
-/* red: one tick = sent, two ticks = delivered, a round dot = seen */
+const TICKD = `<svg class="tk tkm" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#E11D2E" stroke-width="2"/><circle cx="8" cy="8" r="2.5" fill="#2457D6" stroke="none"/></svg>`; /* seen = the Circle logo mark (ring + dot) */
+/* red: one tick = sent, two ticks = delivered, the Circle logo mark = seen */
 function tickHtml(s){ return s === "sending" ? TICKW : s === "sent" ? TICK1 : s === "delivered" ? TICK2 : TICKD; }
 
 /* avatar with a green dot that shows only while that person is online */
