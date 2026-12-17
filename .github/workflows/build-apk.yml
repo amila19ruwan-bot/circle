@@ -643,7 +643,11 @@ jobs:
                 egl = EglBase.create();
                 PeerConnectionFactory.initialize(
                   PeerConnectionFactory.InitializationOptions.builder(ctx.getApplicationContext()).createInitializationOptions());
+                /* WebRTC's own echo cancel and noise suppression work the same on every phone; the phones' built-in ones are often poor */
+                org.webrtc.audio.AudioDeviceModule adm = org.webrtc.audio.JavaAudioDeviceModule.builder(ctx.getApplicationContext())
+                  .setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false).createAudioDeviceModule();
                 pcf = PeerConnectionFactory.builder()
+                  .setAudioDeviceModule(adm)
                   .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
                   .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                   .createPeerConnectionFactory();
@@ -746,13 +750,17 @@ jobs:
                   }
                   if ("audio".equals(tr.kind())) {
                     NativeCall.diagRoute("audio-in");
-                    /* other phones (not Samsung) have a quiet earpiece: boost the other side's voice there only */
-                    if (!android.os.Build.MANUFACTURER.toLowerCase().contains("samsung")) { try { tr.getClass().getMethod("setVolume", double.class).invoke(tr, 3.0); } catch (Throwable e) { } }
+                    /* no volume boost: x3 made the voice too loud and distorted */
                   }
                 }
               });
               /* local mic */
-              aSrc = pcf.createAudioSource(new MediaConstraints());
+              MediaConstraints ac = new MediaConstraints();
+              ac.mandatory.add(new MediaConstraints.KeyValuePair("googEchoCancellation", "true"));
+              ac.mandatory.add(new MediaConstraints.KeyValuePair("googNoiseSuppression", "true"));
+              ac.mandatory.add(new MediaConstraints.KeyValuePair("googAutoGainControl", "true"));
+              ac.mandatory.add(new MediaConstraints.KeyValuePair("googHighpassFilter", "true"));
+              aSrc = pcf.createAudioSource(ac);
               aTrack = pcf.createAudioTrack("circle-audio", aSrc);
               pc.addTrack(aTrack, Collections.singletonList("circle"));
               /* local camera: a video call starts it now; an audio call gets a video track that is off until the camera button is tapped */
@@ -798,7 +806,8 @@ jobs:
               pc.setRemoteDescription(new SdpObserverAdapter() {
                 public void onSetSuccess() {
                   pc.createAnswer(new SdpObserverAdapter() {
-                    public void onCreateSuccess(final SessionDescription ans) {
+                    public void onCreateSuccess(final SessionDescription ans0) {
+                      final SessionDescription ans = hd(ans0);
                       pc.setLocalDescription(new SdpObserverAdapter() {
                         public void onSetSuccess() {
                           try {
@@ -931,7 +940,8 @@ jobs:
               try { startCamera(ctx); } catch (Exception e) { Log.w(TAG, "cam mid " + e); NativeCallActivity.status("Camera error: " + e.getClass().getSimpleName()); return; }
               if (vTrack == null) { NativeCallActivity.status("No camera found"); return; }
               pc.createOffer(new SdpObserverAdapter() {
-                public void onCreateSuccess(final SessionDescription o) {
+                public void onCreateSuccess(final SessionDescription o0) {
+                  final SessionDescription o = hd(o0);
                   pc.setLocalDescription(new SdpObserverAdapter() {
                     public void onSetSuccess() {
                       try { sendTo(new JSONObject().put("type", "offer").put("callId", callId)
@@ -1066,7 +1076,8 @@ jobs:
                 if (pc == null) { Log.w(TAG, "pc null"); if (callId != null && cid.equals(callId)) end(); return; }
                 outReady = true;
                 pc.createOffer(new SdpObserverAdapter() {
-                  public void onCreateSuccess(final SessionDescription o) {
+                  public void onCreateSuccess(final SessionDescription o0) {
+                    final SessionDescription o = hd(o0);
                     pc.setLocalDescription(new SdpObserverAdapter() {
                       public void onSetSuccess() { pendingOffer = o.description; }
                     }, o);
@@ -1128,6 +1139,13 @@ jobs:
             }
 
             /* minimal SdpObserver so each callback can override only what it needs */
+            /* HD voice: ask the other side to send Opus at 64 kbps with error correction (default is about 32 kbps) */
+            static SessionDescription hd(SessionDescription d) {
+              try {
+                String s = d.description.replaceAll("(a=fmtp:\\d+ [^\\r\\n]*useinbandfec=1)", "$1;maxaveragebitrate=64000;usedtx=0");
+                return new SessionDescription(d.type, s);
+              } catch (Throwable e) { return d; }
+            }
             static class SdpObserverAdapter implements SdpObserver {
               public void onCreateSuccess(SessionDescription d) { }
               public void onSetSuccess() { }

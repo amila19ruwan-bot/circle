@@ -222,7 +222,7 @@ function newCall(peer, u, kind, caller, id){
 }
 async function getMedia(kind, facing){
   return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     video: kind === "video" ? { facingMode: facing || "user", width: { ideal: 640 }, height: { ideal: 480 } } : false
   });
 }
