@@ -140,10 +140,10 @@ async function submitAuth(){
   }
 }
 /* ---------- email OTP ---------- */
-let otpEmail = "";
+let otpEmail = "", otpType = "signup";
 function otpSay(t, ok){ const m = $("otp-msg"); m.textContent = t; m.style.cssText = "min-height:20px;font-size:14px;margin:6px 0;color:" + (ok ? "#067647" : "#B42318"); }
-function showOtp(email, text){
-  otpEmail = email;
+function showOtp(email, text, type){
+  otpEmail = email; otpType = type || "signup";
   ["a-name","a-email","a-pass","a-remrow","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.add("hidden"));
   $("auth-title").classList.add("hidden"); $("auth-sub").classList.add("hidden");
   $("otp-box").classList.remove("hidden");
@@ -152,7 +152,7 @@ function showOtp(email, text){
   $("a-otp").focus();
 }
 function cancelOtp(){
-  otpEmail = "";
+  otpEmail = ""; otpType = "signup";
   $("otp-box").classList.add("hidden");
   ["a-email","a-pass","a-remrow","msg","a-go","a-switch","a-forgot"].forEach(id => $(id).classList.remove("hidden"));
   $("auth-title").classList.remove("hidden"); $("auth-sub").classList.remove("hidden");
@@ -162,8 +162,15 @@ async function verifyOtp(){
   const token = $("a-otp").value.replace(/\s+/g, "");
   if (!/^\d{6,8}$/.test(token)) return otpSay("Enter the code from your email.");
   otpSay("Checking…", true);
-  const { data, error } = await sb.auth.verifyOtp({ email: otpEmail, token, type: "signup" });
+  const { data, error } = await sb.auth.verifyOtp({ email: otpEmail, token, type: otpType });
   if (error) return otpSay(/expired|invalid/i.test(error.message) ? "That code is wrong or expired. Tap Resend code." : error.message);
+  if (otpType === "recovery"){
+    recovering = true;
+    cancelOtp();
+    $("auth").classList.add("hidden"); $("app").classList.add("hidden"); $("reset").classList.remove("hidden");
+    $("r-pass").focus();
+    return;
+  }
   if (!data.session) return otpSay("Verified. Please log in.", true);
   cancelOtp();
   boot(data.user);
@@ -172,7 +179,7 @@ async function resendOtp(){
   if (!otpEmail) return;
   const b = $("otp-resend"); b.disabled = true;
   otpSay("Sending…", true);
-  const { error } = await sb.auth.resend({ type: "signup", email: otpEmail });
+  const { error } = otpType === "recovery" ? await sendResetCode(otpEmail) : await sb.auth.resend({ type: "signup", email: otpEmail });
   if (error){
     const rate = /rate|limit|too many|seconds|after \d+/i.test(error.message || "");
     setTimeout(() => { b.disabled = false; }, 30000);
@@ -185,9 +192,12 @@ async function forgotPass(){
   const email = $("a-email").value.trim();
   if (!email) return say("Type your email above first, then tap Forgot password.");
   say("Please wait…", true);
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" });
-  if (error) return say(error.message);
-  say("Done. Check your email for the reset link.", true);
+  const { error } = await sendResetCode(email);
+  if (error) return say(/rate|limit|too many|seconds/i.test(error.message || "") ? "Too many emails sent. Please wait a few minutes and try again." : error.message);
+  showOtp(email, "We sent a code to " + email + ". Enter it to set a new password.", "recovery");
+}
+function sendResetCode(email){
+  return sb.auth.resetPasswordForEmail(email, { redirectTo: (location.hostname === "localhost" ? "https://circle-indol-tau.vercel.app" : location.origin) + "/" });
 }
 async function saveNewPass(){
   const password = $("r-pass").value;
