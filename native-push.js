@@ -141,10 +141,15 @@
     const se = document.scrollingElement;
     return !(se && se.scrollTop > 0);
   }
+  /* a drag that STARTED scrolled down never counts as "at the top", even when the page reaches the top mid-drag:
+     otherwise pulling the feed back up and then pulling a bit more starts a refresh */
+  let startTop = true, touching = false;
   function report() {
-    try { if (window.CircleNative) window.CircleNative.setTop(atTop(target)); } catch (e) {}
+    try { if (window.CircleNative) window.CircleNative.setTop(touching ? (startTop && atTop(target)) : atTop(target)); } catch (e) {}
   }
-  document.addEventListener("touchstart", function (e) { target = e.target; report(); }, { passive: true, capture: true });
+  document.addEventListener("touchstart", function (e) { target = e.target; touching = true; startTop = atTop(target); report(); }, { passive: true, capture: true });
+  document.addEventListener("touchend", function () { touching = false; }, { passive: true, capture: true });
+  document.addEventListener("touchcancel", function () { touching = false; }, { passive: true, capture: true });
   document.addEventListener("scroll", report, { passive: true, capture: true });
 })();
 
