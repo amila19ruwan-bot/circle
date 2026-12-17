@@ -435,6 +435,9 @@ jobs:
                 if (p == null) return;
                 if (!"sig".equals(p.optString("event"))) return;
                 JSONObject inner = p.optJSONObject("payload");
+                /* our own message coming back to us (REST broadcasts reach every socket on the topic, ours too): ignore it,
+                   otherwise our "camera off" looks like the other side's and our own photo covers their video */
+                if (inner != null && userId != null && userId.equals(inner.optString("from", ""))) return;
                 /* log only the type: the payload holds SDP/ICE (IP addresses), which must not go to logcat */
                 Log.d(TAG, "sig type " + (inner == null ? "?" : inner.optString("type", "?")));
           if (inner != null && appCtx != null) {
