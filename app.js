@@ -173,7 +173,11 @@ async function resendOtp(){
   const b = $("otp-resend"); b.disabled = true;
   otpSay("Sending…", true);
   const { error } = await sb.auth.resend({ type: "signup", email: otpEmail });
-  if (error){ b.disabled = false; return otpSay(error.message); }
+  if (error){
+    const rate = /rate|limit|too many|seconds|after \d+/i.test(error.message || "");
+    setTimeout(() => { b.disabled = false; }, 30000);
+    return otpSay(rate ? "Too many emails sent. Please wait a few minutes and try again." : error.message);
+  }
   otpSay("New code sent. Check your inbox and spam.", true);
   setTimeout(() => { b.disabled = false; }, 30000);
 }
