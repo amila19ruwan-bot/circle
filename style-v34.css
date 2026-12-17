@@ -233,3 +233,17 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 #pf-menu .lp-h{display:flex;align-items:center;justify-content:space-between;font-size:18px;margin-bottom:10px}
 #pf-menu .lp-x{border:0;background:#eef2ff;border-radius:50%;width:32px;height:32px;font-size:15px;color:#1b2559}
 #pf-menu .lp-i{display:flex;align-items:center;width:100%;padding:14px 16px;margin-top:8px;border:1.5px solid #dbe4ff;border-radius:14px;background:#f6f8ff;font-size:17px;font-weight:600;color:#1b2559;text-align:start}
+
+/* profile v2 */
+.pcvr{height:auto!important;aspect-ratio:205/78}
+.pfmb{top:18px!important}
+.pflk{position:absolute;top:18px;right:14px;z-index:3;min-width:42px;height:42px;padding:0 12px;border-radius:21px;background:#EEF2FB;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:5px;box-shadow:0 2px 8px rgba(36,87,214,.15)}
+.pflk .ic{width:20px;height:20px}
+.pflk b{font-size:15px;font-weight:800;color:var(--ink)}
+.pbox{cursor:pointer}
+.pbt{font-size:18px;font-weight:800;color:#000;margin-bottom:8px;pointer-events:none}
+.pgrid.sm{grid-template-columns:repeat(4,1fr)!important;gap:4px!important}
+.pgrid.sm img,.pgrid.sm .ptxt,.pgrid.sm .pvt{border-radius:10px!important;box-shadow:none!important}
+.pgrid.sm .ptxt{font-size:10px;padding:5px}
+.pgrid.sm .pvp{font-size:16px}
+.pgrid.sm img{pointer-events:none}
