@@ -376,9 +376,11 @@ function backHold(){
   if (!cur || cur.t === "chat" || cur.t === "reels") return false;
   const a = document.activeElement;
   if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName)){ a.blur(); return true; }
-  const m = $("main");
-  if (m && m.scrollTop > 300){ try { m.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { m.scrollTop = 0; } return true; }
-  return false;
+  /* the page may scroll inside <main> or as a whole (window): go to the top of whichever one is scrolled down */
+  const sc = [$("main"), document.scrollingElement, document.documentElement, document.body, $("app")].filter(Boolean);
+  let down = false;
+  sc.forEach(el => { if (el.scrollTop > 200){ down = true; try { el.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { el.scrollTop = 0; } } });
+  return down;
 }
 window.addEventListener("popstate", e => {
   if (ovPending > 0){ ovPending--; e.stopImmediatePropagation(); if (!ovPending) ovFlush(); return; }
