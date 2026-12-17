@@ -3010,10 +3010,15 @@ jobs:
                   @Override
                   public void handleOnBackPressed() {
                     /* ask the page first: it can go up one level inside the app instead of closing it */
-                    webView.evaluateJavascript("(function(){try{return !!(window.__appBack && window.__appBack());}catch(e){return false;}})()", new android.webkit.ValueCallback<String>() {
+                    webView.evaluateJavascript("(function(){try{var r=window.__appBack&&window.__appBack();return r===\"exit\"?\"exit\":!!r;}catch(e){return false;}})()", new android.webkit.ValueCallback<String>() {
                       @Override
                       public void onReceiveValue(String v) {
                         if ("true".equals(v)) return;
+                        if ("\"exit\"".equals(v)) {
+                          setEnabled(false);
+                          getOnBackPressedDispatcher().onBackPressed();
+                          return;
+                        }
                         if (webView.canGoBack()) {
                           webView.goBack();
                         } else {

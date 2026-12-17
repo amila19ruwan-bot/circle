@@ -353,9 +353,16 @@ function rerender(){ if (cur) show(cur, true); }
    inside the app instead of letting Back close the app */
 window.__appBack = function(){
   try {
-    if (!me || !cur || cur.t === "home") return false;
+    if (!me || !cur) return false;
     if (ovStack.length || ovPending > 0) return false;            /* photo viewer / menus use the normal history */
     if (typeof call !== "undefined" && call) return false;        /* a running call has its own back steps */
+    if (cur.t === "home"){
+      /* Home: 1st Back = to the top of the feed, 2nd = "press back again", 3rd (within 2 s) = leave the app */
+      if (backHold()) return true;
+      if (Date.now() - (window.__exitArm || 0) < 2200) return "exit";
+      window.__exitArm = Date.now(); soon("Press back again to exit");
+      return true;
+    }
     if (backHold()) return true;                                  /* scrolled down: first Back goes to the top of the page */
     if (history.state && history.state.n > 0) return false;       /* there is a page below: normal Back */
     navTo({ t: cur.t === "chat" ? "inbox" : "home" }, true);
