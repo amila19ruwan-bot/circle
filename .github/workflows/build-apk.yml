@@ -987,7 +987,8 @@ jobs:
               /* after a video call the phone can keep the speaker route: for an earpiece call, go back to a normal mode first, then start the call mode again */
               if (!speaker) { am.setSpeakerphoneOn(false); am.setMode(AudioManager.MODE_NORMAL); }
               /* MODE_IN_CALL: on Samsung the speakerphone flag only takes effect in this mode */
-              am.setMode(AudioManager.MODE_IN_CALL);
+              /* other phones (Motorola...): MODE_IN_CALL makes the phone treat the call like a cellular call (narrow, crackly sound) while WebRTC records in VoIP mode: use the VoIP mode there */
+              am.setMode(android.os.Build.MANUFACTURER.toLowerCase().contains("samsung") ? AudioManager.MODE_IN_CALL : AudioManager.MODE_IN_COMMUNICATION);
               am.setSpeakerphoneOn(speaker);
               /* Android 12+: lock the call audio to the earpiece, and keep it there when the system moves it to the speaker */
               if (!speaker && android.os.Build.VERSION.SDK_INT >= 31) lockEarpiece(am);
