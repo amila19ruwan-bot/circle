@@ -148,6 +148,9 @@
       <button class="send" aria-label="Send">➤</button>${isHost ? `<button class="flip" aria-label="Switch camera">⟳</button><button class="mic" aria-label="Mute">🎙</button>` : `<button class="hrt" aria-label="Send a heart">❤</button>`}</div></div>`;
     document.body.appendChild(u);
     const q = s => u.querySelector(s);
+    /* no pull-to-refresh / page bounce while the live is open */
+    document.documentElement.style.overscrollBehavior = "none"; document.body.style.overscrollBehavior = "none";
+    u.addEventListener("touchmove", e => { if (!e.target.closest("input,.lv-cms")) e.preventDefault(); }, { passive: false });
     q(".lv-x").onclick = () => lvClose();
     if (feed){
       q(".tf").onclick = () => setTab(true); q(".ta").onclick = () => setTab(false);
@@ -395,6 +398,7 @@
     try { if (l.pc) l.pc.close(); } catch (e) {}
     try { if (l.stream) l.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
     const u = document.getElementById("lv-ui"); if (u) u.remove();
+    document.documentElement.style.overscrollBehavior = ""; document.body.style.overscrollBehavior = "";
     if (msg) alert(msg);
     else if (l.host && l.started) alert("Live ended · " + (l.peak || 0) + " watched at most · " + (l.hearts || 0) + " ❤");
     loadLives();

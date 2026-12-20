@@ -135,6 +135,8 @@
   /* Pull-to-refresh: report if the area under the finger is scrolled down */
   let target = null;
   function atTop(el) {
+    /* the live screen fills the whole screen: swiping down there means "the live before", never a refresh */
+    if (document.getElementById("lv-ui")) return false;
     for (; el && el !== document.documentElement; el = el.parentElement) {
       if (el.scrollTop > 0) return false;
     }
