@@ -5797,6 +5797,8 @@ jobs:
         run: |
           cd app/android/app
           cp "$GITHUB_WORKSPACE/android/LiveCall.java" src/main/java/com/circle/test/LiveCall.java
+          # the "Share live" link opens the Circle web app
+          sed -i "s#__SITE_URL__#$SITE_URL#g" src/main/java/com/circle/test/LiveCall.java
 
       - name: Set app icon from repo
         run: |
