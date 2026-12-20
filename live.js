@@ -18,6 +18,30 @@
   const GIFT = Object.fromEntries(GIFTS.map(g => [g[0], g]));
   const REACTS = ["👍", "😂", "😮", "😍", "👏", "🔥"];
   const PAGE = 10;
+  /* line icons (white), so the buttons look the same on every phone */
+  const sv = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const IC = {
+    cam: sv('<path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/>'),
+    mic: sv('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+    flip: sv('<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>'),
+    guests: sv('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6"/><circle cx="17" cy="9" r="2.5"/><path d="M18 14c2.5.4 4 2.2 4 5"/>'),
+    invite: sv('<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c0-3.5 3-6 6.5-6 1.5 0 2.9.5 4 1.3"/><path d="M19 14v6M16 17h6"/>'),
+    hand: sv('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 8-7 8-3 0-4.5-1.5-6-4l-2-3.5a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
+    beauty: sv('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    gear: sv('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+    gift: sv('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12"/><path d="M12 8c-1.5-3-5-4-5-1.5S10 8 12 8zM12 8c1.5-3 5-4 5-1.5S14 8 12 8z"/>'),
+    share: sv('<path d="M14 5l7 7-7 7v-4c-5 0-8.5 1.5-11 5 1-5.5 4-10 11-11z"/>'),
+    heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>',
+    like: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 10h4v11H2zM8 21V10l5-7c1.5 0 2.5 1 2.2 2.6L14.5 9H20a2 2 0 0 1 2 2.3l-1.4 7.8A2.4 2.4 0 0 1 18.3 21z"/></svg>',
+    smile: sv('<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="3"/>'),
+    chat: sv('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/>'),
+    send: sv('<path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/>'),
+    end: sv('<path d="M5 15c4.5-4 9.5-4 14 0l-2 2.5-3-1.5v-2.5a9 9 0 0 0-4 0V16l-3 1.5z" fill="currentColor"/>'),
+    leave: sv('<path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8"/><path d="M11 12h10M17 8l4 4-4 4"/>'),
+    stage: sv('<path d="M12 4v10M7 9l5 5 5-5"/><path d="M5 20h14"/>'),
+    wait: sv('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    mail: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
+  };
   let lives = [], lv = null, disc = null;
 
   async function api(body){
@@ -122,27 +146,53 @@
 #lv-ui .lv-row2{position:relative;z-index:3;display:flex;align-items:flex-start;gap:8px;margin:-18px 12px 0}
 #lv-ui .lv-title{background:#0005;border-radius:10px;padding:4px 10px;font-weight:700;font-size:14px;max-width:70%}
 #lv-ui .lv-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:2;font-weight:700;font-size:16px;text-shadow:0 1px 3px #000;background:#000;pointer-events:none}
-#lv-ui .lv-bot{position:absolute;left:0;right:0;bottom:0;z-index:3;padding:40px 10px calc(env(safe-area-inset-bottom,0px) + 10px);background:linear-gradient(#0000,#000b);pointer-events:none}
+#lv-ui .lv-bot{position:absolute;left:0;right:0;bottom:0;z-index:3;padding:40px clamp(6px,2.5vw,12px) calc(env(safe-area-inset-bottom,0px) + 8px);background:linear-gradient(#0000,#000a 45%,#000c);pointer-events:none}
 #lv-ui .lv-bot>*{pointer-events:auto}
-#lv-ui .lv-cms{display:flex;flex-direction:column;gap:4px;max-width:290px;margin-bottom:10px;pointer-events:none!important}
-#lv-ui .lv-cms div{align-self:flex-start;background:#0004;border-radius:12px;padding:5px 10px;font-size:14px;text-shadow:0 1px 2px #0009;word-break:break-word}
-#lv-ui .lv-cms b{color:#FDE68A}#lv-ui .lv-cms .j b{color:#93C5FD}#lv-ui .lv-cms .g b{color:#86EFAC}#lv-ui .lv-cms .gf{background:linear-gradient(90deg,#E11D4899,#7A5CFF66)}#lv-ui .lv-cms .gf b{color:#fff}
-#lv-ui .lv-say{display:flex;gap:8px;align-items:center;margin-bottom:8px}
-#lv-ui .lv-say input{flex:1;min-width:0;height:42px;border-radius:21px;border:0;background:#0006;color:#fff;padding:0 16px;font-size:14px;outline:none}
-#lv-ui .lv-say input::placeholder{color:#fffb}
-#lv-ui .lv-say button{flex:0 0 42px;height:42px;border-radius:50%;border:0;background:#2468FF;color:#fff;font-size:17px;padding:0}
-#lv-ui .lv-ctl{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;justify-content:space-between}
-#lv-ui .lv-ctl::-webkit-scrollbar{display:none}
-#lv-ui .lv-b{flex:1 0 50px;max-width:66px;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;color:#fff;font:inherit;padding:0}
-#lv-ui .lv-b i{font-style:normal;width:44px;height:44px;border-radius:50%;background:#ffffff26;display:flex;align-items:center;justify-content:center;font-size:19px;position:relative;backdrop-filter:blur(6px)}
-#lv-ui .lv-b span{font-size:11px;font-weight:600;text-shadow:0 1px 2px #000;white-space:nowrap}
-#lv-ui .lv-b.off i::after{content:"";position:absolute;width:30px;height:3px;background:#FF4D6D;border-radius:2px;transform:rotate(-45deg)}
-#lv-ui .lv-b.on i{background:#16A34A}
-#lv-ui .lv-b.red i{background:#E11D48}#lv-ui .lv-b.blue i{background:#2468FF}#lv-ui .lv-b.pink i{background:linear-gradient(135deg,#FF2D55,#FF8A00)}
-#lv-ui .lv-b em{position:absolute;top:-3px;right:-3px;min-width:18px;height:18px;border-radius:9px;background:#E11D48;font-size:11px;font-style:normal;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 4px}
-#lv-ui.calm .lv-say,#lv-ui.calm .lv-ctl{display:none}
+#lv-ui .lv-mid{display:flex;align-items:flex-end;gap:8px}
+#lv-ui .lv-left{flex:1;min-width:0;display:flex;flex-direction:column;pointer-events:none}
+#lv-ui .lv-left>*{pointer-events:auto}
+#lv-ui .lv-cms{display:flex;flex-direction:column;gap:4px;max-width:300px;margin-bottom:8px;pointer-events:none!important}
+#lv-ui .lv-cms div{align-self:flex-start;background:#0006;backdrop-filter:blur(6px);border-radius:14px;padding:5px 11px;font-size:14px;text-shadow:0 1px 2px #0009;word-break:break-word}
+#lv-ui .lv-cms b{color:#FDE68A}#lv-ui .lv-cms .j b{color:#93C5FD}#lv-ui .lv-cms .g b{color:#86EFAC}#lv-ui .lv-cms .gf{background:linear-gradient(90deg,#E11D48aa,#7A5CFF88)}#lv-ui .lv-cms .gf b{color:#fff}
+#lv-ui .lv-say{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+#lv-ui .lv-in{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:44px;border-radius:22px;background:#0007;border:1px solid #ffffff2e;backdrop-filter:blur(8px);padding:0 4px 0 12px}
+#lv-ui .lv-in svg{width:20px;height:20px;flex:0 0 auto;opacity:.85}
+#lv-ui .lv-in input{flex:1;min-width:0;height:100%;border:0;background:none;color:#fff;font-size:14px;outline:none;padding:0}
+#lv-ui .lv-in input::placeholder{color:#fffb}
+#lv-ui .lv-in .emo{width:36px;height:36px;border-radius:50%;border:0;background:none;color:#fff;padding:0;display:flex;align-items:center;justify-content:center}
+#lv-ui .lv-in .emo svg{width:24px;height:24px;opacity:1}
+#lv-ui .lv-say .send{flex:0 0 44px;height:44px;border-radius:50%;border:0;background:linear-gradient(135deg,#2468FF,#5B8CFF);color:#fff;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px #2468FF66}
+#lv-ui .lv-say .send svg{width:20px;height:20px}
+/* round buttons with a word under them */
+#lv-ui .lv-k{display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;color:#fff;font:inherit;padding:0;min-width:0;-webkit-tap-highlight-color:transparent;cursor:pointer}
+#lv-ui .lv-k i{position:relative;display:flex;align-items:center;justify-content:center;width:var(--kz,46px);height:var(--kz,46px);border-radius:50%;
+  background:#ffffff24;border:1px solid #ffffff30;backdrop-filter:blur(8px);box-shadow:0 4px 14px #0005;transition:transform .12s ease,filter .12s}
+#lv-ui .lv-k i svg{width:52%;height:52%}
+#lv-ui .lv-k:active i{transform:scale(.86);filter:brightness(1.2)}
+#lv-ui .lv-k span{font-size:11px;font-weight:700;text-shadow:0 1px 3px #000;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.15;text-align:center}
+#lv-ui .lv-k em{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;border-radius:10px;background:#E11D48;border:2px solid #000;font-size:10px;font-style:normal;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 4px}
+#lv-ui .lv-k.on i{background:linear-gradient(135deg,#16A34A,#22C55E);border-color:#86EFAC;box-shadow:0 0 0 3px #22C55E55,0 4px 14px #0005}
+#lv-ui .lv-k.off i::after{content:"";position:absolute;width:56%;height:3px;background:#FF4D6D;border-radius:2px;transform:rotate(-45deg);box-shadow:0 0 0 1px #0006}
+#lv-ui .lv-k.blue i{background:linear-gradient(135deg,#2457D6,#5B8CFF);border-color:#93B4FF}
+#lv-ui .lv-k.violet i{background:linear-gradient(135deg,#6D4AFF,#A78BFA);border-color:#C4B5FD}
+#lv-ui .lv-k.pink i{background:linear-gradient(135deg,#FF2D87,#FF6FB5);border-color:#FFB3D6}
+#lv-ui .lv-k.heart i{background:linear-gradient(135deg,#FF2D55,#FF5C7A);border-color:#FFA3B5}
+#lv-ui .lv-k.red i{background:linear-gradient(135deg,#E11D48,#FF4D6D);border-color:#FDA4AF}
+#lv-ui .lv-k.wait i{background:linear-gradient(135deg,#F59E0B,#FBBF24);border-color:#FDE68A}
+/* right side: like, gifts, share, join... */
+#lv-ui .lv-side{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:clamp(6px,1.6vh,12px);--kz:clamp(40px,11.5vw,50px);margin-bottom:6px;width:calc(var(--kz) + 18px)}
+/* bottom bar: camera, mic, flip, guests, beauty, settings + end / leave */
+#lv-ui .lv-dock{display:flex;align-items:center;gap:clamp(2px,1.2vw,8px);margin-top:4px;--kz:clamp(38px,10.8vw,50px)}
+#lv-ui .lv-dock:empty{display:none}
+#lv-ui .lv-tray{flex:1;min-width:0;display:flex;justify-content:space-around;align-items:flex-start;background:#0008;border:1px solid #ffffff1f;backdrop-filter:blur(10px);border-radius:24px;padding:8px 4px 6px}
+#lv-ui .lv-tray .lv-k{flex:1 1 0;max-width:74px}
+#lv-ui .lv-dock .big{flex:0 0 auto;width:clamp(62px,17vw,76px)}
+#lv-ui .lv-dock .big i{width:clamp(54px,15vw,66px);height:clamp(54px,15vw,66px);border-radius:20px}
+#lv-ui.calm .lv-say,#lv-ui.calm .lv-side,#lv-ui.calm .lv-dock{display:none}
 #lv-ui .lv-tap{display:none;margin:0 auto 4px;background:#0008;border-radius:16px;padding:7px 14px;font-size:13px;font-weight:700;width:max-content;max-width:90%;text-align:center;pointer-events:none!important}
 #lv-ui.calm .lv-tap{display:block}
+@media (max-width:380px){#lv-ui .lv-k span{font-size:10px;letter-spacing:-.2px}#lv-ui .lv-dock .big{width:16vw}#lv-ui .lv-tray{padding:8px 2px 6px}}
+@media (max-height:620px){#lv-ui .lv-side{--kz:38px;gap:4px}#lv-ui .lv-side .lv-k span{font-size:10px}#lv-ui .lv-cms div:nth-last-child(n+5){display:none}}
 #lv-ui .lv-h{position:absolute;right:26px;bottom:110px;z-index:4;font-size:28px;pointer-events:none;animation:lvUp 2s ease-out forwards}
 @keyframes lvUp{0%{transform:translate(0,0) scale(.6);opacity:1}100%{transform:translate(var(--dx),-340px) scale(1.2);opacity:0}}
 #lv-ui .lv-gift{position:absolute;left:50%;top:40%;z-index:5;transform:translate(-50%,-50%);text-align:center;pointer-events:none;animation:lvGift 2.6s ease-out forwards}
@@ -380,7 +430,7 @@
       viewers: 0, hearts: 0, peak: 0, title: "", hostP: null, stage: [], pulled: new Map(), owner: new Map(), streams: new Map(),
       stream: null, pc: null, myGuest: null, publishing: false, pubA: null, pubV: null, hA: null, hV: null, requests: [], invites: [], seenReq: new Set(),
       q: Promise.resolve(), front: true, camOn: false, micOn: false, maxGuests: 10, hb: 0, settings: Object.assign({}, DEF),
-      can: { comment: true, request: true, gift: true }, calm: true, viewerList: [] }, extra || {});
+      can: { comment: true, request: true, gift: true }, calm: true, viewerList: [], likes: 0, giftCount: 0, giftList: [] }, extra || {});
   }
   /* PeerConnection steps run one after another, never at the same time */
   function queue(fn){ const l = lv; if (!l) return Promise.resolve(); l.q = l.q.then(() => lv === l ? fn() : null).catch(e => console.warn("live", e)); return l.q; }
@@ -396,14 +446,16 @@
       `<div class="lv-top"><div class="lv-who"><span class="lv-av"></span><div><b class="lv-nm"></b><small class="lv-tm"></small></div></div><span style="flex:1"></span>
       <span class="lv-pill red lv-on" style="display:none">LIVE</span><button class="lv-pill lv-cnt" aria-label="Viewers">👁 0</button><button class="lv-x" aria-label="Close">✕</button></div>
       <div class="lv-row2"><div class="lv-title" style="display:none"></div></div>
-      <div class="lv-bot"><div class="lv-cms"></div><div class="lv-tap">Tap the screen to like, comment, send gifts or join</div>
-      <div class="lv-say"><input maxlength="200" placeholder="${host ? "Reply to your viewers…" : "Add a comment…"}" enterkeyhint="send"><button class="send" aria-label="Send">➤</button></div>
-      <div class="lv-ctl"></div></div>`;
+      <div class="lv-bot"><div class="lv-mid"><div class="lv-left"><div class="lv-cms"></div>
+        <div class="lv-say"><div class="lv-in">${IC.chat}<input maxlength="200" placeholder="${host ? "Reply to your viewers…" : "Add a comment…"}" enterkeyhint="send">${host ? "" : `<button class="emo" aria-label="Reactions">${IC.smile}</button>`}</div><button class="send" aria-label="Send">${IC.send}</button></div></div>
+        <div class="lv-side"></div></div>
+      <div class="lv-tap">Tap the screen to like, comment, send gifts or join</div>
+      <div class="lv-dock"></div></div>`;
     document.body.appendChild(u);
     const q = s => u.querySelector(s);
     /* no pull-to-refresh / page bounce while the live is open */
     document.documentElement.style.overscrollBehavior = "none"; document.body.style.overscrollBehavior = "none";
-    u.addEventListener("touchmove", e => { if (!e.target.closest("input,.lv-ctl")) e.preventDefault(); }, { passive: false });
+    u.addEventListener("touchmove", e => { if (!e.target.closest("input")) e.preventDefault(); }, { passive: false });
     q(".lv-x").onclick = () => lvClose();
     if (feed){
       q(".lv-back").onclick = () => lvClose(null, true);
@@ -424,7 +476,8 @@
     inp.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
     q(".lv-cnt").onclick = showViewers;
     /* the control buttons are redrawn by paint(); one listener for all of them */
-    q(".lv-ctl").addEventListener("click", e => { const b = e.target.closest(".lv-b"); if (b && b.dataset.a) control(b.dataset.a); });
+    q(".lv-bot").addEventListener("click", e => { const b = e.target.closest(".lv-k"); if (b && b.dataset.a) control(b.dataset.a); });
+    const emo = q(".lv-in .emo"); if (emo) emo.onclick = () => showReacts();
     /* first tap: watch only. Tap again: the controls (likes, comments, gifts, join) */
     q(".lv-stage").addEventListener("click", e => {
       if (!lv) return;
@@ -442,7 +495,9 @@
     if (a === "mic") return setMic(!lv.micOn);
     if (a === "cam") return setCam(!lv.camOn);
     if (a === "flip") return flipCam();
-    if (a === "invite") return showInvite();
+    if (a === "invite" || a === "guests") return showGuests();
+    if (a === "heart") return like(true);
+    if (a === "gifts") return showGiftsIn();
     if (a === "req") return showRequests();
     if (a === "join" || a === "stage") return joinTapped();
     if (a === "like") return like(false);
@@ -689,7 +744,7 @@
   }
   function resetPerLive(){
     Object.assign(lv, { after: 0, feed: [], started: false, t0: 0, viewers: 0, hearts: 0, tries: 0, re: 0, stage: [], myGuest: null, requests: [], invites: [], seenReq: new Set(),
-      settings: Object.assign({}, DEF), can: { comment: true, request: true, gift: true }, viewerList: [] });
+      settings: Object.assign({}, DEF), can: { comment: true, request: true, gift: true }, viewerList: [], likes: 0, giftCount: 0, giftList: [] });
     clearPulled();
   }
   function switchTo(pos){
@@ -798,6 +853,8 @@
   function like(heart){
     floatHeart(heart ? null : "👍");
     if (!lv || !lv.id) return;
+    if (heart) lv.hearts = (lv.hearts || 0) + 1; else lv.likes = (lv.likes || 0) + 1;
+    paint();
     if (!heart){ api({ action: "react", liveId: lv.id, emoji: "👍" }).catch(() => {}); return; }
     lv.hb = (lv.hb || 0) + 1; clearTimeout(lv.hT);
     const l = lv;
@@ -810,6 +867,7 @@
   window.lvGift = function(id){
     closeSheet(); if (!lv || !lv.id || !GIFT[id]) return;
     bigGift(id, "You");
+    lv.giftCount = (lv.giftCount || 0) + 1; paint();
     api({ action: "gift", liveId: lv.id, gift: id }).catch(e => toast(e.message));
   };
   function showGifts(){
@@ -932,6 +990,24 @@
          `<button style="background:${dis ? "#888" : "#2468FF"}"${dis ? " disabled" : ""} onclick="lvAnswer('${E(v.id)}','${s === "Accept" ? "accept" : "invite"}')">${s}</button>`) + `</div>`; }).join("") +
       `<div class="row2" style="margin-top:12px"><button class="btn" style="background:#888" onclick="document.getElementById('lv-sheet').remove()">Close</button></div>`);
   }
+  /* host: who is a guest now (remove), and invite more */
+  function showGuests(){
+    if (!lv || !lv.host) return;
+    const gs = (lv.stage || []).filter(p => !p.host);
+    sheet(`<h3>Guests · ${gs.length} of ${lv.maxGuests}</h3><p>Guests join with camera and microphone off.</p>` +
+      (gs.length ? gs.map(p => `<div class="rq">${avHtml(p)}<b>${E(p.name)}${p.cam === false ? " · 📷 off" : ""}${p.mic === false ? " · 🔇" : ""}</b><button style="background:#E11D48" onclick="lvAnswer('${E(p.id)}','remove')">Remove</button></div>`).join("") : `<p>No guests yet.</p>`) +
+      `<div class="row2" style="margin-top:12px"><button class="btn" style="background:#888" onclick="document.getElementById('lv-sheet').remove()">Close</button><button class="btn" onclick="lvInviteList()">Invite viewers</button></div>`);
+  }
+  window.lvInviteList = function(){ closeSheet(); showInvite(); };
+  /* host: the gifts people sent */
+  function showGiftsIn(){
+    if (!lv || !lv.host) return;
+    const gl = lv.giftList || [];
+    if (!gl.length) return toast("No gifts yet");
+    sheet(`<h3>Gifts you got · ${fmtN(lv.giftCount || 0)}</h3>` + gl.map(x => { const g = GIFT[x.gift] || ["", "🎁", "Gift"];
+      return `<div class="rq">${avHtml(x.user)}<b>${E(x.user.name)}</b><span style="font-size:20px">${g[1]}</span><span style="font-weight:700">${E(g[2])}${x.n > 1 ? " × " + x.n : ""}</span></div>`; }).join("") +
+      `<div class="row2" style="margin-top:12px"><button class="btn" style="background:#888" onclick="document.getElementById('lv-sheet').remove()">Close</button></div>`);
+  }
   function showViewers(){
     if (!lv) return;
     if (lv.host) return showInvite();
@@ -978,6 +1054,9 @@
   function apply(st, live){
     if (!lv || !st) return;
     lv.viewers = st.viewers || 0; lv.peak = Math.max(lv.peak || 0, lv.viewers); lv.hearts = st.hearts || 0;
+    if (typeof st.likes === "number") lv.likes = st.likes;
+    if (typeof st.gifts === "number") lv.giftCount = st.gifts;
+    if (st.giftList) lv.giftList = st.giftList;
     lv.maxGuests = st.maxGuests || 10;
     if (st.settings) lv.settings = st.settings;
     if (st.can) lv.can = st.can;
@@ -1012,24 +1091,38 @@
     for (let i = 0; i < Math.min(nh, 12); i++) setTimeout(() => floatHeart(), i * 140);
     layoutTiles(); paint();
   }
-  function controls(){
-    const g = lv.myGuest, guest = lv.publishing, mic = lv.micOn, cam = lv.camOn;
-    const b = (a, cls, ic, label, aria) => `<button class="lv-b ${cls}" data-a="${a}" aria-label="${E(aria || label)}"><i>${ic}</i><span>${E(label)}</span></button>`;
-    const media = b("mic", mic ? "on" : "off", "🎙", mic ? "Mic on" : "Mic off", mic ? "Turn microphone off" : "Turn microphone on") +
-      b("cam", cam ? "on" : "off", "📷", cam ? "Cam on" : "Cam off", cam ? "Turn camera off" : "Turn camera on") +
-      (cam ? b("flip", "", "🔄", "Flip", "Switch front / back camera") : "");
+  /* one round button: action, colour, icon, word under it, badge */
+  const key = (a, cls, ic, label, aria, badge) => `<button class="lv-k ${cls}" data-a="${a}" aria-label="${E(aria || label)}"><i>${ic}${badge ? `<em>${E(badge)}</em>` : ""}</i><span>${E(label)}</span></button>`;
+  function sideHtml(){
+    const g = lv.myGuest, guest = lv.publishing;
     if (lv.host){
       const n = lv.requests.length;
-      return media + b("invite", "blue", "➕", "Invite", "Invite a guest") +
-        b("req", n ? "blue" : "", "🙋" + (n ? `<em>${n}</em>` : ""), "Requests", "Requests to join") +
-        b("share", "", "↗", "Share", "Share live") + b("set", "", "⚙", "Settings", "Live settings") + b("end", "red", "■", "End", "End live");
+      return key("req", n ? "wait" : "", IC.hand, "Requests", "Requests to join", n ? String(n) : "") +
+        key("gifts", "pink", IC.gift, lv.giftCount ? fmtN(lv.giftCount) : "Gifts", "Gifts you got") +
+        key("share", "", IC.share, "Share", "Share live");
     }
-    const join = guest || g === "joined" || g === "accepted" ? b("stage", "red", "⏏", "Leave stage", "Leave the stage")
-      : g === "requested" ? b("join", "blue", "⏳", "Waiting", "Cancel request")
-      : g === "invited" ? b("join", "blue", "✉", "Invited", "Answer the invitation")
-      : lv.can.request ? b("join", "", "🙋", "Join", "Ask to join") : "";
-    return (guest ? media : "") + join + b("like", "", "👍", "Like") + b("react", "", "😍", "React") +
-      (lv.can.gift ? b("gift", "pink", "🎁", "Gift", "Send a gift") : "") + b("share", "", "↗", "Share", "Share live") + b("leave", "red", "✕", "Leave", "Leave live");
+    const join = guest || g === "joined" || g === "accepted" ? ""
+      : g === "requested" ? key("join", "wait", IC.wait, "Waiting", "Cancel request")
+      : g === "invited" ? key("join", "blue", IC.mail, "Invited", "Answer the invitation")
+      : lv.can.request ? key("join", "violet", IC.hand, "Join", "Ask to join as a guest") : "";
+    return key("heart", "heart", IC.heart, lv.hearts ? fmtN(lv.hearts) : "Love", "Send a heart") +
+      key("like", "blue", IC.like, lv.likes ? fmtN(lv.likes) : "Like", "Like") +
+      (lv.can.gift ? key("gift", "pink", IC.gift, lv.giftCount ? fmtN(lv.giftCount) : "Gift", "Send a gift") : "") +
+      key("share", "", IC.share, "Share", "Share live") + join +
+      key("leave", "red", IC.leave, "Leave", "Leave live");
+  }
+  function dockHtml(){
+    const mic = lv.micOn, cam = lv.camOn;
+    const media = key("cam", cam ? "on" : "off", IC.cam, cam ? "Cam on" : "Cam off", cam ? "Turn camera off" : "Turn camera on") +
+      key("mic", mic ? "on" : "off", IC.mic, mic ? "Mic on" : "Mic off", mic ? "Turn microphone off" : "Turn microphone on") +
+      key("flip", "", IC.flip, "Flip", "Switch front / back camera");
+    if (lv.host){
+      const on = guestsOn();
+      return `<div class="lv-tray">${media}${key("guests", on ? "blue" : "", IC.guests, "Guests", "Guests and invitations", on + "/" + lv.maxGuests)}${key("set", "", IC.gear, "Settings", "Live settings")}</div>` +
+        `<div class="big">${key("end", "red", IC.end, "End", "End live")}</div>`;
+    }
+    if (lv.publishing) return `<div class="lv-tray">${media}</div><div class="big">${key("stage", "red", IC.stage, "Leave guest", "Leave the guest seat")}</div>`;
+    return "";
   }
   function paint(){
     const u = document.getElementById("lv-ui"); if (!u || !lv) return;
@@ -1040,10 +1133,12 @@
     q(".lv-cnt").textContent = "👁 " + (lv.viewers || 0);
     q(".lv-on").style.display = lv.started ? "" : "none";
     const t = q(".lv-title"); t.textContent = lv.title || ""; t.style.display = lv.title ? "" : "none";
-    const ctl = q(".lv-ctl"), html = controls();
-    if (ctl.dataset.h !== html){ ctl.dataset.h = html; ctl.innerHTML = html; }
+    const side = q(".lv-side"), sh = sideHtml();
+    if (side.dataset.h !== sh){ side.dataset.h = sh; side.innerHTML = sh; }
+    const dock = q(".lv-dock"), dh = dockHtml();
+    if (dock.dataset.h !== dh){ dock.dataset.h = dh; dock.innerHTML = dh; }
     const canSay = lv.host || lv.can.comment, inp = q(".lv-say input");
-    q(".lv-say").style.visibility = canSay ? "" : "hidden";
+    q(".lv-in").style.visibility = canSay ? "" : "hidden"; q(".lv-say .send").style.visibility = canSay ? "" : "hidden";
     inp.disabled = !canSay;
     q(".lv-cms").innerHTML = lv.feed.slice(-7).map(c =>
       c.kind === "join" ? `<div class="j"><b>${E(c.user.name)}</b> joined</div>` :
@@ -1056,7 +1151,7 @@
     if (!lv || !lv.t0) return;
     const el = document.querySelector("#lv-ui .lv-tm"); if (!el) return;
     const s = Math.floor((Date.now() - lv.t0) / 1000);
-    el.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + (lv.hearts ? "  ❤ " + lv.hearts : "");
+    el.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + (lv.hearts ? "  ❤ " + fmtN(lv.hearts) : "") + (lv.likes ? "  👍 " + fmtN(lv.likes) : "");
   }, 1000);
   /* the Live page stays under the live screen (hidden) and shows again when the live closes */
   function discHide(on){ if (disc) disc.el.style.display = on ? "none" : ""; }

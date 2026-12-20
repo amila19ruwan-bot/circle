@@ -275,9 +275,25 @@ Deno.serve(async (req) => {
       const mine = gs.find((g) => g.user_id === me);
       const pm = await profiles([live.host, ...comments.map((c: any) => c.user_id), ...stage.map((p) => p.id), ...reqs.map((g) => g.user_id), ...invs.map((g) => g.user_id), ...(isHost ? viewers.slice(0, 50) : [])]);
       if (isHost && viewers.length > live.peak) await admin.from("lives").update({ peak: viewers.length }).eq("id", liveId);
+      // likes (👍) and gifts so far, for the counts on the buttons; the host also gets who sent which gifts
+      const cnt = async (kind: string, body?: string) => {
+        let q = admin.from("live_comments").select("id", { count: "exact", head: true }).eq("live_id", liveId).eq("kind", kind);
+        if (body) q = q.eq("body", body);
+        const { count } = await q; return count || 0;
+      };
+      const [likes, giftCount] = await Promise.all([cnt("react", "👍"), cnt("gift")]);
+      let giftList: any[] = [];
+      if (isHost) {
+        const { data: gr } = await admin.from("live_comments").select("user_id,body").eq("live_id", liveId).eq("kind", "gift").order("id", { ascending: false }).limit(200);
+        const agg: Record<string, any> = {};
+        (gr || []).forEach((g: any) => { const k = g.user_id + "|" + g.body; (agg[k] = agg[k] || { userId: g.user_id, gift: g.body, n: 0 }).n++; });
+        giftList = Object.values(agg).slice(0, 30);
+        const gp = await profiles(giftList.map((g) => g.userId));
+        giftList = giftList.map((g) => ({ user: gp[g.userId] || { id: g.userId, name: "Circle user", avatar: "" }, gift: g.gift, n: g.n }));
+      }
       const who = (id: string) => pm[id] || { id, name: "Circle user", avatar: "" };
       return json({
-        liveId, ended: !ok, title: live.title, startedAt: live.started_at, hearts: live.hearts,
+        liveId, ended: !ok, title: live.title, startedAt: live.started_at, hearts: live.hearts, likes, gifts: giftCount, giftList,
         host: who(live.host),
         viewers: viewers.length,
         viewerList: isHost ? viewers.slice(0, 50).map((v: string) => pm[v]).filter(Boolean)
