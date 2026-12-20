@@ -56,5 +56,5 @@ jobs:
             case "$f" in *[!a-z0-9_-]*) echo "::error::bad function name $f"; exit 1;; esac
             [ -d "supabase/functions/$f" ] || { echo "::error::supabase/functions/$f not found"; exit 1; }
             # the app sends the publishable key (not a JWT) and the function checks the user itself
-            npx -y supabase@latest functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+            npx -y supabase@latest functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api --yes
           done
