@@ -76,6 +76,14 @@ Deno.serve(async (req) => {
       ok.delete(me);
       return ok;
     };
+    // people I blocked or who blocked me
+    const blockedSet = async () => {
+      const { data: bl } = await admin.from("blocks").select("blocker,blocked").or("blocker.eq." + me + ",blocked.eq." + me);
+      const out = new Set<string>();
+      (bl || []).forEach((x: any) => { out.add(x.blocker); out.add(x.blocked); });
+      out.delete(me);
+      return out;
+    };
     const profiles = async (ids: string[]) => {
       const pm: Record<string, any> = {};
       if (!ids.length) return pm;
@@ -122,20 +130,22 @@ Deno.serve(async (req) => {
       return json({ liveId: l.id, sessionId: s.sessionId });
     }
 
+    // every live going on now (anyone can watch, except blocked people): friends first, then the most watched
     if (act === "list") {
-      const friends = await myFriends();
-      if (!friends.size) return json({ lives: [] });
-      const { data: ls } = await admin.from("lives").select("id,host,title,started_at,seen_at,ended_at").is("ended_at", null).in("host", [...friends]).order("started_at", { ascending: false }).limit(30);
+      const [friends, blocked] = await Promise.all([myFriends(), blockedSet()]);
+      const { data: ls } = await admin.from("lives").select("id,host,title,started_at,seen_at,ended_at,tracks").is("ended_at", null).order("started_at", { ascending: false }).limit(80);
       const live: any[] = [];
-      for (const l of ls || []) if (await alive(l)) live.push(l);
+      for (const l of ls || []) if (l.host !== me && !blocked.has(l.host) && (l.tracks || []).length && await alive(l)) live.push(l);
       const pm = await profiles(live.map((l) => l.host));
       const since = new Date(Date.now() - VIEWER_STALE).toISOString();
-      const out = [];
-      for (const l of live) {
-        const { count } = await admin.from("live_viewers").select("user_id", { count: "exact", head: true }).eq("live_id", l.id).is("left_at", null).gte("seen_at", since);
-        out.push({ liveId: l.id, title: l.title, startedAt: l.started_at, viewers: count || 0, host: pm[l.host] || { id: l.host, name: "Friend", avatar: "" } });
+      const cnt: Record<string, number> = {};
+      if (live.length) {
+        const { data: vs } = await admin.from("live_viewers").select("live_id").in("live_id", live.map((l) => l.id)).is("left_at", null).gte("seen_at", since);
+        (vs || []).forEach((v: any) => (cnt[v.live_id] = (cnt[v.live_id] || 0) + 1));
       }
-      return json({ lives: out });
+      const out = live.map((l) => ({ liveId: l.id, title: l.title, startedAt: l.started_at, viewers: cnt[l.id] || 0, friend: friends.has(l.host), host: pm[l.host] || { id: l.host, name: "Circle user", avatar: "" } }));
+      out.sort((x, y) => (Number(y.friend) - Number(x.friend)) || (y.viewers - x.viewers) || (Date.parse(y.startedAt) - Date.parse(x.startedAt)));
+      return json({ lives: out.slice(0, 50) });
     }
 
     // ---------- one live ----------
@@ -145,6 +155,7 @@ Deno.serve(async (req) => {
     const isHost = live.host === me;
 
     if (act === "state") {
+      if (!isHost && (await blockedSet()).has(live.host)) return json({ error: "this live is not available" }, 403);
       if (isHost && !live.ended_at) await admin.from("lives").update({ seen_at: now() }).eq("id", liveId);
       else if (!isHost) await admin.from("live_viewers").update({ seen_at: now() }).eq("live_id", liveId).eq("user_id", me).is("left_at", null);
       const ok = isHost ? !live.ended_at : await alive(live);
@@ -194,10 +205,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    // viewers (and the host for comments/hearts) must be friends of the host
+    // anyone can watch, except people blocked either way
     if (!isHost) {
-      const fr = await myFriends();
-      if (!fr.has(live.host)) return json({ error: "only friends can watch" }, 403);
+      const bl = await blockedSet();
+      if (bl.has(live.host)) return json({ error: "this live is not available" }, 403);
     }
     if (!(await alive(live)) && !(isHost && !live.ended_at)) return json({ error: "this live has ended" }, 410);
 

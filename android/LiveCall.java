@@ -230,39 +230,137 @@ public class LiveCall {
   }
 
   /* ---------- viewer ---------- */
-  static void startViewer(final Context c, final String id) {
-    if (active()) { if (id.equals(liveId)) return; stop(null); }
-    reset(c);
-    host = false; liveId = id;
-    work.execute(() -> watch(0));
-  }
-  static void watch(int attempt) {
+  static void watch(final String id, int attempt) {
     try {
+      if (over || !id.equals(liveId)) return;
       try { if (NativeSignal.token != null) NativeCall.loadIce(NativeSignal.token); } catch (Throwable e) { }
       PeerConnectionFactory f = NativeCall.factory(ctx);
       /* who and what first, so the screen is not empty */
-      try { applyState(api(act("state").put("after", 0))); } catch (Exception e) { }
-      if (over) return;
-      JSONObject r = api(act("watch"));
-      if (over) return;
+      try { JSONObject st0 = api(act("state").put("after", 0)); if (id.equals(liveId)) applyState(st0); } catch (Exception e) { }
+      if (over || !id.equals(liveId)) return;
+      JSONObject r = api(new JSONObject().put("action", "watch").put("liveId", id));
+      if (over || !id.equals(liveId)) return;
       if (pc != null) { try { pc.close(); } catch (Exception e) { } }
       pc = newPc(f);
       if (r.has("sessionDescription")) {
         setRemote(pc, sd(r.getJSONObject("sessionDescription")));
         SessionDescription a = answer(pc); setLocal(pc, a);
-        api(act("renegotiate").put("sdp", a.description));
+        api(new JSONObject().put("action", "renegotiate").put("liveId", id).put("sdp", a.description));
       }
+      if (!id.equals(liveId)) return;
       started = true; if (t0 == 0) t0 = System.currentTimeMillis();
+      ui.post(() -> { Screen sc = Screen.inst; if (sc != null) sc.paint(); });
       tick();
     } catch (RetryLater e) {
-      if (attempt < 6 && active()) { final int n = attempt + 1; ui.postDelayed(() -> { if (active()) work.execute(() -> watch(n)); }, 1500); }
-      else ui.post(() -> stop("The live has not started yet"));
+      if (attempt < 6 && active() && id.equals(liveId)) { final int n = attempt + 1; ui.postDelayed(() -> { if (active() && id.equals(liveId)) work.execute(() -> watch(id, n)); }, 1500); }
+      else ui.post(() -> cantWatch(id, "The live has not started yet"));
     } catch (Exception e) {
       Log.w(TAG, "watch " + e);
       final String m = e.getMessage();
-      ui.post(() -> stop(m == null ? "Could not open the live" : (m.contains("ended") ? "This live has ended" : m)));
+      ui.post(() -> cantWatch(id, m == null ? "Could not open the live" : (m.contains("ended") ? "This live has ended" : m)));
     }
   }
+  /* a live could not be opened: in the live feed, go on to the next one; otherwise close */
+  static void cantWatch(String id, String msg) {
+    if (over || !id.equals(liveId)) return;
+    if (feedMode) { dropFromFeed(id); if (ctx != null) Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show(); switchTo(feedPos); }
+    else stop(msg);
+  }
+
+  /* ---------- the live feed (TikTok style: swipe up = next live) ---------- */
+  static volatile boolean feedMode = false;
+  static final List<JSONObject> feedList = new ArrayList<>();
+  static volatile int feedPos = 0;
+  static volatile boolean feedLoading = false;
+  /* the two tabs at the top, like TikTok: Friends / All */
+  static volatile boolean friendsTab = false;
+  static void setTab(boolean friends) {
+    if (friendsTab == friends && feedSize() > 0) return;
+    friendsTab = friends;
+    synchronized (feedList) { feedList.clear(); } feedPos = 0;
+    Screen sc = Screen.inst; if (sc != null) { sc.paint(); sc.setWait("Loading\u2026"); }
+    refreshFeed(null, true);
+  }
+
+  static JSONObject feedAt(int i) { synchronized (feedList) { return i >= 0 && i < feedList.size() ? feedList.get(i) : null; } }
+  static int feedSize() { synchronized (feedList) { return feedList.size(); } }
+  static void dropFromFeed(String id) {
+    synchronized (feedList) { for (int i = 0; i < feedList.size(); i++) if (id.equals(feedList.get(i).optString("liveId"))) { feedList.remove(i); if (i < feedPos) feedPos--; break; } }
+  }
+  /* the list of lives from the server; new ones are added at the end (the order already seen stays) */
+  static void refreshFeed(final String startId, final boolean openFirst) {
+    if (work == null || (feedLoading && !openFirst)) return;
+    feedLoading = true;
+    work.execute(() -> {
+      try {
+        JSONArray ls = api(new JSONObject().put("action", "list")).optJSONArray("lives");
+        synchronized (feedList) {
+          java.util.Set<String> have = new java.util.HashSet<>();
+          for (JSONObject o : feedList) have.add(o.optString("liveId"));
+          for (int i = 0; ls != null && i < ls.length(); i++) {
+            JSONObject o = ls.getJSONObject(i);
+            if (friendsTab && !o.optBoolean("friend")) continue;
+            if (!have.contains(o.optString("liveId"))) feedList.add(o);
+          }
+          if (startId != null && !startId.isEmpty()) {
+            int at = -1;
+            for (int i = 0; i < feedList.size(); i++) if (startId.equals(feedList.get(i).optString("liveId"))) at = i;
+            if (at < 0) { feedList.add(0, new JSONObject().put("liveId", startId)); at = 0; }
+            feedPos = at;
+          }
+        }
+      } catch (Exception e) { Log.w(TAG, "feed " + e); }
+      feedLoading = false;
+      if (openFirst) ui.post(() -> { if (over) return; switchTo(feedPos); });
+      else ui.post(() -> { Screen sc = Screen.inst; if (sc != null) sc.paint(); });
+    });
+  }
+  static final Runnable FEED_REFRESH = new Runnable() { public void run() { if (over || !feedMode) return; refreshFeed(null, false); ui.postDelayed(this, 20000); } };
+
+  /* show live number "pos" of the feed (leaves the one on screen) */
+  static void switchTo(int pos) {
+    if (over) return;
+    int n = feedSize();
+    if (n == 0) {
+      final String old0 = liveId;
+      if (old0 != null) { ui.removeCallbacks(TICK); new Thread(() -> { try { api(new JSONObject().put("action", "leave").put("liveId", old0)); } catch (Exception e) { } }).start(); }
+      liveId = null; started = false; remoteVid = null; synchronized (feed) { feed.clear(); }
+      if (work != null) work.execute(() -> { try { if (pc != null) pc.close(); } catch (Exception e) { } pc = null; });
+      Screen sc = Screen.inst; if (sc != null) { sc.setWait(null); sc.showEmpty(true); sc.paint(); }
+      return;
+    }
+    if (pos >= n) pos = n - 1;
+    if (pos < 0) pos = 0;
+    feedPos = pos;
+    JSONObject it = feedAt(pos);
+    final String id = it.optString("liveId");
+    final String old = liveId;
+    if (id.equals(old) && started) return;
+    ui.removeCallbacks(TICK); ui.removeCallbacks(HEART_FLUSH);
+    final int hb = heartBuf; heartBuf = 0;
+    if (old != null && !old.equals(id)) new Thread(() -> {
+      try { if (hb > 0) api(new JSONObject().put("action", "heart").put("liveId", old).put("count", hb)); } catch (Exception e) { }
+      try { api(new JSONObject().put("action", "leave").put("liveId", old)); } catch (Exception e) { }
+    }).start();
+    liveId = id; started = false; t0 = 0; lastComment = 0; viewers = 0; hearts = 0; gen = ""; reconnects = 0;
+    JSONObject h = it.optJSONObject("host");
+    hostName = h == null ? "" : h.optString("name", ""); hostAvatar = h == null ? "" : h.optString("avatar", "");
+    title = it.optString("title", "");
+    remoteVid = null;
+    synchronized (feed) { feed.clear(); }
+    Screen sc = Screen.inst;
+    if (sc != null) { sc.showEmpty(false); sc.setWait("Opening the live\u2026"); sc.paint(); }
+    work.execute(() -> {
+      try { if (pc != null) pc.close(); } catch (Exception e) { }
+      pc = null;
+      watch(id, 0);
+    });
+  }
+  static void next() {
+    if (feedPos + 1 < feedSize()) { switchTo(feedPos + 1); if (feedPos + 3 >= feedSize()) refreshFeed(null, false); }
+    else { refreshFeed(null, false); if (ctx != null) Toast.makeText(ctx, "No more lives right now", Toast.LENGTH_SHORT).show(); }
+  }
+  static void prev() { if (feedPos > 0) switchTo(feedPos - 1); }
 
   /* the connection broke (wifi <-> mobile data): viewers join again; the host starts a fresh publish */
   static volatile int reconnects = 0;
@@ -270,7 +368,7 @@ public class LiveCall {
     if (!active() || work == null || reconnects >= 3) return;
     reconnects++;
     Screen sc = Screen.inst; if (sc != null) sc.setWait("Reconnecting\u2026");
-    if (!host) { work.execute(() -> watch(0)); return; }
+    if (!host) { final String id = liveId; work.execute(() -> watch(id, 0)); return; }
     work.execute(() -> {
       try {
         PeerConnectionFactory f = NativeCall.factory(ctx);
@@ -297,10 +395,11 @@ public class LiveCall {
     if (!active() || work == null) return;
     work.execute(() -> {
       try {
+        final String tid = liveId;
         JSONObject st = api(act("state").put("after", lastComment));
-        if (!active()) return;
+        if (!active() || !tid.equals(liveId)) return;
         applyState(st);
-        if (st.optBoolean("ended") && !host) { ui.post(() -> stop("The live has ended")); return; }
+        if (st.optBoolean("ended") && !host) { final String eid = liveId; ui.post(() -> cantWatch(eid, "The live has ended")); return; }
       } catch (Exception e) { Log.w(TAG, "tick " + e); }
       ui.removeCallbacks(TICK); ui.postDelayed(TICK, 2000);
     });
@@ -312,7 +411,8 @@ public class LiveCall {
     if (!host && started && !g.isEmpty() && !gen.isEmpty() && !g.equals(gen) && st.optBoolean("ready")) {
       gen = g; reconnects = 0;
       ui.post(() -> { Screen sc = Screen.inst; if (sc != null) sc.setWait("Reconnecting\u2026"); });
-      work.execute(() -> watch(0));
+      final String wid = liveId;
+      work.execute(() -> watch(wid, 0));
     }
     if (!g.isEmpty() && (gen.isEmpty() || !started)) gen = g;
     viewers = st.optInt("viewers", viewers);
@@ -379,7 +479,8 @@ public class LiveCall {
 
   static void reset(Context c) {
     ctx = c.getApplicationContext();
-    over = false; started = false; muted = false; front = true; reconnects = 0;
+    over = false; started = false; muted = false; front = true; reconnects = 0; feedMode = false; feedPos = 0;
+    synchronized (feedList) { feedList.clear(); }
     t0 = 0; lastComment = 0; gen = ""; viewers = 0; hearts = 0; peak = 0; heartBuf = 0;
     title = ""; hostName = ""; hostAvatar = ""; remoteVid = null; liveId = null;
     synchronized (feed) { feed.clear(); } synchronized (viewerNames) { viewerNames.clear(); }
@@ -396,13 +497,17 @@ public class LiveCall {
     final String id = liveId; final boolean wasHost = host;
     final int pk = peak, hs = hearts;
     final ExecutorService w = work;
-    ui.removeCallbacks(TICK); ui.removeCallbacks(HEART_FLUSH);
+    ui.removeCallbacks(TICK); ui.removeCallbacks(HEART_FLUSH); ui.removeCallbacks(FEED_REFRESH);
     if (ctx != null) {
       String m = msg;
       if (wasHost && started && m == null) m = "Live ended \u00B7 " + pk + " watched at most \u00B7 " + hs + " \u2764";
       if (m != null) try { Toast.makeText(ctx, m, Toast.LENGTH_LONG).show(); } catch (Exception e) { }
     }
-    if (id != null) new Thread(() -> { try { api(new JSONObject().put("action", wasHost ? "end" : "leave").put("liveId", id)); } catch (Exception e) { } }).start();
+    final int hb = heartBuf; heartBuf = 0;
+    if (id != null) new Thread(() -> {
+      try { if (!wasHost && hb > 0) api(new JSONObject().put("action", "heart").put("liveId", id).put("count", hb)); } catch (Exception e) { }
+      try { api(new JSONObject().put("action", wasHost ? "end" : "leave").put("liveId", id)); } catch (Exception e) { }
+    }).start();
     if (w != null) w.execute(() -> { stopQuiet(); w.shutdown(); });
     else stopQuiet();
     try { NativeCall.audioRestore(ctx); } catch (Exception e) { }
@@ -425,7 +530,9 @@ public class LiveCall {
     static Screen inst;
     SurfaceViewRenderer video;
     VideoTrack shown;
-    TextView nameV, liveV, countV, timeV, waitV, titleV, muteB, flipB, beautyB;
+    TextView nameV, liveV, countV, timeV, waitV, titleV, muteB, flipB, beautyB, tabFriends, tabAll, hintV;
+    LinearLayout whoBox, emptyV, barV; View coverV;
+    TextView emptyMsg;
     ImageView avV;
     LinearLayout commentsV;
     EditText input;
@@ -468,7 +575,18 @@ public class LiveCall {
         @Override public boolean onDoubleTap(android.view.MotionEvent e) { if (!host) { heart(); floatHeart(); } return true; }
         @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) { hideKeyboard(); return true; }
         @Override public boolean onDown(android.view.MotionEvent e) { return true; }
+        @Override public boolean onFling(android.view.MotionEvent e1, android.view.MotionEvent e2, float vx, float vy) {
+          if (!feedMode || e1 == null || e2 == null) return false;
+          float dy = e2.getY() - e1.getY(), dx = e2.getX() - e1.getX();
+          if (Math.abs(dy) < dp(70) || Math.abs(dy) < Math.abs(dx)) return false;
+          hideKeyboard();
+          if (dy < 0) { if (feedPos + 1 < feedSize()) slide(true); next(); }
+          else { if (feedPos > 0) slide(false); prev(); }
+          return true;
+        }
       });
+      coverV = new View(this); coverV.setBackgroundColor(0xFF000000); coverV.setVisibility(View.GONE);
+      root.addView(coverV, new FrameLayout.LayoutParams(-1, -1));
       View tapLayer = new View(this);
       tapLayer.setOnTouchListener((v, e) -> gd.onTouchEvent(e));
       root.addView(tapLayer, new FrameLayout.LayoutParams(-1, -1));
@@ -482,10 +600,22 @@ public class LiveCall {
       root.addView(botShade, new FrameLayout.LayoutParams(-1, dp(320), Gravity.BOTTOM));
 
       /* ---- top bar: photo, name, LIVE, viewers, close ---- */
+      LinearLayout topWrap = new LinearLayout(this); topWrap.setOrientation(LinearLayout.VERTICAL);
+      if (feedMode) {
+        LinearLayout tabs = new LinearLayout(this); tabs.setOrientation(LinearLayout.HORIZONTAL); tabs.setGravity(Gravity.CENTER);
+        tabs.setPadding(0, dp(8), 0, 0);
+        tabFriends = label("Friends", 17, 0xFFFFFFFF, true); tabFriends.setPadding(dp(14), dp(6), dp(14), dp(6));
+        tabAll = label("All", 17, 0xFFFFFFFF, true); tabAll.setPadding(dp(14), dp(6), dp(14), dp(6));
+        View bar1 = new View(this); bar1.setBackgroundColor(0x80FFFFFF);
+        tabs.addView(tabFriends); tabs.addView(bar1, new LinearLayout.LayoutParams(dp(1), dp(14))); tabs.addView(tabAll);
+        tabFriends.setOnClickListener(v -> setTab(true));
+        tabAll.setOnClickListener(v -> setTab(false));
+        topWrap.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+      }
       LinearLayout top = new LinearLayout(this);
       top.setOrientation(LinearLayout.HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
       top.setPadding(dp(12), dp(10), dp(12), dp(10));
-      LinearLayout who = new LinearLayout(this);
+      LinearLayout who = new LinearLayout(this); whoBox = who;
       who.setOrientation(LinearLayout.HORIZONTAL); who.setGravity(Gravity.CENTER_VERTICAL);
       who.setBackground(pill(0x66000000, 22)); who.setPadding(dp(4), dp(4), dp(12), dp(4));
       avV = new ImageView(this); avV.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -509,11 +639,12 @@ public class LiveCall {
       LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(dp(36), dp(36)); xlp.leftMargin = dp(8);
       top.addView(close, xlp);
       close.setOnClickListener(v -> askClose());
-      root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+      topWrap.addView(top, new LinearLayout.LayoutParams(-1, -2));
+      root.addView(topWrap, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
       titleV = label("", 14, 0xFFFFFFFF, true);
       titleV.setBackground(pill(0x55000000, 10)); titleV.setPadding(dp(10), dp(4), dp(10), dp(4)); titleV.setVisibility(View.GONE);
-      FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); tlp.topMargin = dp(64); tlp.leftMargin = dp(12);
+      FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); tlp.topMargin = dp(feedMode ? 104 : 64); tlp.leftMargin = dp(12);
       root.addView(titleV, tlp);
 
       waitV = label("", 16, 0xFFFFFFFF, true); waitV.setGravity(Gravity.CENTER);
@@ -552,9 +683,35 @@ public class LiveCall {
       }
       bottom.addView(bar, new LinearLayout.LayoutParams(-1, -2));
       root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+      barV = bar;
+
+      if (feedMode) {
+        /* Go Live from the feed */
+        TextView go = roundBtn("\u25CF  Go Live", 0xFFE11D48, 13); go.setPadding(dp(14), dp(8), dp(14), dp(8)); go.setBackground(pill(0xFFE11D48, 18));
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); glp.topMargin = dp(feedMode ? 104 : 64); glp.rightMargin = dp(12);
+        root.addView(go, glp);
+        go.setOnClickListener(v -> goLiveFromFeed());
+        /* nobody live */
+        emptyV = new LinearLayout(this); emptyV.setOrientation(LinearLayout.VERTICAL); emptyV.setGravity(Gravity.CENTER);
+        emptyV.setPadding(dp(30), 0, dp(30), 0);
+        TextView ic = label("\uD83D\uDCFA", 54, 0xFFFFFFFF, false); ic.setGravity(Gravity.CENTER);
+        emptyMsg = label("", 17, 0xFFFFFFFF, true); emptyMsg.setGravity(Gravity.CENTER);
+        TextView sub = label("Be the first one: go live now", 14, 0xB3FFFFFF, false); sub.setGravity(Gravity.CENTER);
+        TextView go2 = roundBtn("\u25CF  Go Live", 0xFFE11D48, 16); go2.setPadding(dp(26), dp(12), dp(26), dp(12)); go2.setBackground(pill(0xFFE11D48, 24));
+        go2.setOnClickListener(v -> goLiveFromFeed());
+        emptyV.addView(ic); emptyV.addView(emptyMsg);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2); sl.topMargin = dp(6); emptyV.addView(sub, sl);
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-2, -2); gl.topMargin = dp(20); emptyV.addView(go2, gl);
+        emptyV.setVisibility(View.GONE);
+        root.addView(emptyV, new FrameLayout.LayoutParams(-1, -1));
+        /* first time: show that swiping up opens more lives */
+        hintV = label("\u2303  Swipe up for the next live", 13, 0xFFFFFFFF, true); hintV.setBackground(pill(0x66000000, 14)); hintV.setPadding(dp(12), dp(6), dp(12), dp(6)); hintV.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER); hl.topMargin = dp(120);
+        root.addView(hintV, hl);
+      }
 
       setContentView(root);
-      setWait(host ? "Starting your live\u2026" : "Opening the live\u2026");
+      setWait(host ? "Starting your live\u2026" : (feedMode ? "Loading\u2026" : "Opening the live\u2026"));
       attachVideo();
       paint();
       ui.post(clock);
@@ -590,15 +747,56 @@ public class LiveCall {
       if (t == shown || video == null) return;
       try { if (shown != null) shown.removeSink(video); } catch (Exception e) { }
       shown = t;
-      if (t != null) t.addSink(video);
+      if (t != null) t.addSink(video); else { try { video.clearImage(); } catch (Exception e) { } }
       video.setMirror(host && front);
     }
-    void setWait(String t) { if (waitV == null) return; waitV.setText(t == null ? "" : t); waitV.setVisibility(t == null ? View.GONE : View.VISIBLE); }
+    void setWait(String t) {
+      if (waitV == null) return;
+      waitV.setText(t == null ? "" : t); waitV.setVisibility(t == null ? View.GONE : View.VISIBLE);
+      if (coverV != null && feedMode) {
+        if (t != null) { coverV.animate().cancel(); coverV.setAlpha(1f); coverV.setVisibility(View.VISIBLE); }
+        else coverV.animate().alpha(0f).setDuration(250).withEndAction(() -> coverV.setVisibility(View.GONE)).start();
+      }
+      if (t == null && hintV != null && feedSize() > 1 && !hintShown) {
+        hintShown = true; hintV.setVisibility(View.VISIBLE); hintV.setAlpha(1f);
+        hintV.animate().alpha(0f).setStartDelay(2500).setDuration(600).withEndAction(() -> hintV.setVisibility(View.GONE)).start();
+      }
+    }
+    boolean hintShown = false;
+    void showEmpty(boolean on) {
+      if (emptyV == null) return;
+      emptyMsg.setText(friendsTab ? "None of your friends are live right now" : "Nobody is live right now");
+      emptyV.setVisibility(on ? View.VISIBLE : View.GONE);
+      if (on) setWait(null);
+      if (barV != null) barV.setVisibility(on ? View.GONE : View.VISIBLE);
+      paint();
+    }
+    /* the picture slides away like TikTok, then the next live opens */
+    void slide(boolean up) {
+      if (root == null) return;
+      final View snap = new View(this); snap.setBackgroundColor(0xFF000000);
+      root.addView(snap, 2, new FrameLayout.LayoutParams(-1, -1));
+      snap.setTranslationY(up ? root.getHeight() : -root.getHeight());
+      snap.animate().translationY(0).setDuration(220).withEndAction(() -> root.removeView(snap)).start();
+    }
+    void goLiveFromFeed() {
+      final Context app = getApplicationContext();
+      stop(null);
+      ui.postDelayed(() -> openHost(app, ""), 400);
+    }
 
     void paint() {
       if (inst != this) return;
       attachVideo();
       if (video != null) video.setMirror(host && front);
+      if (tabFriends != null) {
+        tabFriends.setAlpha(friendsTab ? 1f : 0.6f); tabAll.setAlpha(friendsTab ? 0.6f : 1f);
+        tabFriends.setPaintFlags(friendsTab ? (tabFriends.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG) : (tabFriends.getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG));
+        tabAll.setPaintFlags(!friendsTab ? (tabAll.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG) : (tabAll.getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG));
+      }
+      boolean none = !host && liveId == null;
+      if (whoBox != null) whoBox.setVisibility(none ? View.INVISIBLE : View.VISIBLE);
+      countV.setVisibility(none ? View.GONE : View.VISIBLE);
       nameV.setText(host ? "You are live" : (hostName.isEmpty() ? "Live" : hostName));
       countV.setText("\uD83D\uDC41 " + viewers);
       liveV.setVisibility(started ? View.VISIBLE : View.GONE);
@@ -607,6 +805,7 @@ public class LiveCall {
       if (beautyB != null) beautyB.setBackground(pill(Beauty.level > 0 ? 0xFF7A5CFF : 0x66000000, 26));
       String av = host ? NativeCall.myAvatar : hostAvatar;
       if (av != null && !av.isEmpty() && !av.equals(photoUrl)) loadPhoto(av);
+      else if ((av == null || av.isEmpty()) && !photoUrl.isEmpty()) { photoUrl = ""; avV.setImageDrawable(null); }
       /* comments: the newest 7, oldest at the top */
       commentsV.removeAllViews();
       List<JSONObject> list;
@@ -701,12 +900,20 @@ public class LiveCall {
     c.startActivity(new Intent(c, Screen.class).putExtra("mode", "host").putExtra("title", title == null ? "" : title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     return true;
   }
-  static boolean openViewer(Context c, String id) {
-    if (busy() || id == null || id.isEmpty()) return false;
-    if (active() && host) return false;
-    host = false;
-    startViewer(c, id);
-    c.startActivity(new Intent(c, Screen.class).putExtra("mode", "watch").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  /* the live feed; startId = open this live first (a friend's bubble), or null for the top of the list */
+  static boolean openFeed(Context c, String startId) {
+    if (busy()) return false;
+    if (active() && host) { c.startActivity(new Intent(c, Screen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); return true; }
+    if (!over) stop(null);
+    final Context app = c.getApplicationContext();
+    ui.postDelayed(() -> {
+      reset(app);
+      host = false; feedMode = true; liveId = null; friendsTab = startId != null && !startId.isEmpty();
+      app.startActivity(new Intent(app, Screen.class).putExtra("mode", "feed").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      refreshFeed(startId, true);
+      ui.postDelayed(FEED_REFRESH, 20000);
+    }, over ? 0 : 350);
     return true;
   }
+  static boolean openViewer(Context c, String id) { return openFeed(c, id); }
 }
