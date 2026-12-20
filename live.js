@@ -58,6 +58,17 @@
 #lv-ui .lv-bar button.send{background:#2468FF}#lv-ui .lv-bar button.hrt{background:#E11D48}#lv-ui .lv-bar button.on{background:#E11D48}
 #lv-ui .lv-h{position:absolute;right:26px;bottom:90px;z-index:3;font-size:28px;pointer-events:none;animation:lvUp 2s ease-out forwards}
 @keyframes lvUp{0%{transform:translate(0,0) scale(.6);opacity:1}100%{transform:translate(var(--dx),-340px) scale(1.2);opacity:0}}
+#lv-ui .lv-tabs{position:relative;z-index:2;display:flex;justify-content:center;gap:4px;padding-top:calc(env(safe-area-inset-top,0px) + 8px);margin-bottom:-6px}
+#lv-ui .lv-tabs button{background:none;border:0;color:#fff;font-size:17px;font-weight:800;padding:6px 14px;opacity:.6;text-shadow:0 1px 3px #0009}
+#lv-ui .lv-tabs button.on{opacity:1;text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:2px}
+#lv-ui.feed .lv-top{padding-top:10px}
+#lv-ui .lv-go{position:absolute;z-index:2;right:12px;top:calc(env(safe-area-inset-top,0px) + 108px);border:0;border-radius:18px;background:#E11D48;color:#fff;font-weight:800;font-size:13px;padding:8px 14px}
+#lv-ui .lv-empty{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 30px;gap:6px}
+#lv-ui .lv-empty b{font-size:17px}#lv-ui .lv-empty span{opacity:.7;font-size:14px}
+#lv-ui .lv-empty button{margin-top:16px;border:0;border-radius:24px;background:#E11D48;color:#fff;font-weight:800;font-size:16px;padding:12px 26px}
+#lv-ui.empty .lv-bar,#lv-ui.empty .lv-who,#lv-ui.empty .lv-cnt,#lv-ui.empty .lv-on{visibility:hidden}
+#lv-ui.empty .lv-empty{display:flex}
+#lv-ui .lv-hint{position:absolute;z-index:3;left:50%;top:55%;transform:translateX(-50%);background:#0006;border-radius:14px;padding:6px 12px;font-weight:700;font-size:13px;transition:opacity .6s}
 #lv-start{position:fixed;inset:0;z-index:2147482100;background:#000a;display:flex;align-items:flex-end;justify-content:center}
 #lv-start .card{width:100%;max-width:480px;margin:0;border-radius:20px 20px 0 0;padding:20px 18px calc(env(safe-area-inset-bottom,0px) + 18px)}
 #lv-start h3{margin:0 0 6px}#lv-start p{margin:0 0 12px;opacity:.75;font-size:14px}
@@ -75,8 +86,9 @@
     css();
     let el = document.getElementById("lv-strip");
     if (!el){ el = document.createElement("div"); el.id = "lv-strip"; el.className = "card"; feedEl.parentNode.insertBefore(el, feedEl); }
-    el.innerHTML = `<button class="lv-it" onclick="lvGoLive()" aria-label="Go live"><span class="lv-ring go"><span class="in">●</span></span><span class="lv-nm">Go Live</span></button>` +
-      lives.map(l => `<button class="lv-it" onclick="lvWatch('${E(l.liveId)}')" aria-label="Watch ${E(l.host.name)} live"><span class="lv-ring">${avHtml(l.host)}<span class="lv-tag">LIVE</span></span><span class="lv-nm">${E((l.host.name || "Friend").split(" ")[0])}</span></button>`).join("");
+    el.innerHTML = `<button class="lv-it" onclick="lvFeed()" aria-label="Live"><span class="lv-ring"><span class="in" style="color:#E11D48">📺</span><span class="lv-tag">LIVE</span></span><span class="lv-nm">Live</span></button>` +
+      `<button class="lv-it" onclick="lvGoLive()" aria-label="Go live"><span class="lv-ring go"><span class="in">●</span></span><span class="lv-nm">Go Live</span></button>` +
+      lives.filter(l => l.friend).map(l => `<button class="lv-it" onclick="lvWatch('${E(l.liveId)}')" aria-label="Watch ${E(l.host.name)} live"><span class="lv-ring">${avHtml(l.host)}<span class="lv-tag">LIVE</span></span><span class="lv-nm">${E((l.host.name || "Friend").split(" ")[0])}</span></button>`).join("");
   }
   async function loadLives(){
     if (!me || !document.getElementById("feed")) return;
@@ -116,22 +128,44 @@
   window.lvWatch = function(id){
     if (native() && CircleNative.watchLive){ if (!CircleNative.watchLive(id)) alert("Finish the current call first"); return; }
     if (typeof call !== "undefined" && call) return alert("Finish the current call first");
-    webWatch(id);
+    webFeed(id);
+  };
+  window.lvFeed = function(){
+    if (native() && CircleNative.liveFeed){ if (!CircleNative.liveFeed()) alert("Finish the current call first"); return; }
+    if (typeof call !== "undefined" && call) return alert("Finish the current call first");
+    webFeed(null);
   };
 
   /* ---------- browser live screen ---------- */
-  function screen(isHost){
+  function screen(isHost, feed){
     css();
-    const u = document.createElement("div"); u.id = "lv-ui";
-    u.innerHTML = `<video autoplay playsinline ${isHost ? "muted" : ""}></video><div class="lv-wait">${isHost ? "Starting your live…" : "Opening the live…"}</div>
+    const u = document.createElement("div"); u.id = "lv-ui"; if (feed) u.className = "feed";
+    u.innerHTML = (feed ? `<div class="lv-tabs"><button class="tf">Friends</button><button class="ta">All</button></div>` : "") + `<video autoplay playsinline ${isHost ? "muted" : ""}></video><div class="lv-wait">${isHost ? "Starting your live…" : "Opening the live…"}</div>
       <div class="lv-top"><div class="lv-who"><span class="lv-av"></span><div><b class="lv-nm"></b><small class="lv-tm"></small></div></div><span style="flex:1"></span>
       <span class="lv-pill red lv-on" style="display:none">LIVE</span><button class="lv-pill lv-cnt">👁 0</button><button class="lv-x" aria-label="Close">✕</button></div>
-      <div class="lv-title" style="display:none"></div>
+      <div class="lv-title" style="display:none"></div>${feed ? `<button class="lv-go">● Go Live</button><div class="lv-empty"><div style="font-size:54px">📺</div><b class="lv-em"></b><span>Be the first one: go live now</span><button class="lv-go2">● Go Live</button></div>` : ""}
       <div class="lv-bot"><div class="lv-cms"></div><div class="lv-bar"><input maxlength="200" placeholder="${isHost ? "Reply to your viewers…" : "Say something…"}" enterkeyhint="send">
       <button class="send" aria-label="Send">➤</button>${isHost ? `<button class="flip" aria-label="Switch camera">⟳</button><button class="mic" aria-label="Mute">🎙</button>` : `<button class="hrt" aria-label="Send a heart">❤</button>`}</div></div>`;
     document.body.appendChild(u);
     const q = s => u.querySelector(s);
     q(".lv-x").onclick = () => lvClose();
+    if (feed){
+      q(".tf").onclick = () => setTab(true); q(".ta").onclick = () => setTab(false);
+      const go = () => { lvClose(); setTimeout(lvGoLive, 50); };
+      q(".lv-go").onclick = go; q(".lv-go2").onclick = go;
+      /* swipe up = next live, down = the one before (like TikTok) */
+      let y0 = null, x0 = 0;
+      const vid = q("video");
+      u.addEventListener("touchstart", e => { if (e.target.closest(".lv-bar,.lv-top,.lv-tabs,button,input")) { y0 = null; return; } y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; }, { passive: true });
+      u.addEventListener("touchend", e => {
+        if (y0 == null) return;
+        const t = e.changedTouches[0], dy = t.clientY - y0, dx = t.clientX - x0; y0 = null;
+        if (Math.abs(dy) < 70 || Math.abs(dy) < Math.abs(dx)) return;
+        if (dy < 0) next(); else prev();
+      }, { passive: true });
+      u.addEventListener("wheel", e => { if (Math.abs(e.deltaY) < 40 || (lv && lv.wheelT > Date.now())) return; if (lv) lv.wheelT = Date.now() + 700; if (e.deltaY > 0) next(); else prev(); }, { passive: true });
+      void vid;
+    }
     const inp = q(".lv-bar input");
     const send = () => { const t = inp.value.trim(); if (!t || !lv) return; inp.value = ""; api({ action: "comment", liveId: lv.id, text: t }).then(tick).catch(() => {}); };
     q(".send").onclick = send;
@@ -205,38 +239,115 @@
       const v = document.querySelector("#lv-ui video"); if (v){ v.srcObject = lv.stream; v.classList.toggle("mir", lv.front); }
     } catch (e) {}
   }
+  /* ---------- the live feed page ---------- */
+  async function webFeed(startId){
+    if (lv) return;
+    lv = { host: false, feedMode: true, list: [], pos: 0, friends: !!startId, id: null, after: 0, feed: [], gen: "" };
+    screen(false, true);
+    paint(); wait("Loading…");
+    await refreshList(startId);
+    switchTo(lv ? lv.pos : 0);
+    lv && (lv.listT = setInterval(() => refreshList(null), 20000));
+  }
+  async function refreshList(startId){
+    if (!lv) return;
+    try {
+      const d = await api({ action: "list" });
+      if (!lv) return;
+      const have = new Set(lv.list.map(x => x.liveId));
+      (d.lives || []).forEach(x => { if (lv.friends && !x.friend) return; if (!have.has(x.liveId)) lv.list.push(x); });
+      if (startId){ let at = lv.list.findIndex(x => x.liveId === startId); if (at < 0){ lv.list.unshift({ liveId: startId }); at = 0; } lv.pos = at; }
+    } catch (e) {}
+  }
+  function setTab(friends){
+    if (!lv || !lv.feedMode || lv.friends === friends) return;
+    lv.friends = friends; lv.list = []; lv.pos = 0;
+    paint(); wait("Loading…");
+    refreshList(null).then(() => switchTo(0));
+  }
+  function leaveCurrent(){
+    if (!lv || !lv.id) return;
+    const old = lv.id, hb = lv.hb || 0; lv.hb = 0; clearTimeout(lv.hT); clearTimeout(lv.tickT);
+    if (hb) api({ action: "heart", liveId: old, count: hb }).catch(() => {});
+    api({ action: "leave", liveId: old }).catch(() => {});
+    try { if (lv.pc) lv.pc.close(); } catch (e) {}
+    lv.pc = null;
+    const v = document.querySelector("#lv-ui video"); if (v) v.srcObject = null;
+  }
+  function switchTo(pos){
+    if (!lv) return;
+    const u = document.getElementById("lv-ui");
+    if (!lv.list.length){
+      leaveCurrent(); lv.id = null; lv.feed = []; lv.started = false;
+      if (u){ u.classList.add("empty"); const em = u.querySelector(".lv-em"); if (em) em.textContent = lv.friends ? "None of your friends are live right now" : "Nobody is live right now"; }
+      wait(null); paint(); return;
+    }
+    if (u) u.classList.remove("empty");
+    pos = Math.max(0, Math.min(pos, lv.list.length - 1));
+    const it = lv.list[pos];
+    if (it.liveId === lv.id && lv.started) return;
+    leaveCurrent();
+    lv.pos = pos; lv.id = it.liveId; lv.after = 0; lv.feed = []; lv.gen = ""; lv.started = false; lv.t0 = 0; lv.viewers = 0; lv.hearts = 0; lv.tries = 0; lv.re = 0;
+    lv.hostP = it.host || null; lv.title = it.title || "";
+    wait("Opening the live…"); paint();
+    webWatch(it.liveId, true);
+  }
+  function next(){
+    if (!lv || !lv.feedMode) return;
+    if (lv.pos + 1 < lv.list.length){ switchTo(lv.pos + 1); if (lv.pos + 3 >= lv.list.length) refreshList(null); }
+    else { refreshList(null); toast("No more lives right now"); }
+  }
+  function prev(){ if (lv && lv.feedMode && lv.pos > 0) switchTo(lv.pos - 1); }
+  function toast(t){
+    const u = document.getElementById("lv-ui"); if (!u) return;
+    const h = document.createElement("div"); h.className = "lv-hint"; h.textContent = t; u.appendChild(h);
+    setTimeout(() => { h.style.opacity = 0; setTimeout(() => h.remove(), 700); }, 1800);
+  }
+  /* a live could not be opened: in the feed go on to the next, otherwise close */
+  function cantWatch(id, msg){
+    if (!lv || lv.id !== id) return;
+    if (lv.feedMode){ lv.list = lv.list.filter(x => x.liveId !== id); lv.id = null; toast(msg); switchTo(lv.pos); }
+    else lvClose(msg);
+  }
+
   async function webWatch(id, again){
     if (lv && !again) return;
     if (!again){ lv = { host: false, id, after: 0, feed: [], gen: "" }; screen(false); }
+    const mine = () => lv && lv.id === id;
     try {
-      try { apply(await api({ action: "state", liveId: id, after: 0 })); } catch (e) {}
-      if (!lv) return;
+      try { const st = await api({ action: "state", liveId: id, after: 0 }); if (mine()) apply(st); } catch (e) {}
+      if (!mine()) return;
       const r = await api({ action: "watch", liveId: id });
-      if (!lv) return;
+      if (!mine()) return;
       if (lv.pc) try { lv.pc.close(); } catch (e) {}
-      lv.pc = newPc();
-      lv.pc.ontrack = e => { const v = document.querySelector("#lv-ui video"); if (!v) return; if (!v.srcObject) v.srcObject = new MediaStream(); v.srcObject.addTrack(e.track); v.play().catch(() => {}); };
-      lv.pc.oniceconnectionstatechange = () => { const s = lv && lv.pc && lv.pc.iceConnectionState; if (s === "connected" || s === "completed") wait(null); if (s === "failed" && lv && (lv.re = (lv.re || 0) + 1) <= 3){ wait("Reconnecting…"); webWatch(id, true); } };
+      const pc = lv.pc = newPc();
+      pc.ontrack = e => { if (!mine() || lv.pc !== pc) return; const v = document.querySelector("#lv-ui video"); if (!v) return; if (!v.srcObject) v.srcObject = new MediaStream(); v.srcObject.addTrack(e.track); v.play().catch(() => {}); };
+      pc.oniceconnectionstatechange = () => { if (!mine() || lv.pc !== pc) return; const s = pc.iceConnectionState; if (s === "connected" || s === "completed"){ wait(null); if (lv.feedMode && lv.list.length > 1 && !lv.hinted){ lv.hinted = true; toast("⌃ Swipe up for the next live"); } } if (s === "failed" && (lv.re = (lv.re || 0) + 1) <= 3){ wait("Reconnecting…"); webWatch(id, true); } };
       const v = document.querySelector("#lv-ui video"); if (v) v.srcObject = null;
       if (r.sessionDescription){
-        await lv.pc.setRemoteDescription(r.sessionDescription);
-        await lv.pc.setLocalDescription(await lv.pc.createAnswer());
-        await api({ action: "renegotiate", liveId: id, sdp: lv.pc.localDescription.sdp });
+        await pc.setRemoteDescription(r.sessionDescription);
+        await pc.setLocalDescription(await pc.createAnswer());
+        await api({ action: "renegotiate", liveId: id, sdp: pc.localDescription.sdp });
       }
+      if (!mine()) return;
+      const first = !lv.started;
       lv.started = true; if (!lv.t0) lv.t0 = Date.now();
-      if (!again) tick();
+      paint();
+      if (first) tick();
     } catch (e) {
-      if (e && e.retry && lv && (lv.tries = (lv.tries || 0) + 1) < 6) return setTimeout(() => lv && webWatch(id, true), 1500);
-      lvClose(/ended/.test(e && e.message) ? "This live has ended" : (e && e.message) || "Could not open the live");
+      if (e && e.retry && mine() && (lv.tries = (lv.tries || 0) + 1) < 6) return setTimeout(() => mine() && webWatch(id, true), 1500);
+      cantWatch(id, /ended/.test(e && e.message) ? "This live has ended" : (e && e.message) || "Could not open the live");
     }
   }
   async function tick(){
     if (!lv || !lv.id) return;
     clearTimeout(lv.tickT);
     try {
-      const st = await api({ action: "state", liveId: lv.id, after: lv.after });
+      const tid = lv.id;
+      const st = await api({ action: "state", liveId: tid, after: lv.after });
+      if (!lv || lv.id !== tid) return;
       apply(st);
-      if (st.ended && !lv.host) return lvClose("The live has ended");
+      if (st.ended && !lv.host) return cantWatch(tid, "The live has ended");
     } catch (e) {}
     if (lv) lv.tickT = setTimeout(tick, 2000);
   }
@@ -259,6 +370,7 @@
   function paint(){
     const u = document.getElementById("lv-ui"); if (!u || !lv) return;
     const q = s => u.querySelector(s);
+    if (lv.feedMode){ const tf = q(".tf"), ta = q(".ta"); if (tf){ tf.classList.toggle("on", !!lv.friends); ta.classList.toggle("on", !lv.friends); } }
     const hp = lv.host ? { name: me.name, avatar: me.avatar_url, id: me.id } : (lv.hostP || { name: "Live" });
     q(".lv-nm").textContent = lv.host ? "You are live" : (hp.name || "Live");
     const key = hp.id + "|" + (hp.avatar || ""); if (q(".lv-av").dataset.k !== key){ q(".lv-av").dataset.k = key; q(".lv-av").innerHTML = avHtml(hp); }
@@ -277,7 +389,8 @@
     if (!lv) return;
     if (lv.host && lv.started && !msg && !confirm("End your live?")) return;
     const l = lv; lv = null;
-    clearTimeout(l.tickT);
+    clearTimeout(l.tickT); clearInterval(l.listT); clearTimeout(l.hT);
+    if (l.hb && l.id && !l.host) api({ action: "heart", liveId: l.id, count: l.hb }).catch(() => {});
     if (l.id) api({ action: l.host ? "end" : "leave", liveId: l.id }).catch(() => {});
     try { if (l.pc) l.pc.close(); } catch (e) {}
     try { if (l.stream) l.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
