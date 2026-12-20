@@ -14,6 +14,8 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const MAX_VIEWERS = 100;
 const HOST_STALE = 25000;   // host phone silent this long: the live is over
 const VIEWER_STALE = 15000; // viewer phone silent this long: not counted
+const GUEST_STALE = 25000;  // guest phone silent this long: out of the live
+const MAX_GUESTS = 8;
 const later = (p: Promise<unknown>) => {
   const rt = (globalThis as any).EdgeRuntime;
   if (rt && rt.waitUntil) rt.waitUntil(p.catch(() => {})); else return p;
@@ -153,27 +155,78 @@ Deno.serve(async (req) => {
     const { data: live } = await admin.from("lives").select("*").eq("id", liveId).maybeSingle();
     if (!live) return json({ error: "no such live" }, 404);
     const isHost = live.host === me;
+    if (!isHost && (await blockedSet()).has(live.host)) return json({ error: "this live is not available" }, 403);
+
+    // guests: people the host let into the live (their camera + mic show next to the host)
+    const guestRows = async () => {
+      const { data } = await admin.from("live_guests").select("user_id,state,session_id,tracks,created_at,updated_at").eq("live_id", liveId).in("state", ["requested", "accepted", "joined"]);
+      const out: any[] = [];
+      for (const g of data || []) {
+        const age = Date.now() - Date.parse(g.updated_at);
+        // a guest phone that went quiet has left; a request nobody answered for 2 minutes is dropped
+        if ((g.state !== "requested" && age > GUEST_STALE) || (g.state === "requested" && age > 120000)) {
+          await admin.from("live_guests").update({ state: g.state === "requested" ? "cancelled" : "left", tracks: [], updated_at: now() }).eq("live_id", liveId).eq("user_id", g.user_id);
+          continue;
+        }
+        out.push(g);
+      }
+      return out;
+    };
+    // everybody whose camera is in the live: the host first, then guests in the order they joined
+    const stageOf = (gs: any[]) => {
+      const st: any[] = [];
+      if (live.session_id && (live.tracks || []).length) st.push({ id: live.host, host: true, sessionId: live.session_id, tracks: live.tracks });
+      gs.filter((g) => g.state === "joined" && g.session_id && (g.tracks || []).length)
+        .sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at))
+        .forEach((g) => st.push({ id: g.user_id, host: false, sessionId: g.session_id, tracks: g.tracks }));
+      return st;
+    };
+    // my own SFU session in this live
+    const mySession = async () => {
+      if (isHost) return live.session_id;
+      const { data: v } = await admin.from("live_viewers").select("session_id").eq("live_id", liveId).eq("user_id", me).maybeSingle();
+      return v && v.session_id;
+    };
+    // pull the given cameras into my session (only cameras that are really in this live, never my own)
+    const pullInto = async (sid: string, want: any[], stage: any[]) => {
+      const ok: Record<string, Set<string>> = {};
+      stage.forEach((p) => { if (p.sessionId !== sid) ok[p.sessionId] = new Set(p.tracks); });
+      const tracks = (want || []).filter((t: any) => t && ok[t.sessionId] && ok[t.sessionId].has(t.trackName)).slice(0, 20)
+        .map((t: any) => ({ location: "remote", sessionId: String(t.sessionId), trackName: String(t.trackName) }));
+      if (!tracks.length) return { tracks: [] };
+      return await sfu("/sessions/" + sid + "/tracks/new", "POST", { tracks });
+    };
 
     if (act === "state") {
-      if (!isHost && (await blockedSet()).has(live.host)) return json({ error: "this live is not available" }, 403);
       if (isHost && !live.ended_at) await admin.from("lives").update({ seen_at: now() }).eq("id", liveId);
-      else if (!isHost) await admin.from("live_viewers").update({ seen_at: now() }).eq("live_id", liveId).eq("user_id", me).is("left_at", null);
+      else if (!isHost) {
+        await admin.from("live_viewers").update({ seen_at: now() }).eq("live_id", liveId).eq("user_id", me).is("left_at", null);
+        await admin.from("live_guests").update({ updated_at: now() }).eq("live_id", liveId).eq("user_id", me).in("state", ["accepted", "joined"]);
+      }
       const ok = isHost ? !live.ended_at : await alive(live);
       const since = new Date(Date.now() - VIEWER_STALE).toISOString();
       const { data: vs } = await admin.from("live_viewers").select("user_id").eq("live_id", liveId).is("left_at", null).gte("seen_at", since).limit(MAX_VIEWERS);
       const viewers = (vs || []).map((v: any) => v.user_id);
       const after = Number(b.after) || 0;
-      let q = admin.from("live_comments").select("id,user_id,kind,body,created_at").eq("live_id", liveId).gt("id", after).order("id", { ascending: false }).limit(40);
-      const { data: cs } = await q;
+      const { data: cs } = await admin.from("live_comments").select("id,user_id,kind,body,created_at").eq("live_id", liveId).gt("id", after).order("id", { ascending: false }).limit(40);
       const comments = (cs || []).reverse();
-      const pm = await profiles([live.host, ...comments.map((c: any) => c.user_id), ...(isHost ? viewers.slice(0, 30) : [])]);
+      const gs = await guestRows();
+      const stage = stageOf(gs);
+      const reqs = isHost ? gs.filter((g) => g.state === "requested").sort((x, y) => Date.parse(x.updated_at) - Date.parse(y.updated_at)) : [];
+      const mine = gs.find((g) => g.user_id === me);
+      const pm = await profiles([live.host, ...comments.map((c: any) => c.user_id), ...stage.map((p) => p.id), ...reqs.map((g) => g.user_id), ...(isHost ? viewers.slice(0, 30) : [])]);
       if (isHost && viewers.length > live.peak) await admin.from("lives").update({ peak: viewers.length }).eq("id", liveId);
+      const who = (id: string) => pm[id] || { id, name: "Circle user", avatar: "" };
       return json({
-        liveId, ended: !ok, title: live.title, gen: String(live.session_id || "").slice(-10), ready: (live.tracks || []).length > 0, startedAt: live.started_at, hearts: live.hearts,
-        host: pm[live.host] || { id: live.host, name: "Friend", avatar: "" },
+        liveId, ended: !ok, title: live.title, startedAt: live.started_at, hearts: live.hearts,
+        host: who(live.host),
         viewers: viewers.length,
         viewerList: isHost ? viewers.slice(0, 30).map((v: string) => pm[v]).filter(Boolean) : [],
-        comments: comments.map((c: any) => ({ id: c.id, kind: c.kind, body: c.body, at: c.created_at, user: pm[c.user_id] || { id: c.user_id, name: "Friend", avatar: "" } })),
+        stage: stage.map((p) => ({ ...who(p.id), host: p.host, sessionId: p.sessionId, tracks: p.tracks })),
+        guests: stage.length - (stage.length && stage[0].host ? 1 : 0), maxGuests: MAX_GUESTS,
+        requests: reqs.map((g) => who(g.user_id)),
+        myGuest: mine ? mine.state : null,
+        comments: comments.map((c: any) => ({ id: c.id, kind: c.kind, body: c.body, at: c.created_at, user: who(c.user_id) })),
       });
     }
 
@@ -191,25 +244,36 @@ Deno.serve(async (req) => {
         }
         return json(d);
       }
-      // the host's connection broke: a new SFU session for the same live (viewers see "gen" change and join again)
+      // the host's connection broke: a new SFU session for the same live (everybody pulls the new one)
       if (act === "restart") {
         if (live.ended_at) return json({ error: "live ended" }, 410);
         const s = await sfu("/sessions/new", "POST");
         await admin.from("lives").update({ session_id: s.sessionId, tracks: [], seen_at: now() }).eq("id", liveId);
         return json({ sessionId: s.sessionId });
       }
-      if (act === "renegotiate") return json(await sfu("/sessions/" + live.session_id + "/renegotiate", "PUT", { sessionDescription: { type: "answer", sdp: String(b.sdp) } }));
       if (act === "end") {
         await admin.from("lives").update({ ended_at: now() }).eq("id", liveId).is("ended_at", null);
+        await admin.from("live_guests").update({ state: "left", tracks: [], updated_at: now() }).eq("live_id", liveId).in("state", ["requested", "accepted", "joined"]);
         return json({ ok: true, peak: live.peak, hearts: live.hearts });
+      }
+      // answer a request to join, or take a guest out
+      if (act === "accept" || act === "decline" || act === "remove") {
+        const uid = String(b.userId || "");
+        if (!UUID.test(uid)) return json({ error: "bad user" }, 400);
+        const { data: g } = await admin.from("live_guests").select("state").eq("live_id", liveId).eq("user_id", uid).maybeSingle();
+        if (!g) return json({ error: "no such request" }, 404);
+        if (act === "accept") {
+          if (g.state !== "requested") return json({ error: "this request is no longer open" }, 409);
+          const gs = await guestRows();
+          if (gs.filter((x) => x.state === "accepted" || x.state === "joined").length >= MAX_GUESTS) return json({ error: "the live already has " + MAX_GUESTS + " guests" }, 409);
+          await admin.from("live_guests").update({ state: "accepted", updated_at: now() }).eq("live_id", liveId).eq("user_id", uid);
+        } else {
+          await admin.from("live_guests").update({ state: act === "decline" ? "declined" : "removed", tracks: [], updated_at: now() }).eq("live_id", liveId).eq("user_id", uid);
+        }
+        return json({ ok: true });
       }
     }
 
-    // anyone can watch, except people blocked either way
-    if (!isHost) {
-      const bl = await blockedSet();
-      if (bl.has(live.host)) return json({ error: "this live is not available" }, 403);
-    }
     if (!(await alive(live)) && !(isHost && !live.ended_at)) return json({ error: "this live has ended" }, 410);
 
     if (act === "watch" && !isHost) {
@@ -221,16 +285,68 @@ Deno.serve(async (req) => {
       const { data: before } = await admin.from("live_viewers").select("user_id").eq("live_id", liveId).eq("user_id", me).maybeSingle();
       await admin.from("live_viewers").upsert({ live_id: liveId, user_id: me, session_id: s.sessionId, seen_at: now(), left_at: null }, { onConflict: "live_id,user_id" });
       if (!before) await admin.from("live_comments").insert({ live_id: liveId, user_id: me, kind: "join", body: "" });
-      const d = await sfu("/sessions/" + s.sessionId + "/tracks/new", "POST", {
-        tracks: (live.tracks as string[]).map((tn) => ({ location: "remote", sessionId: live.session_id, trackName: tn })),
-      });
+      // a guest who joins again (new connection) must publish again
+      await admin.from("live_guests").update({ state: "accepted", session_id: null, tracks: [], updated_at: now() }).eq("live_id", liveId).eq("user_id", me).eq("state", "joined");
+      const stage = stageOf(await guestRows());
+      const want = stage.flatMap((p) => p.tracks.map((tn: string) => ({ sessionId: p.sessionId, trackName: tn })));
+      const d = await pullInto(s.sessionId, want, stage);
       return json({ ...d, sessionId: s.sessionId });
     }
 
-    if (act === "renegotiate" && !isHost) {
-      const { data: v } = await admin.from("live_viewers").select("session_id").eq("live_id", liveId).eq("user_id", me).maybeSingle();
-      if (!v || !v.session_id) return json({ error: "watch first" }, 409);
-      return json(await sfu("/sessions/" + v.session_id + "/renegotiate", "PUT", { sessionDescription: { type: "answer", sdp: String(b.sdp) } }));
+    // receive cameras that are new in the live (host or viewer; my own session)
+    if (act === "pull") {
+      const sid = await mySession();
+      if (!sid) return json({ error: "watch first" }, 409);
+      return json(await pullInto(sid, b.tracks || [], stageOf(await guestRows())));
+    }
+    if (act === "renegotiate") {
+      const sid = await mySession();
+      if (!sid) return json({ error: "watch first" }, 409);
+      return json(await sfu("/sessions/" + sid + "/renegotiate", "PUT", { sessionDescription: { type: "answer", sdp: String(b.sdp) } }));
+    }
+    // stop receiving cameras that left
+    if (act === "close") {
+      const sid = await mySession();
+      const mids = (b.mids || []).map(String).slice(0, 40);
+      if (!sid || !mids.length) return json({ ok: true });
+      try { return json(await sfu("/sessions/" + sid + "/tracks/close", "PUT", { tracks: mids.map((m: string) => ({ mid: m })), force: true })); }
+      catch (_e) { return json({ ok: true }); }
+    }
+
+    if (!isHost) {
+      // ask the host to join the live
+      if (act === "request") {
+        const { data: v } = await admin.from("live_viewers").select("user_id").eq("live_id", liveId).eq("user_id", me).maybeSingle();
+        if (!v) return json({ error: "watch first" }, 409);
+        const gs = await guestRows();
+        if (gs.filter((x) => x.state === "accepted" || x.state === "joined").length >= MAX_GUESTS) return json({ error: "the live already has " + MAX_GUESTS + " guests" }, 409);
+        const mine = gs.find((g) => g.user_id === me);
+        if (mine) return json({ ok: true, state: mine.state });
+        await admin.from("live_guests").upsert({ live_id: liveId, user_id: me, state: "requested", session_id: null, tracks: [], created_at: now(), updated_at: now() }, { onConflict: "live_id,user_id" });
+        await admin.from("live_comments").insert({ live_id: liveId, user_id: me, kind: "request", body: "" });
+        return json({ ok: true, state: "requested" });
+      }
+      if (act === "cancel") {
+        await admin.from("live_guests").update({ state: "cancelled", updated_at: now() }).eq("live_id", liveId).eq("user_id", me).eq("state", "requested");
+        return json({ ok: true });
+      }
+      // accepted guest: send my camera + mic on my viewer session
+      if (act === "guest_publish") {
+        const { data: g } = await admin.from("live_guests").select("state").eq("live_id", liveId).eq("user_id", me).maybeSingle();
+        if (!g || (g.state !== "accepted" && g.state !== "joined")) return json({ error: "the host has not let you in" }, 403);
+        const sid = await mySession();
+        if (!sid) return json({ error: "watch first" }, 409);
+        const tracks = (b.tracks || []).slice(0, 2).map((t: any) => ({ location: "local", mid: String(t.mid), trackName: "g" + me.replace(/-/g, "").slice(0, 12) + "-" + String(t.kind).replace(/[^a-z]/g, "") }));
+        const d = await sfu("/sessions/" + sid + "/tracks/new", "POST", { sessionDescription: { type: "offer", sdp: String(b.sdp) }, tracks });
+        const first = g.state !== "joined";
+        await admin.from("live_guests").update({ state: "joined", session_id: sid, tracks: tracks.map((t: any) => t.trackName), updated_at: now() }).eq("live_id", liveId).eq("user_id", me);
+        if (first) await admin.from("live_comments").insert({ live_id: liveId, user_id: me, kind: "guest", body: "" });
+        return json(d);
+      }
+      if (act === "guest_leave") {
+        await admin.from("live_guests").update({ state: "left", tracks: [], updated_at: now() }).eq("live_id", liveId).eq("user_id", me).in("state", ["requested", "accepted", "joined"]);
+        return json({ ok: true });
+      }
     }
 
     if (act === "comment") {
@@ -241,14 +357,14 @@ Deno.serve(async (req) => {
     }
     if (act === "heart") {
       const n = Math.max(1, Math.min(10, Number(b.count) || 1));
-      await admin.rpc("live_add_hearts", { lid: liveId, n }).then(async (r: any) => {
-        if (r.error) await admin.from("lives").update({ hearts: (live.hearts || 0) + n }).eq("id", liveId);
-      });
+      const r = await admin.rpc("live_add_hearts", { lid: liveId, n });
+      if (r.error) await admin.from("lives").update({ hearts: (live.hearts || 0) + n }).eq("id", liveId);
       await admin.from("live_comments").insert({ live_id: liveId, user_id: me, kind: "heart", body: String(n) });
       return json({ ok: true });
     }
     if (act === "leave" && !isHost) {
       await admin.from("live_viewers").update({ left_at: now() }).eq("live_id", liveId).eq("user_id", me);
+      await admin.from("live_guests").update({ state: "left", tracks: [], updated_at: now() }).eq("live_id", liveId).eq("user_id", me).in("state", ["requested", "accepted", "joined"]);
       return json({ ok: true });
     }
     return json({ error: "unknown action" }, 400);
