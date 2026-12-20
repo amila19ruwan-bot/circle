@@ -378,6 +378,8 @@ jobs:
                   Log.i(TAG, "socket open");
                             join();
                   beat(++beatGen);
+                  /* v76: TURN details are fetched now, so a call does not wait for them */
+                  try { final String tk = token; if (tk != null) new Thread(() -> NativeCall.loadIce(tk)).start(); } catch (Exception e) { }
                   { java.util.List<Object[]> fq; synchronized (offlineQ) { fq = new java.util.ArrayList<>(offlineQ); offlineQ.clear(); }
                     for (Object[] o : fq) sendTo((String) o[0], (JSONObject) o[1]); }
                 }
@@ -539,6 +541,8 @@ jobs:
             if (id.isEmpty() || from.isEmpty() || appCtx == null) return;
             /* our own ring echoed back to us (we joined the friend's channel to send): never ring ourselves */
             if (from.equals(NativeSignal.userId)) return;
+            /* v76: while the phone rings, TURN details are fetched, so accepting is quick */
+            try { final String tk = NativeSignal.token; if (tk != null) new Thread(() -> NativeCall.loadIce(tk)).start(); } catch (Exception e) { }
             /* we also hear the calls sent to friends whose channel we joined earlier: only a ring addressed to us rings us */
             String to = inner.optString("to", "");
             if (!to.isEmpty() && NativeSignal.userId != null && !to.equals(NativeSignal.userId)) return;
@@ -666,10 +670,12 @@ jobs:
               end();
             }
             static void loadIce(String accessToken) {
+              synchronized (iceLock) {
               /* TURN details are reused for 10 minutes, so the next call starts at once */
               if (!stunOnly && iceAt > 0 && System.currentTimeMillis() - iceAt < 600000L && ice.size() > 1) return;
-              ice = new ArrayList<>();
-              ice.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+              /* v76: build the list on the side, so a call that starts right now never sees a half-made list */
+              List<PeerConnection.IceServer> n = new ArrayList<>();
+              n.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
               try {
                 RequestBody body = RequestBody.create("{}", okhttp3.MediaType.parse("application/json"));
                 Request req = new Request.Builder()
@@ -679,32 +685,43 @@ jobs:
                   .header("Authorization", "Bearer " + accessToken)
                   .build();
                 try (Response r = http.newCall(req).execute()) {
-                  if (!r.isSuccessful() || r.body() == null) { Log.w(TAG, "turn " + r.code()); return; }
+                  if (!r.isSuccessful() || r.body() == null) { Log.w(TAG, "turn " + r.code()); if (stunOnly) ice = n; return; }
                   JSONObject j = new JSONObject(r.body().string());
                   JSONArray list = j.optJSONArray("iceServers");
                   if (list == null) list = j.optJSONArray("ice_servers");
-                  if (list == null) return;
+                  if (list == null) { if (stunOnly) ice = n; return; }
                   for (int i = 0; i < list.length(); i++) {
                     JSONObject s = list.getJSONObject(i);
                     JSONArray urls = s.optJSONArray("urls");
                     List<String> u = new ArrayList<>();
                     if (urls != null) { for (int k = 0; k < urls.length(); k++) u.add(urls.getString(k)); }
                     else u.add(s.getString("urls"));
+                    /* v76 (same as the web call, v74): Cloudflare sends ~8 addresses and each one makes its own relay candidate, which made connecting slow.
+                       Keep STUN, TURN udp 3478 and TURNS 443 (the fallback for blocked networks). */
+                    List<String> keep = new ArrayList<>();
+                    for (String x : u) {
+                      if (x.matches(".*:53(\\?.*)?$")) continue;
+                      if (x.startsWith("stun:") || x.matches("turn:.*:3478\\?transport=udp.*") || x.matches("turns:.*:443.*")) keep.add(x);
+                    }
+                    if (!keep.isEmpty()) u = keep;
                     PeerConnection.IceServer.Builder b = PeerConnection.IceServer.builder(u);
                     if (s.has("username")) b.setUsername(s.getString("username"));
                     if (s.has("credential")) b.setPassword(s.getString("credential"));
-                    ice.add(b.createIceServer());
+                    n.add(b.createIceServer());
                   }
-                  stunOnly = false; iceAt = System.currentTimeMillis();
+                  ice = n; stunOnly = false; iceAt = System.currentTimeMillis();
                 }
               } catch (Exception e) {
                 Log.w(TAG, "turn failed, STUN only: " + e);
+                if (stunOnly) ice = n;
+              }
               }
             }
 
             /* the callee side: accept, then wait for the caller's offer */
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
+              isCaller = false; synchronized (candLog) { candLog.clear(); } synchronized (NativeCall.class) { pendRemote.clear(); }
               callId = cid; peerId = from; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
@@ -732,7 +749,7 @@ jobs:
               cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
               pc = pcf.createPeerConnection(cfg, new PeerConnection.Observer() {
                 public void onSignalingChange(PeerConnection.SignalingState s) { Log.i(TAG, "signaling " + s); }
-                public void onIceConnectionChange(PeerConnection.IceConnectionState s) { Log.i(TAG, "ice " + s); NativeCallActivity.status("ICE " + s); }
+                public void onIceConnectionChange(PeerConnection.IceConnectionState s) { Log.i(TAG, "ice " + s); NativeCallActivity.status("ICE " + s); iceWatch(s); }
                 public void onIceConnectionReceivingChange(boolean b) { }
                 public void onIceGatheringChange(PeerConnection.IceGatheringState s) { }
                 public void onIceCandidate(IceCandidate c) { sendIce(c); }
@@ -765,6 +782,48 @@ jobs:
               pc.addTrack(aTrack, Collections.singletonList("circle"));
               /* local camera: a video call starts it now; an audio call gets a video track that is off until the camera button is tapped */
               if (video) startCamera(ctx); else prepareVideoTrack();
+            }
+
+            /* v76: the connection dropped (wifi <-> mobile data, weak signal): the caller starts a new ICE round so the picture comes back, instead of staying frozen or black */
+            static void iceWatch(final PeerConnection.IceConnectionState s) {
+              final String cid = callId;
+              if (cid == null || !isCaller) return;
+              if (s == PeerConnection.IceConnectionState.FAILED) restartIceNow(cid);
+              else if (s == PeerConnection.IceConnectionState.DISCONNECTED) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                  PeerConnection p = pc;
+                  if (p == null || callId == null || !cid.equals(callId)) return;
+                  PeerConnection.IceConnectionState now = p.iceConnectionState();
+                  if (now == PeerConnection.IceConnectionState.DISCONNECTED || now == PeerConnection.IceConnectionState.FAILED) restartIceNow(cid);
+                }, 4000L);
+              }
+            }
+            static void restartIceNow(final String cid) {
+              new Thread(() -> {
+                try {
+                  final PeerConnection p = pc;
+                  if (p == null || callId == null || !cid.equals(callId) || !outAnswered) return;
+                  if (p.signalingState() != PeerConnection.SignalingState.STABLE) return;
+                  p.restartIce();
+                  p.createOffer(new SdpObserverAdapter() {
+                    public void onCreateSuccess(final SessionDescription o0) {
+                      final SessionDescription o = hd(o0);
+                      p.setLocalDescription(new SdpObserverAdapter() {
+                        public void onSetSuccess() {
+                          final String prev = lastAnswerSdp;
+                          new Thread(() -> {
+                            for (int i = 0; i < 6 && callId != null && cid.equals(callId) && prev.equals(lastAnswerSdp); i++) {
+                              try { sendTo(new JSONObject().put("type", "offer").put("callId", cid)
+                                    .put("sdp", new JSONObject().put("type", "offer").put("sdp", o.description))); } catch (Exception e) { }
+                              try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                            }
+                          }).start();
+                        }
+                      }, o);
+                    }
+                  }, new MediaConstraints());
+                } catch (Throwable t) { Log.w(TAG, "restart ice " + t); }
+              }).start();
             }
 
             static void startCamera(Context ctx) {
@@ -805,6 +864,7 @@ jobs:
               SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
               pc.setRemoteDescription(new SdpObserverAdapter() {
                 public void onSetSuccess() {
+                  flushRemoteIce();
                   pc.createAnswer(new SdpObserverAdapter() {
                     public void onCreateSuccess(final SessionDescription ans0) {
                       final SessionDescription ans = hd(ans0);
@@ -813,6 +873,7 @@ jobs:
                           try {
                             JSONObject sd = new JSONObject().put("type", "answer").put("sdp", ans.description);
                             sendTo(new JSONObject().put("type", "answer").put("callId", callId).put("sdp", sd));
+                            resendCandsLater(callId, 1500L); resendCandsLater(callId, 4000L);
                           } catch (Exception e) { Log.w(TAG, "answer " + e); }
                         }
                       }, ans);
@@ -822,22 +883,47 @@ jobs:
               }, offer);
             }
 
-            /* remote ICE candidates from the caller */
+            /* remote ICE candidates: kept in a list until the remote description is set, then added (v76: early ones used to be dropped) */
             public static synchronized void onIce(JSONObject p) {
-              if (pc == null) return;
+              if (callId == null) return;
               try {
+                String oc = p.optString("callId", "");
+                if (!oc.isEmpty() && !oc.equals(callId)) return;
                 JSONArray cs = p.optJSONArray("cands");
                 if (cs == null) return;
                 for (int i = 0; i < cs.length(); i++) {
                   JSONObject c = cs.getJSONObject(i);
-                  pc.addIceCandidate(new IceCandidate(c.optString("sdpMid", "0"), c.optInt("sdpMLineIndex", 0), c.getString("candidate")));
+                  IceCandidate ic = new IceCandidate(c.optString("sdpMid", "0"), c.optInt("sdpMLineIndex", 0), c.getString("candidate"));
+                  if (pc != null && pc.getRemoteDescription() != null) pc.addIceCandidate(ic); else pendRemote.add(ic);
                 }
               } catch (Exception e) { Log.w(TAG, "ice " + e); }
+            }
+            static synchronized void flushRemoteIce() {
+              if (pc == null || pc.getRemoteDescription() == null) return;
+              for (IceCandidate ic : pendRemote) { try { pc.addIceCandidate(ic); } catch (Exception e) { } }
+              pendRemote.clear();
+            }
+            /* all our candidates again as one message (the other side ignores the ones it already has) */
+            static void sendAllCands(String cid) {
+              try {
+                JSONArray a = new JSONArray();
+                synchronized (candLog) { for (JSONObject j : candLog) a.put(j); }
+                if (a.length() == 0) return;
+                sendTo(new JSONObject().put("type", "ice").put("callId", cid).put("cands", a));
+              } catch (Exception e) { Log.w(TAG, "send all ice " + e); }
+            }
+            static void resendCandsLater(final String cid, long ms) {
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (callId != null && cid.equals(callId) && NativeCallActivity.connectedAt == 0) sendAllCands(cid);
+              }, ms);
             }
 
             static void sendIce(IceCandidate c) {
               try {
                 JSONObject cj = new JSONObject().put("candidate", c.sdp).put("sdpMid", c.sdpMid).put("sdpMLineIndex", c.sdpMLineIndex);
+                synchronized (candLog) { candLog.add(cj); }
+                /* the caller keeps its candidates until the other phone accepted: onAccept sends them (before this they were lost) */
+                if (isCaller && !outAccepted) return;
                 sendTo(new JSONObject().put("type", "ice").put("callId", callId).put("cands", new JSONArray().put(cj)));
               } catch (Exception e) { Log.w(TAG, "send ice " + e); }
             }
@@ -1024,6 +1110,12 @@ jobs:
             }
             /* ---- outgoing call (we ring; when the other phone accepts we send the offer) ---- */
             static volatile boolean outAccepted, outAnswered, outReady;
+            /* v76: ICE candidates that arrive before the connection is ready are kept, not thrown away */
+            static final java.util.List<IceCandidate> pendRemote = new ArrayList<>();
+            /* every candidate we made in this call (sent again later in case the first copy was lost) */
+            static final java.util.List<JSONObject> candLog = new ArrayList<>();
+            static volatile boolean isCaller;
+            static final Object iceLock = new Object();
             static volatile String pendingOffer;
 
             /* caller side: ringback tone from the call start until the other person answers */
@@ -1050,6 +1142,7 @@ jobs:
               callId = cid; peerId = peer; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               outAccepted = false; outAnswered = false; outReady = false; pendingOffer = null;
+              isCaller = true; synchronized (candLog) { candLog.clear(); } synchronized (NativeCall.class) { pendRemote.clear(); }
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               diagRoute("start");
@@ -1103,14 +1196,19 @@ jobs:
               NativeCallActivity.status("Accepted");
               new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> giveUp(cid, "Could not connect the call. Try again."), 25000L);
               new Thread(() -> {
+                int n = 0;
                 while (callId != null && cid.equals(callId) && !outAnswered) {
                   String o = pendingOffer;
                   if (o != null) {
                     try { sendTo(new JSONObject().put("type", "offer").put("callId", cid)
                           .put("sdp", new JSONObject().put("type", "offer").put("sdp", o))); } catch (Exception e) { }
+                    /* the candidates made while it was ringing go out now, and again every 2 seconds until the answer */
+                    if (n % 5 == 0) sendAllCands(cid);
+                    n++;
                   }
                   try { Thread.sleep(400); } catch (InterruptedException e) { return; }
                 }
+                resendCandsLater(cid, 1000L); resendCandsLater(cid, 3500L);
               }).start();
             }
 
@@ -1123,7 +1221,7 @@ jobs:
                 if (sdp.equals(lastAnswerSdp)) return; /* the same answer twice (socket + REST copy) */
                 lastAnswerSdp = sdp;
                 outAnswered = true;
-                pc.setRemoteDescription(new SdpObserverAdapter(), new SessionDescription(SessionDescription.Type.ANSWER, sdp));
+                pc.setRemoteDescription(new SdpObserverAdapter() { public void onSetSuccess() { flushRemoteIce(); } }, new SessionDescription(SessionDescription.Type.ANSWER, sdp));
                 NativeCallActivity.status("Connecting");
               } catch (Exception e) { Log.w(TAG, "answer in: " + e); }
             }
@@ -1134,6 +1232,7 @@ jobs:
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
+              pendRemote.clear(); synchronized (candLog) { candLog.clear(); }
               callId = null; peerId = null;
               try { audioRestore(NativeSignal.appCtx); } catch (Exception e) { }
               NativeCallActivity.closeScreen();
@@ -1547,7 +1646,9 @@ jobs:
             static void status(final String t0) {
               String t = t0 == null ? "" : t0;
               int rank;
-              if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED") || t.contains("Video received")) { t = "Connected"; rank = 4; }
+              /* v76: only a real connection counts. "Video received" alone (before the line is up) used to show "Connected" with a black picture */
+              if (t.contains("ICE CONNECTED") || t.contains("ICE COMPLETED")) { t = "Connected"; rank = 4; }
+              else if (t.contains("Video received")) { t = "Connecting"; rank = 3; }
               else if (t.equals("Calling...")) { t = "Calling"; rank = 1; }
               else if (t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
               else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.equals("Got: accept") || t.equals("Got: offer") || t.equals("Got: answer")) { t = "Connecting"; rank = 3; }
