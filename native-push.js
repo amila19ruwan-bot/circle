@@ -137,9 +137,14 @@
   function atTop(el) {
     /* the live screen fills the whole screen: swiping down there means "the live before", never a refresh */
     if (document.getElementById("lv-ui")) return false;
+    /* the touched post or row may have been redrawn (feed / live row refresh) and is no longer on the page:
+       then its scrolled parents cannot be found, so also check the main page box itself */
+    if (el && !el.isConnected) el = null;
     for (; el && el !== document.documentElement; el = el.parentElement) {
       if (el.scrollTop > 0) return false;
     }
+    const m = document.getElementById("main");
+    if (m && m.scrollTop > 0) return false;
     const se = document.scrollingElement;
     return !(se && se.scrollTop > 0);
   }
