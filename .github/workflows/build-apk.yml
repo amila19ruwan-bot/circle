@@ -2901,6 +2901,13 @@ jobs:
                   NativeSignal.freshenToken(() -> runOnUiThread(() -> LiveCall.openViewer(MainActivity.this, id)));
                   return true;
                 }
+                /* the live feed page (TikTok style, Friends / All tabs) */
+                @JavascriptInterface
+                public boolean liveFeed() {
+                  if (NativeCall.callId != null || GroupCall.active()) return false;
+                  NativeSignal.freshenToken(() -> runOnUiThread(() -> LiveCall.openFeed(MainActivity.this, null)));
+                  return true;
+                }
                 @JavascriptInterface
                 public boolean hasLive() { return true; }
                 /* the web page created a group call: run it in the native call screen */
