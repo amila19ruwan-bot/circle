@@ -2885,6 +2885,24 @@ jobs:
                 public void showGroup() {
                   runOnUiThread(() -> { try { startActivity(new android.content.Intent(MainActivity.this, GroupCall.Screen.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); } catch (Exception e) { } });
                 }
+                /* Circle Live: go live / watch a friend's live, in the native live screen */
+                @JavascriptInterface
+                public boolean startLive(String title) {
+                  final String t = title;
+                  final boolean[] ok = { !(NativeCall.callId != null || GroupCall.active()) };
+                  if (!ok[0]) return false;
+                  NativeSignal.freshenToken(() -> runOnUiThread(() -> LiveCall.openHost(MainActivity.this, t)));
+                  return true;
+                }
+                @JavascriptInterface
+                public boolean watchLive(String liveId) {
+                  if (NativeCall.callId != null || GroupCall.active() || liveId == null || liveId.isEmpty()) return false;
+                  final String id = liveId;
+                  NativeSignal.freshenToken(() -> runOnUiThread(() -> LiveCall.openViewer(MainActivity.this, id)));
+                  return true;
+                }
+                @JavascriptInterface
+                public boolean hasLive() { return true; }
                 /* the web page created a group call: run it in the native call screen */
                 @JavascriptInterface
                 public boolean startGroup(String callId, String kind) {
@@ -3837,13 +3855,15 @@ jobs:
               boolean video = i != null && i.getBooleanExtra("video", false);
               boolean dialing = i != null && i.getBooleanExtra("dialing", false);
               boolean group = i != null && i.getBooleanExtra("group", false);
+              boolean live = i != null && i.getBooleanExtra("live", false);
               if (i != null && i.getBooleanExtra("keep", false)) { name = lastName; video = lastVideo; group = lastGroup; }
               else { lastName = name; lastVideo = video; lastGroup = group; }
               NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
               if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel("ongoing_call", "Ongoing call", NotificationManager.IMPORTANCE_LOW));
               }
-              Intent open = new Intent(this, group ? GroupCall.Screen.class : NativeCallScreen.class)
+              if (i != null && i.getBooleanExtra("keep", false) && LiveCall.active()) live = true;
+              Intent open = new Intent(this, live ? LiveCall.Screen.class : (group ? GroupCall.Screen.class : NativeCallScreen.class))
                   .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
               int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
               PendingIntent pi = PendingIntent.getActivity(this, 21, open, pf);
@@ -3872,7 +3892,7 @@ jobs:
                   .setSmallIcon(R.drawable.ic_circle_mark)
                   .setLargeIcon(bigBm)
                   .setContentTitle(name)
-                  .setContentText(dialing ? "Calling\u2026 \u00B7 tap to return" : (video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return"))
+                  .setContentText(live ? "You are in a live \u00B7 tap to return" : dialing ? "Calling\u2026 \u00B7 tap to return" : (video ? "Video call in progress \u00B7 tap to return" : "Call in progress \u00B7 tap to return"))
                   .setOngoing(true)
                   .setUsesChronometer(true)
                   .setColor(0xFFE11D1D)
@@ -4212,6 +4232,7 @@ jobs:
             @Override
             public void onReceive(Context c, Intent i) {
               if ("com.circle.test.END_CALL".equals(i.getAction())) {
+                if (LiveCall.active()) { new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> LiveCall.stop(null)); return; }
                 MainActivity.endCallFromNative(c);
                 return;
               }
@@ -4896,6 +4917,9 @@ jobs:
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".GroupCall$Screen" android:exported="false"
                   android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+              <activity android:name=".LiveCall$Screen" android:exported="false" android:launchMode="singleTask"
+                  android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".IncomingCallActivity" android:exported="false"
                   android:launchMode="singleTask" android:excludeFromRecents="true"
@@ -5750,6 +5774,11 @@ jobs:
             }
           }
           JAVA
+
+      - name: Add native Live (imo-style live video)
+        run: |
+          cd app/android/app
+          cp "$GITHUB_WORKSPACE/android/LiveCall.java" src/main/java/com/circle/test/LiveCall.java
 
       - name: Set app icon from repo
         run: |
