@@ -247,3 +247,7 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 .pgrid.sm .ptxt{font-size:10px;padding:5px}
 .pgrid.sm .pvp{font-size:16px}
 .pgrid.sm img{pointer-events:none}
+
+/* call line in the chat list: calls made or answered green, missed calls red */
+.crow .last .clast.cok{color:#16a34a}
+.crow .last .clast.cmiss{color:#e5334b;font-weight:600}

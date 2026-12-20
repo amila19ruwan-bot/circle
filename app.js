@@ -1224,7 +1224,8 @@ async function renderInbox(quiet){
       const p = ppl[c.id]; if (!p) return "";
       const pinned = pins.includes(c.id), L = c.last, mine = L && L.sender === me.id;
       const callNew = c.call && (!L || c.call.t > (Date.parse(L.created_at) || 0));
-      const lastHtml = callNew ? `<span class="clast">${c.call.out ? "↗" : "↙"} ${c.call.kind === "video" ? "📹 Video call" : "📞 Voice call"}</span>` : L ? (mine && cfg.ticks ? `<span class="tkl s-${msgState(L)}">${tickHtml(msgState(L))}</span>` : "") + esc(L.body) : "Tap to send a message";
+      const missed = L && /^(📹|📞) Missed (video|voice) call$/.test(L.body || "");
+      const lastHtml = callNew ? `<span class="clast cok">${c.call.out ? "↗" : "↙"} ${c.call.kind === "video" ? "📹 Video call" : "📞 Voice call"}</span>` : L ? (mine && cfg.ticks ? `<span class="tkl s-${msgState(L)}">${tickHtml(msgState(L))}</span>` : "") + (missed ? `<span class="clast cmiss">${esc(L.body)}</span>` : esc(L.body)) : "Tap to send a message";
       const lastAt = callNew ? c.call.t : L ? L.created_at : 0;
       return `<div class="card crow${c.unread ? " un" : ""}" onclick="openChat('${c.id}')">${avOn(p)}<div class="mid"><div class="top"><span class="name">${esc(p.name)}</span><span class="tr"><span class="meta">${lastAt ? ago(lastAt) : ""}</span><button class="pinb${pinned ? " on" : ""}" onclick="event.stopPropagation();togglePin('${c.id}')" aria-label="Pin chat">📌</button></span></div><div class="last">${lastHtml}</div></div><div class="qcalls"><button class="qb grn" onclick="event.stopPropagation();callFromList('${c.id}','audio')" aria-label="Voice call">${ICON_PHONE}</button><button class="qb blu" onclick="event.stopPropagation();callFromList('${c.id}','video')" aria-label="Video call">${ICON_VIDEO}</button></div>${c.unread ? `<span class="ubadge">${c.unread > 9 ? "9+" : c.unread}</span>` : ""}</div>`;
     }).join("");
