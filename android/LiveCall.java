@@ -286,7 +286,7 @@ public class LiveCall {
           .put(new JSONObject().put("mid", tv.getMid()).put("kind", "video"));
         JSONObject r = api(act("publish").put("sdp", pc.getLocalDescription().description).put("tracks", tr));
         setRemote(pc, sd(r.getJSONObject("sessionDescription")));
-        ui.post(() -> { Screen sc = Screen.inst; if (sc != null) sc.setWait(null); });
+        ui.post(() -> { Screen s2 = Screen.inst; if (s2 != null) s2.setWait(null); });
       } catch (Exception e) { ui.post(() -> stop("Connection lost")); }
     });
   }
