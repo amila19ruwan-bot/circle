@@ -721,7 +721,7 @@ jobs:
             /* the callee side: accept, then wait for the caller's offer */
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
-              isCaller = false; synchronized (candLog) { candLog.clear(); } synchronized (NativeCall.class) { pendRemote.clear(); }
+              isCaller = false; synchronized (candLog) { candLog.clear(); } synchronized (pendRemote) { pendRemote.clear(); remoteSet = false; }
               callId = cid; peerId = from; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
@@ -894,14 +894,25 @@ jobs:
                 for (int i = 0; i < cs.length(); i++) {
                   JSONObject c = cs.getJSONObject(i);
                   IceCandidate ic = new IceCandidate(c.optString("sdpMid", "0"), c.optInt("sdpMLineIndex", 0), c.getString("candidate"));
-                  if (pc != null && pc.getRemoteDescription() != null) pc.addIceCandidate(ic); else pendRemote.add(ic);
+                  final PeerConnection p0 = pc;
+                  boolean now;
+                  synchronized (pendRemote) { now = remoteSet && p0 != null; if (!now) pendRemote.add(ic); }
+                  if (now) { try { p0.addIceCandidate(ic); } catch (Exception e) { } }
                 }
               } catch (Exception e) { Log.w(TAG, "ice " + e); }
             }
-            static synchronized void flushRemoteIce() {
-              if (pc == null || pc.getRemoteDescription() == null) return;
-              for (IceCandidate ic : pendRemote) { try { pc.addIceCandidate(ic); } catch (Exception e) { } }
-              pendRemote.clear();
+            /* v77: called from WebRTC's own thread when the other side's description is set.
+               It must never wait for the NativeCall lock (that froze calls: no connect, End Call stuck, "isn't responding"),
+               so the waiting candidates are added on a separate short thread with only the list's own lock. */
+            static volatile boolean remoteSet = false;
+            static void flushRemoteIce() {
+              final PeerConnection p0 = pc;
+              new Thread(() -> {
+                java.util.List<IceCandidate> todo;
+                synchronized (pendRemote) { remoteSet = true; todo = new ArrayList<>(pendRemote); pendRemote.clear(); }
+                if (p0 == null) return;
+                for (IceCandidate ic : todo) { try { p0.addIceCandidate(ic); } catch (Exception e) { } }
+              }).start();
             }
             /* all our candidates again as one message (the other side ignores the ones it already has) */
             static void sendAllCands(String cid) {
@@ -1142,7 +1153,7 @@ jobs:
               callId = cid; peerId = peer; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               outAccepted = false; outAnswered = false; outReady = false; pendingOffer = null;
-              isCaller = true; synchronized (candLog) { candLog.clear(); } synchronized (NativeCall.class) { pendRemote.clear(); }
+              isCaller = true; synchronized (candLog) { candLog.clear(); } synchronized (pendRemote) { pendRemote.clear(); remoteSet = false; }
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
               diagRoute("start");
@@ -1232,7 +1243,7 @@ jobs:
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
-              pendRemote.clear(); synchronized (candLog) { candLog.clear(); }
+              synchronized (pendRemote) { pendRemote.clear(); remoteSet = false; } synchronized (candLog) { candLog.clear(); }
               callId = null; peerId = null;
               try { audioRestore(NativeSignal.appCtx); } catch (Exception e) { }
               NativeCallActivity.closeScreen();
