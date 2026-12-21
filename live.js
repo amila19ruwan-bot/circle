@@ -43,6 +43,7 @@
     mail: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
     power: sv('<path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/>'),
     x: sv('<path d="M6 6l12 12M18 6L6 18"/>'),
+    menu: sv('<path d="M4 6h16M4 12h16M4 18h16"/>'),
   };
   let lives = [], lv = null, disc = null;
 
@@ -1162,8 +1163,8 @@
       key("flip", "", IC.flip, "Switch", "Switch front / back camera");
     if (lv.host){
       const on = guestsOn(), n = lv.requests.length;
-      return `<div class="lv-row3">${key("guests", n ? "wait" : on ? "blue" : "", IC.guests, "Guests", "Guests, requests and invitations", n ? String(n) : on + "/" + lv.maxGuests)}` +
-        `${key("set", "", IC.gear, "Settings", "Live settings")}<div class="big">${key("end", "red", IC.power, "End Live", "End live")}</div></div>`;
+      return `<div class="lv-row3">${key("set", "", IC.menu, "Settings", "Live settings")}` +
+        `${key("guests", n ? "wait" : on ? "blue" : "", IC.guests, "Guests", "Guests, requests and invitations", n ? String(n) : on + "/" + lv.maxGuests)}<div class="big">${key("end", "red", IC.power, "End Live", "End live")}</div></div>`;
     }
     if (lv.publishing) return `<div class="lv-tray">${media}</div><div class="big">${key("stage", "red", IC.stage, "Leave guest", "Leave the guest seat")}</div>`;
     return "";
