@@ -4615,6 +4615,33 @@ jobs:
               boolean video = "video".equals(callKind);
               if (callId != null && !callId.isEmpty()) CallHelper.nativeSeen.add(callId);
 
+              /* Answer tapped on the top banner: go straight to the call. No ringing page, no ring, no camera preview
+                 (the full Accept/Decline page used to flash up and then disappear). Only a short "Connecting" screen. */
+              if (in.getBooleanExtra("autoAccept", false)) {
+                FrameLayout q = new FrameLayout(this);
+                q.setBackgroundColor(0xFF0D0D12);
+                LinearLayout qc = new LinearLayout(this);
+                qc.setOrientation(LinearLayout.VERTICAL);
+                qc.setGravity(Gravity.CENTER_HORIZONTAL);
+                TextView qn = new TextView(this);
+                qn.setText(callerName == null || callerName.isEmpty() ? "Circle" : callerName);
+                qn.setTextColor(0xFFFFFFFF); qn.setTextSize(26); qn.setGravity(Gravity.CENTER);
+                qn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                TextView qs = new TextView(this);
+                qs.setText("Connecting\u2026");
+                qs.setTextColor(0xFFB8C2D9); qs.setTextSize(15); qs.setGravity(Gravity.CENTER);
+                qc.addView(qn); qc.addView(qs);
+                FrameLayout.LayoutParams qlp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+                qlp.topMargin = dp(140);
+                q.addView(qc, qlp);
+                setContentView(q);
+                h.postDelayed(new Runnable() {
+                  public void run() { if (!isFinishing()) { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); } }
+                }, 43000);
+                doAccept();
+                return;
+              }
+
               if (!CallHelper.isRinging()) CallHelper.startRing(getApplicationContext());
 
               FrameLayout root = new FrameLayout(this);
@@ -4887,14 +4914,23 @@ jobs:
                   }
                   if (NativeSignal.token != null && NativeSignal.userId != null) {
                     CallHelper.markDone(callId);
-                    NativeSignal.freshenToken(() -> {
+                    final Runnable go = () -> {
                       NativeCallActivity.peerName = getIntent().getStringExtra("callerName") == null ? "" : getIntent().getStringExtra("callerName");
                       NativeCall.answer(getApplicationContext(), callId, callerId, NativeSignal.userId, NativeSignal.token, "video".equals(callKind));
                       Intent ni = new Intent(IncomingCallActivity.this, NativeCallScreen.class);
-                      ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                       startActivity(ni);
                       finish();
-                    });
+                      overridePendingTransition(0, 0);
+                    };
+                    /* like WhatsApp: the login is still good, so open the call page at once (no waiting).
+                       Only an old login is refreshed first. */
+                    android.content.SharedPreferences spg = getSharedPreferences("circle_native", 0);
+                    String accg = spg.getString("access", null);
+                    if (accg != null && spg.getLong("exp", 0) * 1000L - System.currentTimeMillis() > 120000L) {
+                      NativeSignal.token = accg;
+                      go.run();
+                    } else NativeSignal.freshenToken(go);
                     return;
                   }
                   /* app was closed: the saved login is being loaded in the background. wait for it and answer natively, so the web page never opens */
