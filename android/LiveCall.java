@@ -900,6 +900,7 @@ public class LiveCall {
   static final String I_EYE = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
   static final String I_LIVE = "M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8M13 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z";
   static final String I_X = "M6 6l12 12M18 6L6 18";
+  static final String I_MENU = "M4 6h16M4 12h16M4 18h16";
   static final String I_SLASH = "M4 4l16 16";
   static final java.util.Set<String> FILLED = new java.util.HashSet<>(java.util.Arrays.asList(I_HEART, I_LIKE, I_SHARE));
   static class Icon extends android.graphics.drawable.Drawable {
@@ -1774,9 +1775,10 @@ public class LiveCall {
         ctlV.setVisibility(View.VISIBLE);
         int rowSz = narrow() ? 46 : 50;
         FrameLayout l1 = new FrameLayout(this), l2 = new FrameLayout(this), l3 = new FrameLayout(this);
-        l1.addView(ctl(I_GUESTS, "Guests", nReq > 0 ? G_WAIT : on > 0 ? G_BLUE : G_GLASS, false, nReq > 0 ? String.valueOf(nReq) : on + "/" + maxGuests, rowSz, 0, 0, v -> showGuestsPanel()),
-          new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
-        l2.addView(ctl(I_GEAR, "Settings", G_GLASS, false, null, rowSz, 0, 0, v -> showLiveSettings()), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
+        /* Settings (three lines) on the left edge, Guests in the middle, End Live on the right */
+        l1.addView(ctl(I_MENU, "Settings", G_GLASS, false, null, rowSz, 0, 0, v -> showLiveSettings()), new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
+        l2.addView(ctl(I_GUESTS, "Guests", nReq > 0 ? G_WAIT : on > 0 ? G_BLUE : G_GLASS, false, nReq > 0 ? String.valueOf(nReq) : on + "/" + maxGuests, rowSz, 0, 0, v -> showGuestsPanel()),
+          new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
         int bigSz = narrow() ? 54 : 60;
         l3.addView(ctl(I_END, "End Live", G_RED, false, null, bigSz, 18, 0, v -> askClose()), new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM));
         ctlV.addView(l1, new LinearLayout.LayoutParams(0, -2, 1f)); ctlV.addView(l2, new LinearLayout.LayoutParams(0, -2, 1f)); ctlV.addView(l3, new LinearLayout.LayoutParams(0, -2, 1f));
