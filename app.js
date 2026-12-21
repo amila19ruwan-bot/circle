@@ -33,7 +33,32 @@ const authStore = {
 })();
 /* backend moved: drop saved logins that belong to another Supabase project (they can never work here) */
 (function(){ try { const mine = "sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token"; [localStorage, sessionStorage].forEach(st => Object.keys(st).forEach(k => { if (/^sb-.*-auth-token$/.test(k) && k !== mine) st.removeItem(k); })); } catch (e) {} })();
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true } });
+/* APK: the page and the phone each keep a copy of the login. If the page's copy is refused (its refresh token was
+   already used by the phone, e.g. around an app update), try the phone's copy before giving up, instead of logging out. */
+async function loginFetch(input, init){
+  const r = await fetch(input, init);
+  try {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (r.ok || !/\/auth\/v1\/token\?grant_type=refresh_token/.test(url)) return r;
+    if (!window.CircleNative || !window.CircleNative.getSession) return r;
+    const n = JSON.parse(window.CircleNative.getSession() || "null");
+    if (!n || !n.refresh_token || !n.user) return r;
+    const sent = JSON.parse((init && init.body) || "{}").refresh_token;
+    if (n.refresh_token === sent) return r;
+    const k = Object.keys(localStorage).find(x => /^sb-.*-auth-token$/.test(x));
+    const w = k ? JSON.parse(localStorage.getItem(k) || "null") : null;
+    if (!w || !w.user || w.user.id !== n.user.id) return r; /* only the same person, and never after a deliberate log-out */
+    const r2 = await fetch(input, Object.assign({}, init, { body: JSON.stringify({ refresh_token: n.refresh_token }) }));
+    return r2.ok ? r2 : r;
+  } catch (e) { return r; }
+}
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: authStore, persistSession: true, autoRefreshToken: true }, global: { fetch: loginFetch } });
+/* APK: every time the page gets a new login, give the phone the same one at once (not a minute later),
+   so the phone never keeps an old, already-used refresh token */
+sb.auth.onAuthStateChange((ev, s) => {
+  if (!s || (ev !== "TOKEN_REFRESHED" && ev !== "SIGNED_IN")) return;
+  try { if (window.CircleNative && window.CircleNative.setSession) window.CircleNative.setSession(JSON.stringify(s)); } catch (e) {}
+});
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
 function offlineSession(){
