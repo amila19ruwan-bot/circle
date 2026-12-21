@@ -35,7 +35,30 @@ const authStore = {
 (function(){ try { const mine = "sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token"; [localStorage, sessionStorage].forEach(st => Object.keys(st).forEach(k => { if (/^sb-.*-auth-token$/.test(k) && k !== mine) st.removeItem(k); })); } catch (e) {} })();
 /* APK: the page and the phone each keep a copy of the login. If the page's copy is refused (its refresh token was
    already used by the phone, e.g. around an app update), try the phone's copy before giving up, instead of logging out. */
+/* one login refresh at a time: if several parts of the app ask to refresh together (or right after one finished),
+   they all share that one answer. This stops bursts of refreshes (rate limit) and re-use of an old refresh token (log-out). */
+const _rf = { at: 0, body: null, pending: null };
+function _rfResponse(b){
+  const o = JSON.parse(b);
+  if (o.expires_at) o.expires_in = Math.max(30, Math.round(o.expires_at - Date.now() / 1000));
+  return new Response(JSON.stringify(o), { status: 200, headers: { "Content-Type": "application/json" } });
+}
 async function loginFetch(input, init){
+  const url0 = typeof input === "string" ? input : (input && input.url) || "";
+  if (!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url0)) return loginFetch2(input, init);
+  try {
+    if (_rf.pending) { await _rf.pending.catch(() => {}); if (_rf.body) return _rfResponse(_rf.body); }
+    if (_rf.body && Date.now() - _rf.at < 20000) return _rfResponse(_rf.body);
+  } catch (e) {}
+  let done;
+  _rf.pending = new Promise(res => { done = res; });
+  try {
+    const r = await loginFetch2(input, init);
+    if (r.ok) { try { _rf.body = await r.clone().text(); _rf.at = Date.now(); } catch (e) {} } else _rf.body = null;
+    return r;
+  } finally { _rf.pending = null; done(); }
+}
+async function loginFetch2(input, init){
   const r = await fetch(input, init);
   try {
     const url = typeof input === "string" ? input : (input && input.url) || "";
