@@ -218,9 +218,8 @@ jobs:
                 boolean sameUser = oldUid.equals(s.getJSONObject("user").getString("id"));
                 if (sameUser && newExp > 0 && newExp < oldExp) {
                   /* the web page has an older login than the one saved here: give it the newer one */
-                  final String keep = sp0.getString("session", null);
-                  final WebView w0 = webRef;
-                  if (keep != null && w0 != null) h.post(() -> w0.evaluateJavascript("(function(){try{var k=Object.keys(localStorage).find(function(x){return /^sb-.*-auth-token$/.test(x);});if(k)localStorage.setItem(k," + JSONObject.quote(keep) + ");}catch(e){}})()", null));
+                  /* keep the newer one here; the page picks it up itself when it starts or when its own refresh is refused
+                     (writing into the page's storage from here raced with the page's own refresh and signed the user out) */
                   return;
                 }
                 if (sameUser && newExp == oldExp && newExp > 0) return;
@@ -230,10 +229,8 @@ jobs:
                   .putString("refresh", s.getString("refresh_token"))
                   .putString("uid", s.getJSONObject("user").getString("id"))
                   .putLong("exp", s.optLong("expires_at", 0)).apply();
-                /* a refresh rotates the refresh token: the web page must get the same session, or its copy goes stale
-                   and Supabase signs the user out (reuse of an old refresh token) */
-                final WebView wv = webRef;
-                if (wv != null) h.post(() -> wv.evaluateJavascript("(function(){try{var k=Object.keys(localStorage).find(function(x){return /^sb-.*-auth-token$/.test(x);});if(k)localStorage.setItem(k," + JSONObject.quote(s.toString()) + ");}catch(e){}})()", null));
+                /* the page is not written to from here: it reads this copy when it starts (app.js) and when its own refresh
+                   is refused (loginFetch). Two writers raced each other and sent an old refresh token, which signs the user out. */
               } catch (Exception e) { Log.w(TAG, "save session: " + e); }
             }
 
@@ -1889,14 +1886,27 @@ jobs:
             int smallH() { return smallW() * 4 / 3; }
 
             android.os.PowerManager.WakeLock proxLock;
+            /* screen goes off near the ear only on an audio call on the earpiece (not on speaker, not on video),
+               and only after the screen has been shown for a moment (a hand over the sensor at answer time made it black) */
+            void updateProx() {
+              try {
+                if (proxLock == null) return;
+                boolean want = NativeCallActivity.audioOnly && !NativeCallActivity.spkWanted && !isFinishing();
+                if (want && !proxLock.isHeld()) proxLock.acquire();
+                else if (!want && proxLock.isHeld()) proxLock.release();
+              } catch (Throwable e) { }
+            }
             @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
               /* audio call: when the phone is held to the ear, the screen turns off (proximity lock, like a normal phone call) */
               try {
                 android.os.PowerManager pmx = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-                if (pmx != null && NativeCallActivity.audioOnly) { proxLock = pmx.newWakeLock(0x00000020, "circle:prox"); proxLock.setReferenceCounted(false); proxLock.acquire(); }
+                if (pmx != null) { proxLock = pmx.newWakeLock(0x00000020, "circle:prox"); proxLock.setReferenceCounted(false); }
               } catch (Throwable e) { }
+              /* new Android versions ignore the old window flags: without these the call screen opens behind the lock screen (black) */
+              if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+              getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0D0D12));
               getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
@@ -1974,11 +1984,11 @@ jobs:
               final ImageView bVid = mkIcon(R.drawable.ic_video_cam, 0x66222233, 58);
               ImageView bEnd = mkIcon(R.drawable.ic_end_call, 0xFFDC2626, 58);
               bMute.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { muted = !muted; NativeCall.setMuted(muted); if (muteMarkV != null) muteMarkV.setVisibility(muted ? View.VISIBLE : View.GONE); paint(bMute, android.R.drawable.ic_btn_speak_now, muted); } });
-              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false); } });
+              bSpk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { spk = !spk; NativeCallActivity.spkWanted = spk; NativeCall.setSpeaker(NativeCallScreen.this, spk); paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false); updateProx(); } });
               bVid.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 videoOn = !videoOn;
                 boolean wasAudio = NativeCallActivity.audioOnly;
-                if (videoOn && wasAudio) { NativeCallActivity.audioOnly = false; NativeCall.enableCameraMidCall(getApplicationContext()); if (flipTopV != null) { flipTopV.setVisibility(View.VISIBLE); flipTopV.setAlpha(1f); } if (beautyTopV != null) { beautyTopV.setVisibility(View.VISIBLE); beautyTopV.setAlpha(1f); } }
+                if (videoOn && wasAudio) { NativeCallActivity.audioOnly = false; updateProx(); NativeCall.enableCameraMidCall(getApplicationContext()); if (flipTopV != null) { flipTopV.setVisibility(View.VISIBLE); flipTopV.setAlpha(1f); } if (beautyTopV != null) { beautyTopV.setVisibility(View.VISIBLE); beautyTopV.setAlpha(1f); } }
                 NativeCall.setVideoOn(videoOn); NativeCallActivity.localCamOff = !videoOn;
                 boolean selfBigNow = swapped || (NativeCallActivity.connectedAt <= 0 && !NativeCallActivity.audioOnly);
                 if (wasAudio || selfBigNow) { local.setTranslationX(0); local.setTranslationY(0); local.setVisibility(videoOn ? View.VISIBLE : View.GONE); layoutViews(); }
@@ -2081,6 +2091,7 @@ jobs:
               NativeCallActivity.spkWanted = spk;
               paint(bSpk, spk ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode, false);
               NativeCall.setSpeaker(this, spk);
+              new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::updateProx, 1500);
               TextView st = new TextView(this);
               st.setTextColor(0xFFFFFFFF);
               st.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
@@ -2818,6 +2829,12 @@ jobs:
                     NativeSignal.saveSession(j);
                     NativeSignal.applyToken(j);
                   } catch (Exception e) { }
+                }
+
+                @JavascriptInterface
+                public void clearSession() {
+                  try { getSharedPreferences("circle_native", 0).edit().remove("session").remove("access").remove("refresh").remove("uid").remove("exp").apply(); } catch (Exception e) { }
+                  NativeSignal.token = null;
                 }
 
                 @JavascriptInterface
@@ -4890,14 +4907,9 @@ jobs:
                   finish();
                 }
               };
-              KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-              if (Build.VERSION.SDK_INT >= 26 && km != null && km.isKeyguardLocked()) {
-                km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
-                  @Override public void onDismissSucceeded() { launch.run(); }
-                });
-              } else {
-                launch.run();
-              }
+              /* answer at once, like a normal phone call: the call screen shows above the lock screen.
+                 Waiting for an unlock first left a black screen when the unlock was cancelled or never shown. */
+              launch.run();
             }
 
             @Override
@@ -5532,6 +5544,7 @@ jobs:
                 installCrashReport();
                 super.onCreate(b);
                 inst = this;
+                if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
                 getWindow().setStatusBarColor(0xFF0D0D12);
                 LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0D0D12);
