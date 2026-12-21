@@ -35,8 +35,30 @@ const authStore = {
 (function(){ try { const mine = "sb-" + new URL(SUPABASE_URL).hostname.split(".")[0] + "-auth-token"; [localStorage, sessionStorage].forEach(st => Object.keys(st).forEach(k => { if (/^sb-.*-auth-token$/.test(k) && k !== mine) st.removeItem(k); })); } catch (e) {} })();
 /* APK: the page and the phone each keep a copy of the login. If the page's copy is refused (its refresh token was
    already used by the phone, e.g. around an app update), try the phone's copy before giving up, instead of logging out. */
+/* one refresh per refresh token: when several parts of the app ask at the same moment, they all share the same answer.
+   (Many refreshes at once made the server say "too many" or "already used", and that logged the user out.) */
+const refreshShared = new Map();
+function asResponse(o){ return new Response(o.body, { status: o.status, headers: { "Content-Type": "application/json" } }); }
+/* "too many requests" or no internet while refreshing is not a real log-out: answer "try again later" so the login is kept */
+function retryLater(){ return new Response(JSON.stringify({ error: "retry later" }), { status: 503, headers: { "Content-Type": "application/json" } }); }
 async function loginFetch(input, init){
-  const r = await fetch(input, init);
+  const url0 = typeof input === "string" ? input : (input && input.url) || "";
+  if (!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url0)) return fetch(input, init);
+  let rt = ""; try { rt = JSON.parse((init && init.body) || "{}").refresh_token || ""; } catch (e) {}
+  let job = refreshShared.get(rt);
+  if (!job){
+    job = refreshOnce(input, init).then(async r => ({ status: r.status, body: await r.text() }));
+    refreshShared.set(rt, job);
+    job.finally(() => setTimeout(() => { if (refreshShared.get(rt) === job) refreshShared.delete(rt); }, 15000));
+  }
+  let o;
+  try { o = await job; } catch (e) { return retryLater(); }
+  if (o.status === 429 || o.status >= 500) return retryLater();
+  return asResponse(o);
+}
+async function refreshOnce(input, init){
+  let r;
+  try { r = await fetch(input, init); } catch (e) { return retryLater(); }
   try {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     if (r.ok || !/\/auth\/v1\/token\?grant_type=refresh_token/.test(url)) return r;
@@ -59,6 +81,8 @@ sb.auth.onAuthStateChange((ev, s) => {
   if (!s || (ev !== "TOKEN_REFRESHED" && ev !== "SIGNED_IN")) return;
   try { if (window.CircleNative && window.CircleNative.setSession) window.CircleNative.setSession(JSON.stringify(s)); } catch (e) {}
 });
+/* deliberate log-out: the phone forgets its copy of the login too (otherwise an old copy could come back later) */
+function nativeForget(){ try { if (window.CircleNative && window.CircleNative.clearSession) window.CircleNative.clearSession(); } catch (e) {} }
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
 function offlineSession(){
@@ -243,11 +267,12 @@ async function deleteAccount(){
     if (error || !data || !data.ok) { alert("Could not delete the account: " + ((error && error.message) || (data && data.error) || "unknown error")); return location.reload(); }
   } catch (e) { alert("Could not delete the account. Check your internet and try again."); return location.reload(); }
   try { sessionStorage.removeItem("circle_view"); localStorage.removeItem("circle_me"); } catch (e) {}
+  nativeForget();
   try { await sb.auth.signOut(); } catch (e) {}
   alert("Your account has been deleted.");
   location.reload();
 }
-async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
+async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} nativeForget(); await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
 
 /* ---------- boot ---------- */
 async function boot(user){
@@ -1819,6 +1844,7 @@ function statusBlockMsg(p){
 }
 async function forceLogout(msg){
   try { sessionStorage.setItem("circle_block_msg", msg); } catch (e) {}
+  nativeForget();
   try { await sb.auth.signOut(); } catch (e) {}
   try { history.replaceState(null, ""); } catch (e) {}
   location.reload();
