@@ -865,6 +865,7 @@ public class LiveCall {
     else stopQuiet();
     try { NativeCall.audioRestore(ctx); } catch (Exception e) { }
     try { ctx.stopService(new Intent(ctx, CallService.class)); } catch (Exception e) { }
+    Mini.hide();
     Screen sc = Screen.inst; if (sc != null) sc.finish();
     liveId = null;
   }
@@ -875,21 +876,242 @@ public class LiveCall {
     stopLocalMedia();
   }
 
+  /* ---------- line icons (white, like the reference): SVG path data drawn on a 24x24 box ---------- */
+  static final String I_CAM = "M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15.5 12.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0z";
+  static final String I_MIC = "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3";
+  static final String I_FLIP = "M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4";
+  static final String I_GUESTS = "M12.5 8a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0zM2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M19.5 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0zM18 14c2.5.4 4 2.2 4 5";
+  static final String I_INVITE = "M13.5 8a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0zM3.5 20c0-3.5 3-6 6.5-6 1.5 0 2.9.5 4 1.3M19 14v6M16 17h6";
+  static final String I_HAND = "M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 8-7 8-3 0-4.5-1.5-6-4l-2-3.5a1.5 1.5 0 0 1 2.5-1.6L8 15";
+  static final String I_BEAUTY = "M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z";
+  static final String I_GEAR = "M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
+  static final String I_GIFT = "M4 8h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-4-5-1.5S10 8 12 8zM12 8c1.5-3 5-4 5-1.5S14 8 12 8z";
+  static final String I_SHARE = "M14 5l7 7-7 7v-4c-5 0-8.5 1.5-11 5 1-5.5 4-10 11-11z";
+  static final String I_HEART = "M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z";
+  static final String I_LIKE = "M2 10h4v11H2zM8 21V10l5-7c1.5 0 2.5 1 2.2 2.6L14.5 9H20a2 2 0 0 1 2 2.3l-1.4 7.8A2.4 2.4 0 0 1 18.3 21z";
+  static final String I_SMILE = "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0zM8 14s1.5 2 4 2 4-2 4-2M9 9.5h.01M15 9.5h.01";
+  static final String I_CHAT = "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z";
+  static final String I_SEND = "M4 12l16-8-6 16-2.5-6.5zM11.5 13.5L20 4";
+  static final String I_END = "M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0";
+  static final String I_LEAVE = "M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8M11 12h10M17 8l4 4-4 4";
+  static final String I_STAGE = "M12 4v10M7 9l5 5 5-5M5 20h14";
+  static final String I_WAIT = "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0zM12 7v5l3 2";
+  static final String I_MAIL = "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 7l9 6 9-6";
+  static final String I_EYE = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
+  static final String I_LIVE = "M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8M13 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z";
+  static final String I_X = "M6 6l12 12M18 6L6 18";
+  static final String I_SLASH = "M4 4l16 16";
+  static final java.util.Set<String> FILLED = new java.util.HashSet<>(java.util.Arrays.asList(I_HEART, I_LIKE, I_SHARE));
+  static class Icon extends android.graphics.drawable.Drawable {
+    final android.graphics.Path path; final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    android.graphics.Path slash; final android.graphics.Paint sp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    Icon(String d, int color) {
+      android.graphics.Path pp;
+      try { pp = androidx.core.graphics.PathParser.createPathFromPathData(d); } catch (Throwable e) { pp = new android.graphics.Path(); }
+      path = pp;
+      p.setColor(color); p.setStrokeWidth(2f); p.setStrokeCap(android.graphics.Paint.Cap.ROUND); p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+      p.setStyle(FILLED.contains(d) ? android.graphics.Paint.Style.FILL : android.graphics.Paint.Style.STROKE);
+    }
+    /* "off": a red line across the icon (Cam off, Mic off) */
+    Icon off() {
+      try { slash = androidx.core.graphics.PathParser.createPathFromPathData(I_SLASH); } catch (Throwable e) { slash = null; }
+      sp.setColor(0xFFFF4D6D); sp.setStrokeWidth(2.6f); sp.setStrokeCap(android.graphics.Paint.Cap.ROUND); sp.setStyle(android.graphics.Paint.Style.STROKE);
+      return this;
+    }
+    @Override public void draw(android.graphics.Canvas c) {
+      android.graphics.Rect b = getBounds();
+      float s = Math.min(b.width(), b.height()) / 24f;
+      c.save();
+      c.translate(b.left + (b.width() - 24 * s) / 2f, b.top + (b.height() - 24 * s) / 2f);
+      c.scale(s, s);
+      c.drawPath(path, p);
+      if (slash != null) c.drawPath(slash, sp);
+      c.restore();
+    }
+    @Override public void setAlpha(int a) { p.setAlpha(a); }
+    @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
+    @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+  }
+
+  /* ---------- profile photos (small, kept in memory) ---------- */
+  static final Map<String, Bitmap> photos = new HashMap<>();
+  static final Map<String, List<ImageView>> photoWait = new HashMap<>();
+  static void photoInto(final ImageView v, final String url) {
+    if (url == null || url.isEmpty()) { v.setTag(null); v.setImageDrawable(null); return; }
+    if (url.equals(v.getTag())) return;
+    v.setTag(url);
+    Bitmap have; synchronized (photos) { have = photos.get(url); }
+    if (have != null) { v.setImageBitmap(have); return; }
+    v.setImageDrawable(null);
+    /* one download per photo, however many places show it */
+    synchronized (photoWait) {
+      List<ImageView> w = photoWait.get(url);
+      if (w != null) { w.add(v); return; }
+      w = new ArrayList<>(); w.add(v); photoWait.put(url, w);
+    }
+    new Thread(() -> {
+      Bitmap got = null;
+      try {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(8000); c.setReadTimeout(8000);
+        byte[] data;
+        try (java.io.InputStream is = c.getInputStream()) { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[16384]; int n; while ((n = is.read(buf)) > 0) o.write(buf, 0, n); data = o.toByteArray(); }
+        BitmapFactory.Options op = new BitmapFactory.Options(); op.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, op);
+        int sample = 1; while (Math.max(op.outWidth, op.outHeight) / (sample * 2) >= 256) sample *= 2;
+        BitmapFactory.Options op2 = new BitmapFactory.Options(); op2.inSampleSize = sample;
+        got = BitmapFactory.decodeByteArray(data, 0, data.length, op2);
+        if (got != null) synchronized (photos) { if (photos.size() > 80) photos.clear(); photos.put(url, got); }
+      } catch (Throwable e) { }
+      final Bitmap bm = got;
+      final List<ImageView> w; synchronized (photoWait) { w = photoWait.remove(url); }
+      if (bm != null && w != null) ui.post(() -> { for (ImageView x : w) if (url.equals(x.getTag())) x.setImageBitmap(bm); });
+      else if (w != null) ui.post(() -> { for (ImageView x : w) if (url.equals(x.getTag())) x.setTag(null); });
+    }).start();
+  }
+
+  /* ---------- the small live window over Circle and over other apps (Back / Home) ---------- */
+  static class Mini {
+    static FrameLayout view; static WindowManager wm; static WindowManager.LayoutParams lp;
+    static SurfaceViewRenderer r; static VideoTrack shown; static View cover; static ImageView pic; static TextView letter;
+    static final Runnable tick = new Runnable() { public void run() {
+      if (view == null) return;
+      if (!active()) { hide(); return; }
+      VideoTrack want = track();
+      if (want != shown) {
+        try { if (shown != null) shown.removeSink(r); } catch (Exception e) { }
+        shown = want;
+        try { if (want != null) want.addSink(r); else r.clearImage(); } catch (Exception e) { }
+      }
+      cover.setVisibility(want == null ? View.VISIBLE : View.GONE);
+      try { r.setMirror(host && front); } catch (Exception e) { }
+      ui.postDelayed(this, 1000);
+    } };
+    /* the main picture: my camera (host), else the host's */
+    static VideoTrack track() {
+      if (host) return camOn ? vTrack : null;
+      String id = null;
+      synchronized (stage) { if (!stage.isEmpty()) id = stage.get(0).optString("id"); }
+      if (id == null) return null;
+      synchronized (remoteVid) { return remoteVid.get(id); }
+    }
+    static boolean show(final Context c) {
+      if (view != null) return true;
+      if (!active()) return false;
+      try {
+        final float d = c.getResources().getDisplayMetrics().density;
+        wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+        FrameLayout box = new FrameLayout(c);
+        box.setBackgroundColor(0xFF000000);
+        r = new SurfaceViewRenderer(c);
+        r.init(NativeCall.egl.getEglBaseContext(), null);
+        r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);
+        r.setZOrderMediaOverlay(true);
+        box.addView(r, new FrameLayout.LayoutParams(-1, -1));
+        /* camera off / not yet: the photo (or the first letter) */
+        FrameLayout cv = new FrameLayout(c); cover = cv;
+        cv.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{ 0xFF1E2A5A, 0xFF0B1026 }));
+        String nm = host ? NativeCallActivity.myName : hostName;
+        letter = new TextView(c); letter.setTextColor(0xFFFFFFFF); letter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30); letter.setTypeface(Typeface.DEFAULT_BOLD); letter.setGravity(Gravity.CENTER);
+        letter.setText(nm == null || nm.trim().isEmpty() ? "C" : nm.trim().substring(0, 1).toUpperCase());
+        cv.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+        pic = new ImageView(c); pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cv.addView(pic, new FrameLayout.LayoutParams((int) (64 * d), (int) (64 * d), Gravity.CENTER));
+        pic.setClipToOutline(true); pic.setOutlineProvider(new android.view.ViewOutlineProvider() { public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); } });
+        String ph = host ? NativeCall.myAvatar : hostAvatar;
+        if ((ph == null || ph.isEmpty()) && host) ph = hostAvatar;
+        photoInto(pic, ph);
+        box.addView(cv, new FrameLayout.LayoutParams(-1, -1));
+        /* LIVE */
+        TextView lv = new TextView(c); lv.setText("LIVE"); lv.setTextColor(0xFFFFFFFF); lv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10); lv.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable lb = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{ 0xFFFF2D55, 0xFFE11D48 }); lb.setCornerRadius(8 * d); lv.setBackground(lb);
+        lv.setPadding((int) (6 * d), (int) (2 * d), (int) (6 * d), (int) (2 * d));
+        FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); ll.leftMargin = ll.topMargin = (int) (6 * d);
+        box.addView(lv, ll);
+        /* a viewer can close it (= leave the live); the host ends the live from the full screen */
+        if (!host && !publishing) {
+          ImageView x = new ImageView(c); x.setImageDrawable(new Icon(I_X, 0xFFFFFFFF));
+          int pp = (int) (5 * d); x.setPadding(pp, pp, pp, pp);
+          GradientDrawable xb = new GradientDrawable(); xb.setShape(GradientDrawable.OVAL); xb.setColor(0x99000000); x.setBackground(xb);
+          FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams((int) (26 * d), (int) (26 * d), Gravity.TOP | Gravity.END); xl.rightMargin = xl.topMargin = (int) (5 * d);
+          box.addView(x, xl);
+          x.setOnClickListener(v -> stop(null));
+        }
+        GradientDrawable fr = new GradientDrawable(); fr.setColor(0); fr.setStroke((int) (2 * d), 0xCCFFFFFF); fr.setCornerRadius(10 * d);
+        View frame = new View(c); frame.setBackground(fr);
+        box.addView(frame, new FrameLayout.LayoutParams(-1, -1));
+        int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+        int w = (int) (112 * d), h = (int) (190 * d);
+        lp = new WindowManager.LayoutParams(w, h, type,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, android.graphics.PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.x = c.getResources().getDisplayMetrics().widthPixels - w - (int) (12 * d);
+        lp.y = (int) (110 * d);
+        /* drag to move; a tap opens the live again */
+        final float slop = 10 * d;
+        box.setOnTouchListener(new View.OnTouchListener() {
+          float sx, sy; int ox, oy; boolean moved;
+          public boolean onTouch(View v, android.view.MotionEvent e) {
+            switch (e.getActionMasked()) {
+              case android.view.MotionEvent.ACTION_DOWN: sx = e.getRawX(); sy = e.getRawY(); ox = lp.x; oy = lp.y; moved = false; return true;
+              case android.view.MotionEvent.ACTION_MOVE:
+                float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
+                if (Math.abs(dx) > slop || Math.abs(dy) > slop) moved = true;
+                if (moved) { lp.x = (int) (ox + dx); lp.y = (int) (oy + dy); try { wm.updateViewLayout(view, lp); } catch (Exception x) { } }
+                return true;
+              case android.view.MotionEvent.ACTION_UP: if (!moved) restore(c); return true;
+            }
+            return false;
+          }
+        });
+        wm.addView(box, lp);
+        view = box;
+        shown = null;
+        ui.post(tick);
+        return true;
+      } catch (Throwable e) {
+        Log.w("LiveCall", "mini window: " + e);
+        try { if (r != null) r.release(); } catch (Exception x) { }
+        view = null; r = null;
+        return false;
+      }
+    }
+    static void restore(Context c) {
+      hide();
+      try { c.startActivity(new Intent(c, Screen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); } catch (Exception e) { }
+    }
+    static void hide() {
+      ui.removeCallbacks(tick);
+      if (view == null) return;
+      try { if (shown != null) shown.removeSink(r); } catch (Exception e) { }
+      shown = null;
+      try { r.release(); } catch (Exception e) { }
+      try { wm.removeView(view); } catch (Exception e) { }
+      view = null; r = null;
+    }
+  }
+
   /* ================= the live screen ================= */
   public static class Screen extends Activity {
     static Screen inst;
     /* one box per camera on the stage */
-    static class Tile { FrameLayout box; SurfaceViewRenderer r; TextView name, off, hostTag; VideoTrack shown; String uid; }
+    static class Tile { FrameLayout box; SurfaceViewRenderer r; TextView name, off, offName, hostTag; LinearLayout offBox; Av av; VideoTrack shown; String uid; }
     final Map<String, Tile> tiles = new HashMap<>();
     FrameLayout stageV;
-    TextView nameV, liveV, countV, timeV, waitV, titleV, hintV, tapV, sendB;
+    TextView nameV, liveV, countV, timeV, waitV, titleV, hintV, tapV, statHeart, statLike;
+    View sendB;
     LinearLayout whoBox, emptyV, barV, sayV, ctlV, sideV; View coverV;
-    ImageView avV;
+    Av avTop;
+    /* host buttons on the upper right; the "wants to join" note; the extra counts (gifts) */
+    LinearLayout hostCol; TextView statGift, reqV; View topV, bottomV;
+    /* the buttons hide after 10 s with nothing pressed (host and guests); a tap brings them back */
+    boolean ctlShown = true, armed = false, swallow = false, statsOpen = false, inPip = false, keepFull = false;
+    final Runnable hideRun = () -> setShown(false);
+    android.app.Dialog guestsDlg; LinearLayout guestsBody; String guestsKey = "";
     LinearLayout commentsV;
     EditText input;
     FrameLayout root;
     final Random rnd = new Random();
-    String photoUrl = "";
     String layoutKey = "", ctlKey = "";
 
     int dp(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
@@ -905,6 +1127,46 @@ public class LiveCall {
       b.setGravity(Gravity.CENTER); b.setBackground(pill(bg, 26)); b.setShadowLayer(0, 0, 0, 0);
       return b;
     }
+    /* a round profile photo with the first letter under it (and a colourful ring) */
+    static class Av { FrameLayout root; TextView letter; ImageView img; }
+    Av avatar(int size, boolean ring) {
+      Av a = new Av();
+      a.root = new FrameLayout(this);
+      if (ring) {
+        GradientDrawable rg = new GradientDrawable(); rg.setShape(GradientDrawable.OVAL);
+        rg.setGradientType(GradientDrawable.SWEEP_GRADIENT); rg.setColors(new int[]{ 0xFFFF2D87, 0xFFFF8A00, 0xFF5B8CFF, 0xFF7A5CFF, 0xFFFF2D87 });
+        a.root.setBackground(rg); int p = dp(size >= 60 ? 3 : 2); a.root.setPadding(p, p, p, p);
+      }
+      FrameLayout in = new FrameLayout(this);
+      in.setClipToOutline(true); in.setOutlineProvider(new android.view.ViewOutlineProvider() { public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); } });
+      a.letter = label("", size * 0.42f, 0xFFFFFFFF, true); a.letter.setGravity(Gravity.CENTER); a.letter.setShadowLayer(0, 0, 0, 0);
+      a.letter.setBackground(grad(0xFF2457D6, 0xFF7A5CFF, 0));
+      a.img = new ImageView(this); a.img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+      in.addView(a.letter, new FrameLayout.LayoutParams(-1, -1)); in.addView(a.img, new FrameLayout.LayoutParams(-1, -1));
+      a.root.addView(in, new FrameLayout.LayoutParams(-1, -1));
+      return a;
+    }
+    void setAv(Av a, String name, String url) {
+      String n = name == null || name.trim().isEmpty() ? "?" : name.trim().substring(0, 1).toUpperCase();
+      a.letter.setText(n);
+      photoInto(a.img, url);
+    }
+    /* my own photo: from the app, else from the live (the server sends it) */
+    String myPhoto() {
+      String a = NativeCall.myAvatar;
+      if (a != null && !a.isEmpty()) return a;
+      if (host && hostAvatar != null && !hostAvatar.isEmpty()) return hostAvatar;
+      synchronized (stage) { for (JSONObject p : stage) if (me().equals(p.optString("id"))) return p.optString("avatar", ""); }
+      return "";
+    }
+    String hostOrMe() { String n = host ? hostName : NativeCallActivity.myName; return n == null || n.isEmpty() ? "You" : n; }
+    TextView stat(String icon, int color) {
+      TextView t = label("", 11, 0xE6FFFFFF, true); t.setGravity(Gravity.CENTER_VERTICAL);
+      Icon i = new Icon(icon, color); i.setBounds(0, 0, dp(12), dp(12)); t.setCompoundDrawables(i, null, null, null); t.setCompoundDrawablePadding(dp(3));
+      return t;
+    }
+    LinearLayout.LayoutParams gapLp(int left) { LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-2, -2); l.leftMargin = dp(left); return l; }
+    ImageView iconView(String path, int color, int pad) { ImageView v = new ImageView(this); v.setImageDrawable(new Icon(path, color)); v.setPadding(dp(pad), dp(pad), dp(pad), dp(pad)); return v; }
 
     @Override protected void onCreate(Bundle b) {
       super.onCreate(b);
@@ -929,7 +1191,7 @@ public class LiveCall {
         @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) {
           hideKeyboard();
           if (!host && calm) { calm = false; paint(); return true; }
-          if (host) tapTile(e.getX(), e.getY());
+          /* host: a tap only brings the buttons back (guests are taken out from the Guests panel) */
           return true;
         }
         @Override public boolean onDown(android.view.MotionEvent e) { return true; }
@@ -956,40 +1218,61 @@ public class LiveCall {
       botShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xB3000000, 0x00000000}));
       root.addView(botShade, new FrameLayout.LayoutParams(-1, dp(320), Gravity.BOTTOM));
 
-      /* ---- top: photo, name, LIVE, viewers, close ---- */
+      /* ---- top: profile photo (gradient ring), "You are live", viewers / hearts / likes; LIVE, viewers, close ---- */
       LinearLayout top = new LinearLayout(this);
       top.setOrientation(LinearLayout.HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
-      top.setPadding(dp(12), dp(10), dp(12), dp(10));
+      top.setPadding(dp(10), dp(10), dp(10), dp(10));
       LinearLayout who = new LinearLayout(this); whoBox = who;
       who.setOrientation(LinearLayout.HORIZONTAL); who.setGravity(Gravity.CENTER_VERTICAL);
-      who.setBackground(pill(0x66000000, 22)); who.setPadding(dp(4), dp(4), dp(12), dp(4));
-      avV = new ImageView(this); avV.setScaleType(ImageView.ScaleType.CENTER_CROP);
-      GradientDrawable avBg = new GradientDrawable(); avBg.setShape(GradientDrawable.OVAL); avBg.setColor(0xFF4B63FF); avV.setBackground(avBg);
-      avV.setClipToOutline(true); avV.setOutlineProvider(new android.view.ViewOutlineProvider() { public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); } });
-      who.addView(avV, new LinearLayout.LayoutParams(dp(36), dp(36)));
-      LinearLayout nm = new LinearLayout(this); nm.setOrientation(LinearLayout.VERTICAL); nm.setPadding(dp(8), 0, 0, 0);
-      nameV = label("", 14, 0xFFFFFFFF, true); nameV.setMaxLines(1); nameV.setMaxWidth(dp(150)); nameV.setEllipsize(android.text.TextUtils.TruncateAt.END);
-      timeV = label("", 11, 0xCCFFFFFF, false);
-      nm.addView(nameV); nm.addView(timeV);
+      GradientDrawable wb = pill(0x73000000, 28); wb.setStroke(dp(1), 0x22FFFFFF); who.setBackground(wb); who.setPadding(dp(4), dp(4), dp(14), dp(4));
+      avTop = avatar(44, true);
+      who.addView(avTop.root, new LinearLayout.LayoutParams(dp(44), dp(44)));
+      LinearLayout nm = new LinearLayout(this); nm.setOrientation(LinearLayout.VERTICAL); nm.setPadding(dp(9), 0, 0, 0);
+      nameV = label("", 15, 0xFFFFFFFF, true); nameV.setMaxLines(1); nameV.setMaxWidth(dp(150)); nameV.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      LinearLayout stats = new LinearLayout(this); stats.setOrientation(LinearLayout.HORIZONTAL); stats.setGravity(Gravity.CENTER_VERTICAL);
+      statHeart = stat(I_HEART, 0xFFFF4D6D); statLike = stat(I_LIKE, 0xFF5B8CFF); statGift = stat(I_GIFT, 0xFFFF6FB5);
+      timeV = label("", 11, 0xCCFFFFFF, true);
+      stats.addView(statLike); stats.addView(statHeart, gapLp(8)); stats.addView(statGift, gapLp(8)); stats.addView(timeV, gapLp(8));
+      who.setOnClickListener(v -> { statsOpen = !statsOpen; paint(); });
+      nm.addView(nameV); nm.addView(stats);
       who.addView(nm);
-      top.addView(who);
-      View sp = new View(this); top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-      liveV = roundBtn("LIVE", 0xFFE11D48, 12); liveV.setPadding(dp(10), dp(4), dp(10), dp(4)); liveV.setBackground(pill(0xFFE11D48, 6));
+      /* the name box takes what is left of the row (never pushes LIVE / viewers / close off the screen) */
+      FrameLayout whoHold = new FrameLayout(this);
+      whoHold.addView(who, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+      top.addView(whoHold, new LinearLayout.LayoutParams(0, -2, 1f));
+      liveV = label("LIVE", 13, 0xFFFFFFFF, true); liveV.setShadowLayer(0, 0, 0, 0); liveV.setGravity(Gravity.CENTER_VERTICAL);
+      liveV.setBackground(grad(0xFFFF2D55, 0xFFE11D48, 18)); liveV.setPadding(dp(10), dp(5), dp(12), dp(5));
+      Icon li = new Icon(I_LIVE, 0xFFFFFFFF); li.setBounds(0, 0, dp(16), dp(16)); liveV.setCompoundDrawables(li, null, null, null); liveV.setCompoundDrawablePadding(dp(4));
       top.addView(liveV);
-      countV = roundBtn("\uD83D\uDC41 0", 0x66000000, 12); countV.setPadding(dp(10), dp(4), dp(10), dp(4)); countV.setBackground(pill(0x66000000, 6));
-      LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2); clp.leftMargin = dp(6);
-      top.addView(countV, clp);
+      countV = label("0", 13, 0xFFFFFFFF, true); countV.setShadowLayer(0, 0, 0, 0); countV.setGravity(Gravity.CENTER_VERTICAL);
+      countV.setBackground(pill(0x80000000, 18)); countV.setPadding(dp(10), dp(5), dp(12), dp(5));
+      Icon ce = new Icon(I_EYE, 0xFFFFFFFF); ce.setBounds(0, 0, dp(16), dp(16)); countV.setCompoundDrawables(ce, null, null, null); countV.setCompoundDrawablePadding(dp(4));
+      top.addView(countV, gapLp(6));
       countV.setOnClickListener(v -> showViewers());
-      TextView close = roundBtn("\u2715", 0x66000000, 16);
-      LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(dp(36), dp(36)); xlp.leftMargin = dp(8);
+      ImageView close = new ImageView(this); close.setImageDrawable(new Icon(I_X, 0xFFFFFFFF)); close.setPadding(dp(9), dp(9), dp(9), dp(9));
+      close.setBackground(grad(0x80000000, 0x80000000, 0));
+      LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(dp(38), dp(38)); xlp.leftMargin = dp(8);
       top.addView(close, xlp);
-      close.setOnClickListener(v -> askClose());
+      close.setOnClickListener(v -> askClose()); pressAnim(close);
       root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+      topV = top;
 
       titleV = label("", 14, 0xFFFFFFFF, true);
       titleV.setBackground(pill(0x55000000, 10)); titleV.setPadding(dp(10), dp(4), dp(10), dp(4)); titleV.setVisibility(View.GONE);
-      FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); tlp.topMargin = dp(64); tlp.leftMargin = dp(12);
+      FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); tlp.topMargin = dp(70); tlp.leftMargin = dp(12);
       root.addView(titleV, tlp);
+
+      reqV = label("", 13, 0xFFFFFFFF, true); reqV.setShadowLayer(0, 0, 0, 0); reqV.setGravity(Gravity.CENTER_VERTICAL);
+      reqV.setBackground(grad(0xF2F59E0B, 0xF2FBBF24, 16)); reqV.setPadding(dp(10), dp(6), dp(12), dp(6)); reqV.setCompoundDrawablePadding(dp(6));
+      Icon rqi = new Icon(I_HAND, 0xFFFFFFFF); rqi.setBounds(0, 0, dp(16), dp(16)); reqV.setCompoundDrawables(rqi, null, null, null);
+      reqV.setMaxLines(1); reqV.setMaxWidth(dp(230)); reqV.setEllipsize(android.text.TextUtils.TruncateAt.END); reqV.setVisibility(View.GONE);
+      reqV.setOnClickListener(v -> showGuestsPanel()); pressAnim(reqV);
+      FrameLayout.LayoutParams rql = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); rql.topMargin = dp(106); rql.leftMargin = dp(12);
+      root.addView(reqV, rql);
+
+      hostCol = new LinearLayout(this); hostCol.setOrientation(LinearLayout.VERTICAL); hostCol.setGravity(Gravity.CENTER_HORIZONTAL); hostCol.setVisibility(View.GONE);
+      FrameLayout.LayoutParams hcl = new FrameLayout.LayoutParams(dp(66), -2, Gravity.TOP | Gravity.END); hcl.topMargin = dp(70); hcl.rightMargin = dp(6);
+      root.addView(hostCol, hcl);
 
       waitV = label("", 16, 0xFFFFFFFF, true); waitV.setGravity(Gravity.CENTER);
       root.addView(waitV, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -1007,10 +1290,9 @@ public class LiveCall {
       say.setOrientation(LinearLayout.HORIZONTAL); say.setGravity(Gravity.CENTER_VERTICAL);
       say.setPadding(0, dp(8), 0, dp(2));
       LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.HORIZONTAL); box.setGravity(Gravity.CENTER_VERTICAL);
-      GradientDrawable boxBg = pill(0x80000000, 22); boxBg.setStroke(dp(1), 0x40FFFFFF); box.setBackground(boxBg);
+      GradientDrawable boxBg = pill(0x8C000000, 22); boxBg.setStroke(dp(1), 0x33FFFFFF); box.setBackground(boxBg);
       box.setPadding(dp(12), 0, dp(4), 0);
-      TextView chatIc = label("\uD83D\uDCAC", 15, 0xFFFFFFFF, false); chatIc.setShadowLayer(0, 0, 0, 0);
-      box.addView(chatIc);
+      box.addView(iconView(I_CHAT, 0xE6FFFFFF, 0), new LinearLayout.LayoutParams(dp(20), dp(20)));
       input = new EditText(this);
       input.setHint(host ? "Reply to your viewers\u2026" : "Add a comment\u2026");
       input.setHintTextColor(0xB3FFFFFF); input.setTextColor(0xFFFFFFFF); input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -1021,13 +1303,13 @@ public class LiveCall {
       box.addView(input, new LinearLayout.LayoutParams(0, -1, 1f));
       if (!host) {
         /* reactions (viewers and guests) */
-        TextView emo = label("\uD83D\uDE0A", 20, 0xFFFFFFFF, false); emo.setShadowLayer(0, 0, 0, 0); emo.setGravity(Gravity.CENTER);
+        ImageView emo = iconView(I_SMILE, 0xFFFFFFFF, 8);
         emo.setOnClickListener(v -> showReacts()); pressAnim(emo);
         box.addView(emo, new LinearLayout.LayoutParams(dp(38), dp(38)));
       }
       say.addView(box, new LinearLayout.LayoutParams(0, dp(44), 1f));
-      sendB = roundBtn("\u27A4", 0xFF2468FF, 16);
-      sendB.setBackground(grad(0xFF2468FF, 0xFF5B8CFF, 0));
+      sendB = iconView(I_SEND, 0xFFFFFFFF, 11);
+      sendB.setBackground(grad(0xFF2457D6, 0xFF5B8CFF, 0));
       LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(dp(44), dp(44)); sl.leftMargin = dp(6);
       say.addView(sendB, sl);
       sendB.setOnClickListener(v -> send()); pressAnim(sendB);
@@ -1049,6 +1331,7 @@ public class LiveCall {
       LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, -2); dl.topMargin = dp(6);
       bottom.addView(ctlV, dl);
       root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+      bottomV = bottom;
 
       if (feedMode) {
         /* nobody live (any more): back to the Live page */
@@ -1070,7 +1353,9 @@ public class LiveCall {
       }
 
       setContentView(root);
-      setWait(host ? "Starting your live\u2026" : "Opening the live\u2026");
+      boolean back = active() && (host ? started : (publishing || !remoteVid.isEmpty()));
+      setWait(back ? null : host ? "Starting your live\u2026" : "Opening the live\u2026");
+      Mini.hide();
       layoutTiles();
       paint();
       ui.post(clock);
@@ -1079,7 +1364,7 @@ public class LiveCall {
       Intent in = getIntent();
       String mode = in == null ? null : in.getStringExtra("mode");
       if ("host".equals(mode) && !active()) {
-        if (needPerms()) requestPermissions(new String[]{ Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO }, 91);
+        if (needPerms()) { keepFull = true; requestPermissions(new String[]{ Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO }, 91); }
         else startHost(this, in.getStringExtra("title"));
       }
     }
@@ -1099,12 +1384,12 @@ public class LiveCall {
     /* my camera / mic button: the permission is asked only when I turn it ON */
     void camTapped() {
       if (camOn) { setCam(false); return; }
-      if (!has(Manifest.permission.CAMERA)) { requestPermissions(new String[]{ Manifest.permission.CAMERA }, 93); return; }
+      if (!has(Manifest.permission.CAMERA)) { keepFull = true; requestPermissions(new String[]{ Manifest.permission.CAMERA }, 93); return; }
       setCam(true);
     }
     void micTapped() {
       if (micOn) { setMic(false); return; }
-      if (!has(Manifest.permission.RECORD_AUDIO)) { requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, 94); return; }
+      if (!has(Manifest.permission.RECORD_AUDIO)) { keepFull = true; requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, 94); return; }
       setMic(true);
     }
     void joinTapped() {
@@ -1197,9 +1482,13 @@ public class LiveCall {
           "Comments: " + word(com[0]),
           "Gifts: " + (gf[0] ? "On" : "Off"),
           "Most guests: " + mg[0],
+          "Share this live",
+          "Gifts you got: " + giftCount,
         };
         new AlertDialog.Builder(this).setTitle("Live settings")
           .setItems(rows, (d, i) -> {
+            if (i == 4) { shareLive(); return; }
+            if (i == 5) { showGiftsIn(); return; }
             if (i == 0) req[0] = "everyone".equals(req[0]) ? "friends" : "friends".equals(req[0]) ? "off" : "everyone";
             else if (i == 1) com[0] = "everyone".equals(com[0]) ? "friends" : "friends".equals(com[0]) ? "off" : "everyone";
             else if (i == 2) gf[0] = !gf[0];
@@ -1232,6 +1521,7 @@ public class LiveCall {
       String who = host ? "my" : (hostName == null || hostName.isEmpty() ? "this" : hostName + "'s");
       Intent s = new Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, "Watch " + who + " live on Circle: __SITE_URL__/?live=" + liveId);
+      keepFull = true;
       try { startActivity(Intent.createChooser(s, "Share live")); } catch (Exception e) { }
     }
     /* host taps a guest's box: take them out */
@@ -1252,13 +1542,13 @@ public class LiveCall {
 
     final Runnable clock = new Runnable() { public void run() {
       if (inst != Screen.this) return;
-      if (t0 > 0 && started) { long s = (System.currentTimeMillis() - t0) / 1000; timeV.setText(String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60) + (hearts > 0 ? "  \u2764 " + fmtN(hearts) : "") + (likes > 0 ? "  \uD83D\uDC4D " + fmtN(likes) : "")); }
+      if (t0 > 0 && started) { long s = (System.currentTimeMillis() - t0) / 1000; timeV.setText(String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60)); }
       ui.postDelayed(this, 1000);
     } };
 
     /* ---------- the camera boxes ---------- */
     /* who is on screen, in order: the stage (host first); plus me when I am not on the server yet.
-       {userId, name, cam "1"/"0", mic "1"/"0", host "1"/"0"} */
+       {userId, name, cam "1"/"0", mic "1"/"0", host "1"/"0", photo} */
     List<String[]> people() {
       List<String[]> out = new ArrayList<>();
       String me = me();
@@ -1266,12 +1556,12 @@ public class LiveCall {
       synchronized (stage) {
         for (JSONObject p : stage) {
           String id = p.optString("id");
-          if (seen.add(id)) out.add(new String[]{ id, p.optString("name", ""), p.optBoolean("cam", true) ? "1" : "0", p.optBoolean("mic", true) ? "1" : "0", p.optBoolean("host") ? "1" : "0" });
+          if (seen.add(id)) out.add(new String[]{ id, p.optString("name", ""), p.optBoolean("cam", true) ? "1" : "0", p.optBoolean("mic", true) ? "1" : "0", p.optBoolean("host") ? "1" : "0", p.optString("avatar", "") });
         }
       }
-      if (host && !seen.contains(me)) out.add(0, new String[]{ me, "You", "1", "1", "1" });
-      if (!host && publishing && !seen.contains(me)) out.add(new String[]{ me, "You", "1", "1", "0" });
-      if (!host && out.isEmpty() && liveId != null) out.add(new String[]{ "@host", hostName, "1", "1", "1" });
+      if (host && !seen.contains(me)) out.add(0, new String[]{ me, "You", "1", "1", "1", "" });
+      if (!host && publishing && !seen.contains(me)) out.add(new String[]{ me, "You", "1", "1", "0", "" });
+      if (!host && out.isEmpty() && liveId != null) out.add(new String[]{ "@host", hostName, "1", "1", "1", hostAvatar });
       return out;
     }
     VideoTrack trackFor(String uid) {
@@ -1314,14 +1604,23 @@ public class LiveCall {
           t.r.setEnableHardwareScaler(true);
           t.box.addView(t.r, new FrameLayout.LayoutParams(-1, -1));
           /* camera off / connecting: the person's name on a dark blue box */
-          t.off = label("", 13, 0xFFFFFFFF, true); t.off.setGravity(Gravity.CENTER);
-          t.off.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{ 0xFF26305E, 0xFF0B1026 }));
-          t.box.addView(t.off, new FrameLayout.LayoutParams(-1, -1));
+          t.offBox = new LinearLayout(this); t.offBox.setOrientation(LinearLayout.VERTICAL); t.offBox.setGravity(Gravity.CENTER);
+          t.offBox.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{ 0xFF1E2A5A, 0xFF0B1026 }));
+          t.av = avatar(72, true);
+          t.offBox.addView(t.av.root, new LinearLayout.LayoutParams(dp(72), dp(72)));
+          t.offName = label("", 14, 0xFFFFFFFF, true); t.offName.setGravity(Gravity.CENTER); t.offName.setMaxLines(1); t.offName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+          LinearLayout.LayoutParams onl = new LinearLayout.LayoutParams(-2, -2); onl.topMargin = dp(8);
+          t.offBox.addView(t.offName, onl);
+          t.off = label("", 12, 0xCCFFFFFF, true); t.off.setGravity(Gravity.CENTER_VERTICAL); t.off.setCompoundDrawablePadding(dp(5));
+          t.off.setBackground(pill(0x59000000, 12)); t.off.setPadding(dp(10), dp(4), dp(10), dp(4));
+          LinearLayout.LayoutParams ofl = new LinearLayout.LayoutParams(-2, -2); ofl.topMargin = dp(6);
+          t.offBox.addView(t.off, ofl);
+          t.box.addView(t.offBox, new FrameLayout.LayoutParams(-1, -1));
           t.hostTag = label("HOST", 10, 0xFFFFFFFF, true); t.hostTag.setBackground(pill(0xFF2457D6, 6)); t.hostTag.setPadding(dp(6), dp(1), dp(6), dp(1));
           FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START); hl.leftMargin = dp(6); hl.topMargin = dp(6);
           t.box.addView(t.hostTag, hl);
-          t.name = label("", 12, 0xFFFFFFFF, true);
-          t.name.setBackground(pill(0x66000000, 8)); t.name.setPadding(dp(8), dp(3), dp(8), dp(3));
+          t.name = label("", 12, 0xFFFFFFFF, true); t.name.setGravity(Gravity.CENTER_VERTICAL); t.name.setCompoundDrawablePadding(dp(4));
+          t.name.setBackground(pill(0x73000000, 10)); t.name.setPadding(dp(8), dp(3), dp(8), dp(3));
           FrameLayout.LayoutParams nl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START); nl.leftMargin = dp(6); nl.bottomMargin = dp(6);
           t.box.addView(t.name, nl);
           stageV.addView(t.box);
@@ -1344,11 +1643,21 @@ public class LiveCall {
         VideoTrack want = trackFor(p[0]);
         boolean connecting = !mine && cOn && want == null;
         String shown = mine ? "You" : p[1];
-        t.name.setText(shown + (mOn ? "" : "  \uD83D\uDD07"));
+        t.name.setText(shown);
+        if (mOn) t.name.setCompoundDrawables(null, null, null, null);
+        else { Icon mi = new Icon(I_MIC, 0xFFFFFFFF).off(); mi.setBounds(0, 0, dp(13), dp(13)); t.name.setCompoundDrawables(null, null, mi, null); }
         t.name.setVisibility(n > 1 ? View.VISIBLE : View.GONE);
         t.hostTag.setVisibility(n > 1 && "1".equals(p[4]) ? View.VISIBLE : View.GONE);
-        t.off.setText((shown == null || shown.isEmpty() ? "" : shown + "\n") + (connecting ? "Connecting\u2026" : "\uD83D\uDCF7  Camera off"));
-        t.off.setVisibility(!cOn || connecting ? View.VISIBLE : View.GONE);
+        t.offName.setText(shown == null ? "" : shown);
+        setAv(t.av, mine ? hostOrMe() : p[1], mine ? myPhoto() : p[5]);
+        float avs = Math.min(w, h) < dp(150) ? 48 : 72;
+        LinearLayout.LayoutParams al = (LinearLayout.LayoutParams) t.av.root.getLayoutParams();
+        if (al.width != dp(avs)) { al.width = dp(avs); al.height = dp(avs); t.av.root.setLayoutParams(al); t.av.letter.setTextSize(TypedValue.COMPLEX_UNIT_SP, avs * 0.42f); }
+        t.offName.setVisibility(Math.min(w, h) < dp(120) ? View.GONE : View.VISIBLE);
+        t.off.setText(connecting ? "Connecting\u2026" : "Camera off");
+        if (connecting) t.off.setCompoundDrawables(null, null, null, null);
+        else { Icon ci = new Icon(I_CAM, 0xFFFFFFFF).off(); ci.setBounds(0, 0, dp(14), dp(14)); t.off.setCompoundDrawables(ci, null, null, null); }
+        t.offBox.setVisibility(!cOn || connecting ? View.VISIBLE : View.GONE);
         if (want != t.shown) {
           try { if (t.shown != null) t.shown.removeSink(t.r); } catch (Exception e) { }
           t.shown = want;
@@ -1389,7 +1698,9 @@ public class LiveCall {
     /* buttons: round, gradient, a word under each, a small "press" bounce */
     static final int[] G_GREY = { 0x40FFFFFF, 0x26FFFFFF }, G_GREEN = { 0xFF16A34A, 0xFF22C55E }, G_BLUE = { 0xFF2457D6, 0xFF5B8CFF },
       G_VIOLET = { 0xFF6D4AFF, 0xFFA78BFA }, G_PINK = { 0xFFFF2D87, 0xFFFF6FB5 }, G_HEART = { 0xFFFF2D55, 0xFFFF5C7A },
-      G_RED = { 0xFFE11D48, 0xFFFF4D6D }, G_WAIT = { 0xFFF59E0B, 0xFFFBBF24 };
+      G_RED = { 0xFFE11D48, 0xFFFF4D6D }, G_WAIT = { 0xFFF59E0B, 0xFFFBBF24 },
+      G_LIME = { 0xFF4D7C0F, 0xFF84CC16 }, G_GLASS = { 0x59000000, 0x40000000 };
+    static final int RING_CAM = 0xFF4ADE80, RING_MIC = 0xFFC6F432;
     GradientDrawable grad(int a, int b, float corner) {
       GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{ a, b });
       if (corner <= 0) g.setShape(GradientDrawable.OVAL); else g.setCornerRadius(dp(corner));
@@ -1402,30 +1713,31 @@ public class LiveCall {
         return false;
       });
     }
-    /* size: the circle in dp; corner: 0 = round, >0 = rounded square (the big End button) */
-    View ctl(String icon, String word, int[] g, boolean crossed, String badge, int size, float corner, boolean ring, View.OnClickListener on) {
+    /* size: the circle in dp; corner: 0 = round, >0 = rounded square (the big End button); ring: 0 or a colour */
+    View ctl(String icon, String word, int[] g, boolean off, String badge, int size, float corner, int ring, View.OnClickListener on) {
       LinearLayout b = new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.CENTER_HORIZONTAL);
       FrameLayout ic = new FrameLayout(this);
-      TextView i = label(icon, size * 0.42f, 0xFFFFFFFF, true); i.setGravity(Gravity.CENTER); i.setShadowLayer(0, 0, 0, 0);
+      ImageView i = new ImageView(this);
+      Icon d = new Icon(icon, 0xFFFFFFFF); if (off) d.off();
+      i.setImageDrawable(d);
+      int pad = Math.round(size * (corner > 0 ? 0.27f : 0.25f)); i.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
       GradientDrawable bg = grad(g[0], g[1], corner);
-      bg.setStroke(dp(ring ? 3 : 1), ring ? 0x8822C55E : 0x40FFFFFF);
+      if (ring != 0) bg.setStroke(dp(3), ring); else bg.setStroke(dp(1), 0x38FFFFFF);
       i.setBackground(bg);
-      if (Build.VERSION.SDK_INT >= 21) i.setElevation(dp(3));
+      if (Build.VERSION.SDK_INT >= 21) i.setElevation(dp(4));
       ic.addView(i, new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER));
-      if (crossed) {
-        View line = new View(this); line.setBackground(pill(0xFFFF4D6D, 2)); line.setRotation(-45);
-        if (Build.VERSION.SDK_INT >= 21) line.setElevation(dp(4));
-        ic.addView(line, new FrameLayout.LayoutParams(dp(size * 0.56f), dp(3), Gravity.CENTER));
-      }
       if (badge != null) {
-        TextView bd = roundBtn(badge, 0xFFE11D48, 10); bd.setPadding(dp(5), 0, dp(5), 0);
-        GradientDrawable bb = pill(0xFFE11D48, 10); bb.setStroke(dp(2), 0xFF000000); bd.setBackground(bb);
-        if (Build.VERSION.SDK_INT >= 21) bd.setElevation(dp(5));
-        ic.addView(bd, new FrameLayout.LayoutParams(-2, dp(19), Gravity.TOP | Gravity.END));
+        TextView bd = roundBtn(badge, 0xFF2468FF, 10); bd.setPadding(dp(5), 0, dp(5), 0);
+        boolean ratio = badge.contains("/");
+        GradientDrawable bb = ratio ? grad(0xFF2457D6, 0xFF5B8CFF, 10) : grad(0xFFE11D48, 0xFFFF4D6D, 10); bb.setStroke(dp(2), 0xFF0B1026); bd.setBackground(bb);
+        if (Build.VERSION.SDK_INT >= 21) bd.setElevation(dp(6));
+        ic.addView(bd, new FrameLayout.LayoutParams(-2, dp(20), Gravity.TOP | Gravity.END));
       }
-      b.addView(ic, new LinearLayout.LayoutParams(dp(size + 6), dp(size + 6)));
-      TextView w = label(word, narrow() ? 10 : 11, 0xFFFFFFFF, true); w.setGravity(Gravity.CENTER); w.setMaxLines(1); w.setEllipsize(android.text.TextUtils.TruncateAt.END);
-      if (narrow()) w.setLetterSpacing(-0.02f);
+      b.addView(ic, new LinearLayout.LayoutParams(dp(size + 8), dp(size + 8)));
+      boolean small = size < 42;
+      TextView w = label(word, small ? 10.5f : narrow() ? 11 : 12, 0xFFFFFFFF, true); w.setGravity(Gravity.CENTER); w.setMaxLines(1); w.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      w.setShadowLayer(dp(3), 0, dp(1), 0xCC000000);
+      if (narrow() || small) w.setLetterSpacing(-0.03f);
       b.addView(w, new LinearLayout.LayoutParams(-2, -2));
       b.setOnClickListener(on);
       pressAnim(b);
@@ -1435,7 +1747,7 @@ public class LiveCall {
     /* how big the buttons can be on this phone, so nothing is cut off */
     int keySize(int count, int extra) {
       int w = (int) (getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density);
-      int per = (w - 16 - extra) / Math.max(1, count) - 14;
+      int per = (w - 16 - 8 - extra) / Math.max(1, count) - 8;
       return Math.max(36, Math.min(48, per));
     }
     boolean narrow() { return getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density < 380; }
@@ -1451,46 +1763,59 @@ public class LiveCall {
       sideV.removeAllViews(); ctlV.removeAllViews();
       int sideSz = (int) (getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density) < 640 ? 38 : 46;
       LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2); sp.topMargin = dp(sideSz < 46 ? 4 : 8);
-      /* ---- right side ---- */
+      /* ---- host: camera, mic, switch camera, beauty on the upper right; Guests / Settings / End along the bottom ---- */
       if (host) {
-        sideV.addView(ctl("\u270B", "Requests", nReq > 0 ? G_WAIT : G_GREY, false, nReq > 0 ? String.valueOf(nReq) : null, sideSz, 0, false, v -> showRequests()), sp);
-        sideV.addView(ctl("\uD83C\uDF81", giftCount > 0 ? fmtN(giftCount) : "Gifts", G_PINK, false, null, sideSz, 0, false, v -> showGiftsIn()), sp);
-        sideV.addView(ctl("\u27A6", "Share", G_GREY, false, null, sideSz, 0, false, v -> shareLive()), sp);
+        hostCol.removeAllViews();
+        hostCol.addView(ctl(I_CAM, camOn ? "Cam On" : "Cam Off", camOn ? G_GREEN : G_GLASS, !camOn, null, sideSz, 0, camOn ? RING_CAM : 0, v -> camTapped()));
+        hostCol.addView(ctl(I_MIC, micOn ? "Mic On" : "Mic Off", micOn ? G_LIME : G_GLASS, !micOn, null, sideSz, 0, micOn ? RING_MIC : 0, v -> micTapped()), sp);
+        hostCol.addView(ctl(I_FLIP, "Switch", G_GLASS, false, null, sideSz, 0, 0, v -> flip()), sp);
+        hostCol.addView(ctl(I_BEAUTY, Beauty.level > 0 ? "Beauty " + Beauty.level : "Beauty", Beauty.level > 0 ? G_VIOLET : G_GLASS, false, null, sideSz, 0, 0,
+          v -> { int l = Beauty.cycle(); Toast.makeText(this, l == 0 ? "Beauty off" : "Beauty " + l, Toast.LENGTH_SHORT).show(); ctlKey = ""; paint(); }), sp);
+        ctlV.setVisibility(View.VISIBLE);
+        int rowSz = narrow() ? 46 : 50;
+        FrameLayout l1 = new FrameLayout(this), l2 = new FrameLayout(this), l3 = new FrameLayout(this);
+        l1.addView(ctl(I_GUESTS, "Guests", nReq > 0 ? G_WAIT : on > 0 ? G_BLUE : G_GLASS, false, nReq > 0 ? String.valueOf(nReq) : on + "/" + maxGuests, rowSz, 0, 0, v -> showGuestsPanel()),
+          new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
+        l2.addView(ctl(I_GEAR, "Settings", G_GLASS, false, null, rowSz, 0, 0, v -> showLiveSettings()), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
+        int bigSz = narrow() ? 54 : 60;
+        l3.addView(ctl(I_END, "End Live", G_RED, false, null, bigSz, 18, 0, v -> askClose()), new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM));
+        ctlV.addView(l1, new LinearLayout.LayoutParams(0, -2, 1f)); ctlV.addView(l2, new LinearLayout.LayoutParams(0, -2, 1f)); ctlV.addView(l3, new LinearLayout.LayoutParams(0, -2, 1f));
+        return;
       } else {
-        sideV.addView(ctl("\u2764", hearts > 0 ? fmtN(hearts) : "Love", G_HEART, false, null, sideSz, 0, false, v -> { heart(); hearts++; floatHeart(); ctlKey = ""; paint(); }), sp);
-        sideV.addView(ctl("\uD83D\uDC4D", likes > 0 ? fmtN(likes) : "Like", G_BLUE, false, null, sideSz, 0, false, v -> { floatText("\uD83D\uDC4D"); react("\uD83D\uDC4D"); likes++; ctlKey = ""; paint(); }), sp);
-        if (canGift) sideV.addView(ctl("\uD83C\uDF81", giftCount > 0 ? fmtN(giftCount) : "Gift", G_PINK, false, null, sideSz, 0, false, v -> showGifts()), sp);
-        sideV.addView(ctl("\u27A6", "Share", G_GREY, false, null, sideSz, 0, false, v -> shareLive()), sp);
+        sideV.addView(ctl(I_HEART, hearts > 0 ? fmtN(hearts) : "Love", G_HEART, false, null, sideSz, 0, 0, v -> { heart(); hearts++; floatHeart(); ctlKey = ""; paint(); }), sp);
+        sideV.addView(ctl(I_LIKE, likes > 0 ? fmtN(likes) : "Like", G_BLUE, false, null, sideSz, 0, 0, v -> { floatText("\uD83D\uDC4D"); react("\uD83D\uDC4D"); likes++; ctlKey = ""; paint(); }), sp);
+        if (canGift) sideV.addView(ctl(I_GIFT, giftCount > 0 ? fmtN(giftCount) : "Gift", G_PINK, false, null, sideSz, 0, 0, v -> showGifts()), sp);
+        sideV.addView(ctl(I_SHARE, "Share", G_GLASS, false, null, sideSz, 0, 0, v -> shareLive()), sp);
         if (!(guest || "joined".equals(g) || "accepted".equals(g))) {
-          if ("requested".equals(g)) sideV.addView(ctl("\u23F3", "Waiting", G_WAIT, false, null, sideSz, 0, false, v -> joinTapped()), sp);
-          else if ("invited".equals(g)) sideV.addView(ctl("\u2709", "Invited", G_BLUE, false, null, sideSz, 0, false, v -> joinTapped()), sp);
-          else if (canRequest) sideV.addView(ctl("\u270B", "Join", G_VIOLET, false, null, sideSz, 0, false, v -> joinTapped()), sp);
+          if ("requested".equals(g)) sideV.addView(ctl(I_WAIT, "Waiting", G_WAIT, false, null, sideSz, 0, 0, v -> joinTapped()), sp);
+          else if ("invited".equals(g)) sideV.addView(ctl(I_MAIL, "Invited", G_BLUE, false, null, sideSz, 0, 0, v -> joinTapped()), sp);
+          else if (canRequest) sideV.addView(ctl(I_HAND, "Join", G_VIOLET, false, null, sideSz, 0, 0, v -> joinTapped()), sp);
         }
-        sideV.addView(ctl("\u21AA", "Leave", G_RED, false, null, sideSz, 0, false, v -> askClose()), sp);
+        sideV.addView(ctl(I_LEAVE, "Leave", G_RED, false, null, sideSz, 0, 0, v -> askClose()), sp);
       }
       /* ---- bottom bar ---- */
       if (!host && !guest) { ctlV.setVisibility(View.GONE); return; }
       ctlV.setVisibility(View.VISIBLE);
       LinearLayout tray = new LinearLayout(this); tray.setOrientation(LinearLayout.HORIZONTAL); tray.setGravity(Gravity.CENTER_VERTICAL);
-      GradientDrawable tb = pill(0x99000000, 24); tb.setStroke(dp(1), 0x30FFFFFF); tray.setBackground(tb);
+      GradientDrawable tb = pill(0xA6000000, 26); tb.setStroke(dp(1), 0x26FFFFFF); tray.setBackground(tb);
       tray.setPadding(dp(4), dp(8), dp(4), dp(6));
       int n = host ? 6 : 3;
       int bigW = narrow() ? 64 : 76;
       int sz = keySize(n, bigW + 8);
-      tray.addView(ctl("\uD83D\uDCF7", camOn ? "Cam on" : "Cam off", camOn ? G_GREEN : G_GREY, !camOn, null, sz, 0, camOn, v -> camTapped()), weightLp());
-      tray.addView(ctl("\uD83C\uDF99", micOn ? "Mic on" : "Mic off", micOn ? G_GREEN : G_GREY, !micOn, null, sz, 0, micOn, v -> micTapped()), weightLp());
-      tray.addView(ctl("\uD83D\uDD04", "Flip", G_GREY, false, null, sz, 0, false, v -> flip()), weightLp());
+      tray.addView(ctl(I_CAM, camOn ? "Cam On" : "Cam Off", camOn ? G_GREEN : G_GLASS, !camOn, null, sz, 0, camOn ? RING_CAM : 0, v -> camTapped()), weightLp());
+      tray.addView(ctl(I_MIC, micOn ? "Mic On" : "Mic Off", micOn ? G_LIME : G_GLASS, !micOn, null, sz, 0, micOn ? RING_MIC : 0, v -> micTapped()), weightLp());
+      tray.addView(ctl(I_FLIP, "Flip", G_GLASS, false, null, sz, 0, 0, v -> flip()), weightLp());
       if (host) {
-        tray.addView(ctl("\uD83D\uDC65", "Guests", on > 0 ? G_BLUE : G_GREY, false, on + "/" + maxGuests, sz, 0, false, v -> showGuests()), weightLp());
-        tray.addView(ctl("\u2728", Beauty.level > 0 ? "Beauty " + Beauty.level : "Beauty", Beauty.level > 0 ? G_VIOLET : G_GREY, false, null, sz, 0, false,
+        tray.addView(ctl(I_GUESTS, "Guests", on > 0 ? G_BLUE : G_GLASS, false, on + "/" + maxGuests, sz, 0, 0, v -> showGuests()), weightLp());
+        tray.addView(ctl(I_BEAUTY, Beauty.level > 0 ? "Beauty " + Beauty.level : "Beauty", Beauty.level > 0 ? G_VIOLET : G_GLASS, false, null, sz, 0, 0,
           v -> { int l = Beauty.cycle(); Toast.makeText(this, l == 0 ? "Beauty off" : "Beauty " + l, Toast.LENGTH_SHORT).show(); ctlKey = ""; paint(); }), weightLp());
-        tray.addView(ctl("\u2699", "Settings", G_GREY, false, null, sz, 0, false, v -> showLiveSettings()), weightLp());
+        tray.addView(ctl(I_GEAR, "Settings", G_GLASS, false, null, sz, 0, 0, v -> showLiveSettings()), weightLp());
       }
       ctlV.addView(tray, new LinearLayout.LayoutParams(0, -2, 1f));
       LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(bigW), -2); bl.leftMargin = dp(6);
       int bigSz = narrow() ? 50 : 58;
-      if (host) ctlV.addView(ctl("\u23FB", "End", G_RED, false, null, bigSz, 18, false, v -> askClose()), bl);
-      else ctlV.addView(ctl("\u23CF", "Leave guest", G_RED, false, null, bigSz, 18, false, v -> joinTapped()), bl);
+      if (host) ctlV.addView(ctl(I_END, "End", G_RED, false, null, bigSz, 18, 0, v -> askClose()), bl);
+      else ctlV.addView(ctl(I_STAGE, "Leave guest", G_RED, false, null, bigSz, 18, 0, v -> joinTapped()), bl);
     }
     /* host: guests now (remove) and invite more */
     void showGuests() {
@@ -1531,20 +1856,32 @@ public class LiveCall {
       if (whoBox != null) whoBox.setVisibility(none ? View.INVISIBLE : View.VISIBLE);
       countV.setVisibility(none ? View.GONE : View.VISIBLE);
       nameV.setText(host ? "You are live" : (hostName.isEmpty() ? "Live" : hostName));
-      countV.setText("\uD83D\uDC41 " + viewers);
+      countV.setText(fmtN(viewers));
+      statHeart.setText(fmtN(hearts)); statLike.setText(fmtN(likes)); statGift.setText(fmtN(giftCount));
+      /* only the likes until the box is tapped; then likes, hearts and gifts */
+      statHeart.setVisibility(statsOpen ? View.VISIBLE : View.GONE);
+      statGift.setVisibility(statsOpen ? View.VISIBLE : View.GONE);
+      timeV.setVisibility(started && t0 > 0 ? View.VISIBLE : View.GONE);
       liveV.setVisibility(started && !none ? View.VISIBLE : View.GONE);
       if (title != null && !title.isEmpty() && !none) { titleV.setText(title); titleV.setVisibility(View.VISIBLE); } else titleV.setVisibility(View.GONE);
       /* watch only until the first tap (a viewer); the host always has the controls */
       boolean quiet = !host && calm && !publishing;
       boolean canSay = host || canComment;
       sayV.setVisibility(none || quiet ? View.GONE : (canSay ? View.VISIBLE : View.INVISIBLE));
-      sideV.setVisibility(none || quiet ? View.GONE : View.VISIBLE);
+      sideV.setVisibility(none || quiet || host ? View.GONE : View.VISIBLE);
+      hostCol.setVisibility(host && !none ? View.VISIBLE : View.GONE);
+      int nRq; String firstRq = "";
+      synchronized (requests) { nRq = requests.size(); if (nRq > 0) firstRq = requests.get(0).optString("name", "Someone"); }
+      reqV.setText(nRq == 1 ? firstRq + " wants to join" : nRq + " people want to join");
+      reqV.setVisibility(host && nRq > 0 && !none ? View.VISIBLE : View.GONE);
       tapV.setVisibility(!none && quiet ? View.VISIBLE : View.GONE);
       drawControls();
       if (none || quiet) ctlV.setVisibility(View.GONE);
-      String av = host ? NativeCall.myAvatar : hostAvatar;
-      if (av != null && !av.isEmpty() && !av.equals(photoUrl)) loadPhoto(av);
-      else if ((av == null || av.isEmpty()) && !photoUrl.isEmpty()) { photoUrl = ""; avV.setImageDrawable(null); }
+      setAv(avTop, host ? hostOrMe() : hostName, host ? myPhoto() : hostAvatar);
+      if (autoHide() && !armed) poke();
+      applyHidden();
+      if (guestsDlg != null) fillGuests();
+      applyPip();
       /* comments: the newest 7, oldest at the top */
       commentsV.removeAllViews();
       List<JSONObject> list;
@@ -1553,43 +1890,43 @@ public class LiveCall {
         JSONObject u = c.optJSONObject("user");
         String n = u == null ? "Friend" : u.optString("name", "Friend");
         String kind = c.optString("kind");
-        SpannableStringBuilder s = new SpannableStringBuilder();
-        s.append(n);
-        s.setSpan(new StyleSpan(Typeface.BOLD), 0, n.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        int col = "join".equals(kind) ? 0xFF93C5FD : "request".equals(kind) || "guest".equals(kind) ? 0xFF86EFAC : "gift".equals(kind) ? 0xFFFFFFFF : 0xFFFDE68A;
-        s.setSpan(new ForegroundColorSpan(col), 0, n.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if ("join".equals(kind)) s.append(" joined");
-        else if ("request".equals(kind)) s.append(" wants to join \uD83D\uDE4B");
-        else if ("guest".equals(kind)) s.append(" is now in the live \uD83C\uDFA5");
-        else if ("gift".equals(kind)) { String[] gg = giftOf(c.optString("body")); s.append(" sent " + (gg == null ? "a gift \uD83C\uDF81" : gg[1] + " " + gg[2])); }
-        else s.append("  " + c.optString("body"));
-        TextView v = label("", 14, 0xFFFFFFFF, false);
-        v.setText(s); v.setBackground(pill("gift".equals(kind) ? 0x99E11D48 : 0x40000000, 12)); v.setPadding(dp(10), dp(5), dp(10), dp(5));
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-2, -2); l.topMargin = dp(4);
-        commentsV.addView(v, l);
+        LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+        boolean gift = "gift".equals(kind);
+        if (gift) row.setBackground(grad(0xD9FF2D87, 0x99FF6FB5, 18)); else row.setBackground(pill(0x59000000, 18));
+        row.setPadding(dp(4), dp(4), dp(12), dp(4));
+        Av a = avatar(30, false); setAv(a, n, u == null ? "" : u.optString("avatar", ""));
+        row.addView(a.root, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout txt = new LinearLayout(this); txt.setOrientation(LinearLayout.VERTICAL); txt.setPadding(dp(8), 0, 0, 0);
+        int col = "join".equals(kind) ? 0xFF93C5FD : "request".equals(kind) || "guest".equals(kind) ? 0xFF86EFAC : gift ? 0xFFFFFFFF : 0xFFFDE68A;
+        TextView nv = label(n, 12, col, true); nv.setMaxLines(1); nv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        String body;
+        if ("join".equals(kind)) body = "joined the live";
+        else if ("request".equals(kind)) body = "wants to join \uD83D\uDE4B";
+        else if ("guest".equals(kind)) body = "is now in the live \uD83C\uDFA5";
+        else if (gift) { String[] gg = giftOf(c.optString("body")); body = "sent " + (gg == null ? "a gift \uD83C\uDF81" : gg[1] + " " + gg[2]); }
+        else body = c.optString("body");
+        TextView bv = label(body, 14, 0xFFFFFFFF, gift); bv.setMaxLines(3); bv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        txt.addView(nv); txt.addView(bv);
+        row.addView(txt, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-2, -2); l.topMargin = dp(5);
+        commentsV.addView(row, l);
       }
-    }
-
-    void loadPhoto(final String url) {
-      photoUrl = url;
-      new Thread(() -> {
-        try {
-          java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-          c.setConnectTimeout(8000); c.setReadTimeout(8000);
-          try (java.io.InputStream is = c.getInputStream()) { final Bitmap bm = BitmapFactory.decodeStream(is); if (bm != null) ui.post(() -> { if (avV != null && url.equals(photoUrl)) avV.setImageBitmap(bm); }); }
-        } catch (Exception e) { }
-      }).start();
     }
 
     /* a heart (or a reaction) that floats up the right side and fades */
     void floatHeart() { floatText(null); }
     void floatText(String what) {
       if (inst != this || root == null) return;
-      final TextView h = what == null
-        ? label("\u2764", 26 + rnd.nextInt(10), new int[]{0xFFFF4D6D, 0xFFFF8FAB, 0xFFF43F5E, 0xFFFB7185, 0xFFFFB703}[rnd.nextInt(5)], false)
-        : label(what, 28 + rnd.nextInt(8), 0xFFFFFFFF, false);
-      h.setShadowLayer(0, 0, 0, 0);
-      FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+      final View h;
+      FrameLayout.LayoutParams l;
+      if (what == null) {
+        int hs = dp(30 + rnd.nextInt(12));
+        h = iconView(I_HEART, new int[]{0xFFFF4D6D, 0xFFFF8FAB, 0xFFF43F5E, 0xFFFB7185, 0xFFFF2D87}[rnd.nextInt(5)], 0);
+        l = new FrameLayout.LayoutParams(hs, hs, Gravity.BOTTOM | Gravity.END);
+      } else {
+        TextView tv = label(what, 28 + rnd.nextInt(8), 0xFFFFFFFF, false); tv.setShadowLayer(0, 0, 0, 0); h = tv;
+        l = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+      }
       l.rightMargin = dp(22 + rnd.nextInt(18)); l.bottomMargin = dp(120);
       root.addView(h, l);
       float rise = -dp(260 + rnd.nextInt(120));
@@ -1647,10 +1984,228 @@ public class LiveCall {
       }
       stop(null);
     }
-    @Override public void onBackPressed() { askClose(); }
+    /* Back: the live keeps going in a small window, and the rest of Circle can be used */
+    @Override public void onBackPressed() {
+      if (!active()) { askClose(); return; }
+      minimize(true);
+    }
+    /* Home / Recents: the same small window (the live keeps going) */
+    @Override protected void onUserLeaveHint() {
+      super.onUserLeaveHint();
+      if (keepFull || isFinishing() || !active()) return;
+      minimize(false);
+    }
+    boolean overlayOk() { return Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this); }
+    void minimize(boolean back) {
+      hideKeyboard();
+      if (overlayOk() && Mini.show(getApplicationContext())) { if (back) finish(); return; }
+      /* no "display over other apps": Android's own small window */
+      if (Build.VERSION.SDK_INT >= 26) {
+        try { if (enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(9, 16)).build())) return; } catch (Exception e) { }
+      }
+      if (back) askClose();
+    }
+    @Override public void onPictureInPictureModeChanged(boolean pip, android.content.res.Configuration c) {
+      super.onPictureInPictureModeChanged(pip, c);
+      inPip = pip;
+      if (pip) { try { if (guestsDlg != null) guestsDlg.dismiss(); } catch (Exception e) { } }
+      layoutKey = ""; ui.post(this::layoutTiles);
+      paint();
+    }
+    void applyPip() {
+      int v = inPip ? View.GONE : View.VISIBLE;
+      if (topV != null) topV.setVisibility(v);
+      if (bottomV != null) bottomV.setVisibility(v);
+      if (inPip) { titleV.setVisibility(View.GONE); reqV.setVisibility(View.GONE); hostCol.setVisibility(View.GONE); if (hintV != null) hintV.setVisibility(View.GONE); }
+    }
+    @Override protected void onResume() {
+      super.onResume();
+      keepFull = false;
+      Mini.hide();
+      if (autoHide()) poke();
+    }
+
+    /* ---------- the buttons hide by themselves ---------- */
+    boolean autoHide() { return (host || publishing) && liveId != null; }
+    View[] hideable() { return new View[]{ hostCol, ctlV, publishing && !host ? sideV : null }; }
+    View[] allCtl() { return new View[]{ hostCol, ctlV, sideV }; }
+    void poke() {
+      armed = true;
+      ui.removeCallbacks(hideRun);
+      if (!ctlShown) setShown(true);
+      if (autoHide() && !inPip) ui.postDelayed(hideRun, 10000);
+    }
+    void setShown(boolean show) {
+      if (inst != this) return;
+      if (!show && !autoHide()) return;
+      ctlShown = show;
+      for (final View v : hideable()) {
+        if (v == null || v.getVisibility() == View.GONE) continue;
+        v.animate().cancel();
+        if (show) { v.setVisibility(View.VISIBLE); v.animate().alpha(1f).setDuration(180).start(); }
+        else v.animate().alpha(0f).setDuration(260).withEndAction(() -> { if (!ctlShown && v.getVisibility() == View.VISIBLE) v.setVisibility(View.INVISIBLE); }).start();
+      }
+    }
+    void applyHidden() {
+      if (!autoHide() && !ctlShown) ctlShown = true;
+      if (ctlShown) {
+        for (View v : allCtl()) if (v != null && v.getVisibility() == View.INVISIBLE) { v.animate().cancel(); v.setVisibility(View.VISIBLE); v.setAlpha(1f); }
+      } else {
+        for (View v : hideable()) if (v != null && v.getVisibility() == View.VISIBLE) { v.animate().cancel(); v.setAlpha(0f); v.setVisibility(View.INVISIBLE); }
+      }
+    }
+    /* a touch anywhere brings the buttons back; the first tap only shows them (it does not press what is under it) */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+      if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+        boolean wasHidden = !ctlShown && autoHide();
+        poke();
+        swallow = wasHidden && !onAlwaysThere(e);
+      }
+      if (swallow) {
+        int a = e.getActionMasked();
+        if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) swallow = false;
+        return true;
+      }
+      return super.dispatchTouchEvent(e);
+    }
+    boolean onAlwaysThere(android.view.MotionEvent e) {
+      for (View v : new View[]{ topV, sayV, reqV, commentsV }) {
+        if (v == null || v.getVisibility() != View.VISIBLE) continue;
+        int[] l = new int[2]; v.getLocationOnScreen(l);
+        if (e.getRawX() >= l[0] && e.getRawX() < l[0] + v.getWidth() && e.getRawY() >= l[1] && e.getRawY() < l[1] + v.getHeight()) return true;
+      }
+      return false;
+    }
+
+    /* ---------- Guests: requests, invite viewers, who is in, remove, connected or not ---------- */
+    void showGuestsPanel() {
+      if (guestsDlg != null && guestsDlg.isShowing()) return;
+      final android.app.Dialog d = new android.app.Dialog(this);
+      d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+      LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+      GradientDrawable bg = new GradientDrawable(); bg.setColor(0xF7111733); bg.setCornerRadii(new float[]{ dp(22), dp(22), dp(22), dp(22), 0, 0, 0, 0 }); box.setBackground(bg);
+      box.setPadding(dp(16), dp(10), dp(16), dp(16));
+      View grip = new View(this); grip.setBackground(pill(0x55FFFFFF, 3));
+      LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(dp(40), dp(5)); gl.gravity = Gravity.CENTER_HORIZONTAL; gl.bottomMargin = dp(8);
+      box.addView(grip, gl);
+      LinearLayout head = new LinearLayout(this); head.setOrientation(LinearLayout.HORIZONTAL); head.setGravity(Gravity.CENTER_VERTICAL);
+      ImageView hi = iconView(I_GUESTS, 0xFFFFFFFF, 0); head.addView(hi, new LinearLayout.LayoutParams(dp(22), dp(22)));
+      TextView ht = label("Guests", 18, 0xFFFFFFFF, true); ht.setShadowLayer(0, 0, 0, 0); ht.setPadding(dp(10), 0, 0, 0);
+      head.addView(ht, new LinearLayout.LayoutParams(0, -2, 1f));
+      ImageView x = iconView(I_X, 0xFFFFFFFF, 8); x.setBackground(grad(0x33FFFFFF, 0x22FFFFFF, 0)); x.setOnClickListener(v -> d.dismiss());
+      head.addView(x, new LinearLayout.LayoutParams(dp(36), dp(36)));
+      box.addView(head);
+      android.widget.ScrollView sc = new android.widget.ScrollView(this);
+      guestsBody = new LinearLayout(this); guestsBody.setOrientation(LinearLayout.VERTICAL);
+      sc.addView(guestsBody, new FrameLayout.LayoutParams(-1, -2));
+      LinearLayout.LayoutParams scl = new LinearLayout.LayoutParams(-1, 0, 1f); scl.topMargin = dp(6);
+      box.addView(sc, scl);
+      TextView inv = label("Invite viewers", 15, 0xFFFFFFFF, true); inv.setShadowLayer(0, 0, 0, 0); inv.setGravity(Gravity.CENTER);
+      inv.setBackground(grad(0xFF2457D6, 0xFF5B8CFF, 24)); inv.setCompoundDrawablePadding(dp(8));
+      Icon ii = new Icon(I_INVITE, 0xFFFFFFFF); ii.setBounds(0, 0, dp(20), dp(20)); inv.setCompoundDrawables(ii, null, null, null);
+      inv.setPadding(dp(18), 0, dp(18), 0);
+      inv.setOnClickListener(v -> showInvite()); pressAnim(inv);
+      LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(-1, dp(48)); il.topMargin = dp(12);
+      box.addView(inv, il);
+      d.setContentView(box);
+      android.view.Window w = d.getWindow();
+      if (w != null) {
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        w.setGravity(Gravity.BOTTOM);
+        int hpx = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+        w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, hpx);
+      }
+      d.setOnDismissListener(v -> { if (guestsDlg == d) { guestsDlg = null; guestsBody = null; } });
+      guestsDlg = d; guestsKey = "";
+      fillGuests();
+      d.show();
+    }
+    void fillGuests() {
+      if (guestsDlg == null || guestsBody == null) return;
+      final List<JSONObject> rq; synchronized (requests) { rq = new ArrayList<>(requests); }
+      final List<JSONObject> gs = new ArrayList<>(); synchronized (stage) { for (JSONObject p : stage) if (!p.optBoolean("host")) gs.add(p); }
+      Set<String> onStage = new HashSet<>(); for (JSONObject p : gs) onStage.add(p.optString("id"));
+      final List<JSONObject> waitL = new ArrayList<>();
+      synchronized (viewerList) {
+        for (JSONObject v : viewerList) {
+          String g = v.isNull("guest") ? "" : v.optString("guest", "");
+          if (("invited".equals(g) || "accepted".equals(g) || "joined".equals(g)) && !onStage.contains(v.optString("id"))) waitL.add(v);
+        }
+      }
+      StringBuilder k = new StringBuilder();
+      for (JSONObject r : rq) k.append("r").append(r.optString("id")).append(',');
+      for (JSONObject p : gs) { String id = p.optString("id"); boolean live; synchronized (remoteVid) { live = remoteVid.containsKey(id); }
+        k.append("g").append(id).append(p.optBoolean("cam", true)).append(p.optBoolean("mic", true)).append(live).append(p.optString("sessionId")).append(','); }
+      for (JSONObject v : waitL) k.append("w").append(v.optString("id")).append(v.optString("guest")).append(',');
+      k.append(maxGuests);
+      if (k.toString().equals(guestsKey)) return;
+      guestsKey = k.toString();
+      guestsBody.removeAllViews();
+      section("Want to join", rq.size() > 0 ? String.valueOf(rq.size()) : null);
+      if (rq.isEmpty()) emptyLine("No requests right now");
+      for (final JSONObject r : rq) {
+        final String id = r.optString("id");
+        guestsBody.addView(personRow(r.optString("name", "Circle user"), r.optString("avatar", ""), "Asks to join \u00B7 joins with camera and mic off", 0xCCFFFFFF,
+          smallBtn("Accept", G_BLUE, b -> { b.setEnabled(false); b.setAlpha(0.5f); hostAnswer(id, "accept"); }),
+          smallBtn("Decline", G_GLASS, b -> { b.setEnabled(false); b.setAlpha(0.5f); hostAnswer(id, "decline"); })));
+      }
+      section("In the live", gs.size() + " of " + maxGuests);
+      if (gs.isEmpty()) emptyLine("No guests yet");
+      for (final JSONObject p : gs) {
+        final String id = p.optString("id"), nm = p.optString("name", "Guest");
+        boolean cam = p.optBoolean("cam", true), mic = p.optBoolean("mic", true);
+        boolean conn; synchronized (remoteVid) { conn = remoteVid.containsKey(id); }
+        if (!cam) conn = !p.optString("sessionId").isEmpty();
+        String st = (conn ? "Connected" : "Connecting\u2026") + " \u00B7 camera " + (cam ? "on" : "off") + " \u00B7 mic " + (mic ? "on" : "off");
+        guestsBody.addView(personRow(nm, p.optString("avatar", ""), st, conn ? 0xFF86EFAC : 0xFFFBBF24,
+          smallBtn("Remove", G_RED, b -> new AlertDialog.Builder(this).setTitle("Take " + nm + " out of your live?")
+            .setPositiveButton("Remove", (d2, w) -> { b.setEnabled(false); b.setAlpha(0.5f); hostAnswer(id, "remove"); }).setNegativeButton("Cancel", null).show())));
+      }
+      if (!waitL.isEmpty()) {
+        section("Invited", null);
+        for (JSONObject v : waitL) {
+          String g = v.optString("guest", "");
+          guestsBody.addView(personRow(v.optString("name", "Circle user"), v.optString("avatar", ""), "invited".equals(g) ? "Waiting for an answer" : "Joining\u2026", 0xFFFBBF24));
+        }
+      }
+    }
+    void section(String t, String count) {
+      LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL);
+      TextView tv = label(t, 13, 0xB3FFFFFF, true); tv.setShadowLayer(0, 0, 0, 0); tv.setAllCaps(true); tv.setLetterSpacing(0.06f);
+      r.addView(tv);
+      if (count != null) { TextView c = label(count, 12, 0xFFFFFFFF, true); c.setShadowLayer(0, 0, 0, 0); c.setBackground(pill(0x33FFFFFF, 10)); c.setPadding(dp(8), dp(1), dp(8), dp(1)); r.addView(c, gapLp(8)); }
+      LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-1, -2); l.topMargin = dp(14); l.bottomMargin = dp(4);
+      guestsBody.addView(r, l);
+    }
+    void emptyLine(String t) { TextView tv = label(t, 14, 0x99FFFFFF, false); tv.setShadowLayer(0, 0, 0, 0); tv.setPadding(0, dp(6), 0, dp(6)); guestsBody.addView(tv); }
+    interface Press { void on(TextView b); }
+    TextView smallBtn(String word, int[] g, final Press p) {
+      final TextView b = label(word, 13, 0xFFFFFFFF, true); b.setShadowLayer(0, 0, 0, 0); b.setGravity(Gravity.CENTER);
+      GradientDrawable bg = grad(g[0], g[1], 16); bg.setStroke(dp(1), 0x26FFFFFF); b.setBackground(bg); b.setPadding(dp(12), dp(7), dp(12), dp(7));
+      b.setOnClickListener(v -> p.on(b)); pressAnim(b);
+      return b;
+    }
+    View personRow(String name, String photo, String status, int statusColor, View... btns) {
+      LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL);
+      r.setBackground(pill(0x14FFFFFF, 16)); r.setPadding(dp(10), dp(8), dp(10), dp(8));
+      Av a = avatar(40, false); setAv(a, name, photo);
+      r.addView(a.root, new LinearLayout.LayoutParams(dp(40), dp(40)));
+      LinearLayout t = new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL); t.setPadding(dp(10), 0, dp(6), 0);
+      TextView n = label(name, 15, 0xFFFFFFFF, true); n.setShadowLayer(0, 0, 0, 0); n.setMaxLines(1); n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      TextView st = label(status, 12, statusColor, false); st.setShadowLayer(0, 0, 0, 0); st.setMaxLines(2);
+      t.addView(n); t.addView(st);
+      r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+      for (View b : btns) r.addView(b, gapLp(6));
+      LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-1, -2); l.topMargin = dp(6); r.setLayoutParams(l);
+      return r;
+    }
 
     @Override protected void onDestroy() {
       ui.removeCallbacks(clock);
+      ui.removeCallbacks(hideRun);
+      try { if (guestsDlg != null) guestsDlg.dismiss(); } catch (Exception e) { }
+      /* a viewer who closes Android's small window leaves the live (the host keeps going; the notification brings the live back) */
+      if (inPip && isFinishing() && !host && active()) stop(null);
       try { if (inviteDlg != null) inviteDlg.dismiss(); } catch (Exception e) { }
       for (Tile t : tiles.values()) {
         try { if (t.shown != null) t.shown.removeSink(t.r); } catch (Exception e) { }

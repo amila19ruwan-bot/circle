@@ -41,6 +41,8 @@
     stage: sv('<path d="M12 4v10M7 9l5 5 5-5"/><path d="M5 20h14"/>'),
     wait: sv('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
     mail: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
+    power: sv('<path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/>'),
+    x: sv('<path d="M6 6l12 12M18 6L6 18"/>'),
   };
   let lives = [], lv = null, disc = null;
 
@@ -139,7 +141,10 @@
 #lv-ui .lv-who{display:flex;align-items:center;gap:8px;background:#0006;border-radius:22px;padding:4px 12px 4px 4px;min-width:0}
 #lv-ui .lv-who .av{width:36px!important;height:36px!important;font-size:15px!important;flex:0 0 auto}
 #lv-ui .lv-who b{display:block;font-size:14px;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#lv-ui .lv-who small{font-size:11px;opacity:.8}
+#lv-ui .lv-who small{font-size:11px;opacity:.9;display:flex;align-items:center;gap:8px;white-space:nowrap}
+#lv-ui .lv-who{cursor:pointer;-webkit-tap-highlight-color:transparent}
+#lv-ui .lv-st{display:flex;align-items:center;gap:8px}#lv-ui .lv-st span{display:inline-flex;align-items:center;gap:3px;font-weight:700}
+#lv-ui .lv-st svg{width:12px;height:12px}#lv-ui .lv-st .lk svg{color:#5B8CFF}#lv-ui .lv-st .ht svg{color:#FF4D6D}#lv-ui .lv-st .gf svg{color:#FF6FB5}
 #lv-ui .lv-pill{font-size:12px;font-weight:800;padding:4px 10px;border-radius:6px;background:#0006;border:0;color:#fff}
 #lv-ui .lv-pill.red{background:#E11D48}
 #lv-ui .lv-x{margin-left:6px;width:36px;height:36px;border-radius:50%;border:0;background:#0006;color:#fff;font-size:16px;flex:0 0 auto}
@@ -184,6 +189,26 @@
 /* bottom bar: camera, mic, flip, guests, beauty, settings + end / leave */
 #lv-ui .lv-dock{display:flex;align-items:center;gap:clamp(2px,1.2vw,8px);margin-top:4px;--kz:clamp(38px,10.8vw,50px)}
 #lv-ui .lv-dock:empty{display:none}
+/* host: camera, mic, switch camera on the upper right */
+#lv-ui .lv-hcol{position:absolute;z-index:3;right:6px;top:calc(env(safe-area-inset-top,0px) + 70px);display:flex;flex-direction:column;align-items:center;gap:clamp(6px,1.6vh,12px);--kz:clamp(40px,11.5vw,48px);width:calc(var(--kz) + 18px)}
+#lv-ui .lv-hcol:empty{display:none}
+/* host: Guests | Settings | End Live */
+#lv-ui .lv-row3{flex:1;display:grid;grid-template-columns:1fr 1fr 1fr;align-items:end;--kz:clamp(44px,12.5vw,52px)}
+#lv-ui .lv-row3>:nth-child(1){justify-self:start}#lv-ui .lv-row3>:nth-child(2){justify-self:center}#lv-ui .lv-row3>:nth-child(3){justify-self:end}
+#lv-ui .lv-row3 .big i{width:clamp(54px,15vw,62px);height:clamp(54px,15vw,62px);border-radius:20px}
+#lv-ui .lv-k.lime i{background:linear-gradient(135deg,#4D7C0F,#84CC16);border-color:#C6F432;box-shadow:0 0 0 3px #C6F43255,0 4px 14px #0005}
+/* someone wants to join: stays on screen */
+#lv-ui .lv-req{position:absolute;z-index:3;left:12px;top:calc(env(safe-area-inset-top,0px) + 106px);display:none;align-items:center;gap:6px;max-width:62%;border:0;border-radius:16px;padding:6px 12px 6px 10px;background:linear-gradient(135deg,#F59E0B,#FBBF24);color:#fff;font:inherit;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 12px #0005}
+#lv-ui .lv-req svg{width:16px;height:16px;flex:0 0 auto}
+#lv-ui .lv-req.on{display:flex}
+/* the buttons hide after 10 s with nothing pressed */
+#lv-ui .lv-hcol,#lv-ui .lv-dock,#lv-ui .lv-side{transition:opacity .25s}
+#lv-ui.hid .lv-hcol,#lv-ui.hid .lv-dock,#lv-ui.hid.gst .lv-side{opacity:0;pointer-events:none!important;visibility:hidden;transition:opacity .25s,visibility 0s .25s}
+/* Back: a small window inside the site; a tap opens the live again */
+#lv-ui.mini{inset:auto;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);width:112px;height:190px;border-radius:12px;overflow:hidden;box-shadow:0 8px 24px #000a;border:2px solid #fffc;cursor:pointer}
+#lv-ui.mini>*:not(.lv-stage){display:none!important}
+#lv-ui.mini .lv-tile .nm,#lv-ui.mini .lv-tile .hb{display:none}
+#lv-ui.mini::after{content:"LIVE";position:absolute;left:6px;top:6px;z-index:5;background:#E11D48;border-radius:6px;padding:1px 6px;font-size:10px;font-weight:800}
 #lv-ui .lv-tray{flex:1;min-width:0;display:flex;justify-content:space-around;align-items:flex-start;background:#0008;border:1px solid #ffffff1f;backdrop-filter:blur(10px);border-radius:24px;padding:8px 4px 6px}
 #lv-ui .lv-tray .lv-k{flex:1 1 0;max-width:74px}
 #lv-ui .lv-dock .big{flex:0 0 auto;width:clamp(62px,17vw,76px)}
@@ -443,9 +468,10 @@
     if (!host) u.classList.add("calm");
     u.innerHTML = `<div class="lv-stage"></div><div class="lv-wait">${host ? "Starting your live…" : "Opening the live…"}</div>` +
       (feed ? `<div class="lv-empty"><div style="font-size:54px">📺</div><b>Nobody is live right now</b><button class="lv-back">Back to Live</button></div>` : "") +
-      `<div class="lv-top"><div class="lv-who"><span class="lv-av"></span><div><b class="lv-nm"></b><small class="lv-tm"></small></div></div><span style="flex:1"></span>
+      `<div class="lv-top"><div class="lv-who"><span class="lv-av"></span><div><b class="lv-nm"></b><small class="lv-tm"><span class="lv-st"></span><span class="lv-clk"></span></small></div></div><span style="flex:1"></span>
       <span class="lv-pill red lv-on" style="display:none">LIVE</span><button class="lv-pill lv-cnt" aria-label="Viewers">👁 0</button><button class="lv-x" aria-label="Close">✕</button></div>
       <div class="lv-row2"><div class="lv-title" style="display:none"></div></div>
+      <button class="lv-req" aria-label="Guest requests">${IC.hand}<span></span></button><div class="lv-hcol"></div>
       <div class="lv-bot"><div class="lv-mid"><div class="lv-left"><div class="lv-cms"></div>
         <div class="lv-say"><div class="lv-in">${IC.chat}<input maxlength="200" placeholder="${host ? "Reply to your viewers…" : "Add a comment…"}" enterkeyhint="send">${host ? "" : `<button class="emo" aria-label="Reactions">${IC.smile}</button>`}</div><button class="send" aria-label="Send">${IC.send}</button></div></div>
         <div class="lv-side"></div></div>
@@ -463,7 +489,7 @@
       let y0 = null, x0 = 0;
       u.addEventListener("touchstart", e => { if (e.target.closest(".lv-bot,.lv-top,button,input")) { y0 = null; return; } y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; }, { passive: true });
       u.addEventListener("touchend", e => {
-        if (y0 == null) return;
+        if (y0 == null || u.classList.contains("mini")) return;
         const t = e.changedTouches[0], dy = t.clientY - y0, dx = t.clientX - x0; y0 = null;
         if (Math.abs(dy) < 70 || Math.abs(dy) < Math.abs(dx)) return;
         if (dy < 0) next(); else prev();
@@ -475,6 +501,11 @@
     q(".send").onclick = send;
     inp.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
     q(".lv-cnt").onclick = showViewers;
+    /* tap the name box: likes only <-> likes, hearts and gifts */
+    q(".lv-who").onclick = () => { if (!lv) return; lv.statsOpen = !lv.statsOpen; paintStats(); };
+    q(".lv-req").onclick = () => showGuests();
+    q(".lv-hcol").addEventListener("click", e => { const b = e.target.closest(".lv-k"); if (b && b.dataset.a) control(b.dataset.a); });
+    autoHideSetup(u);
     /* the control buttons are redrawn by paint(); one listener for all of them */
     q(".lv-bot").addEventListener("click", e => { const b = e.target.closest(".lv-k"); if (b && b.dataset.a) control(b.dataset.a); });
     const emo = q(".lv-in .emo"); if (emo) emo.onclick = () => showReacts();
@@ -482,10 +513,6 @@
     q(".lv-stage").addEventListener("click", e => {
       if (!lv) return;
       if (u.classList.contains("calm")){ u.classList.remove("calm"); lv.calm = false; paint(); return; }
-      if (lv.host){
-        const t = e.target.closest(".lv-tile"); if (!t || t.dataset.uid === myId()) return;
-        if (confirm("Take " + (t.dataset.name || "this guest") + " out of your live?")) hostAnswer(t.dataset.uid, "remove");
-      }
     });
     q(".lv-stage").addEventListener("dblclick", () => { if (lv && !lv.host && !lv.calm) like(true); });
     return u;
@@ -495,7 +522,8 @@
     if (a === "mic") return setMic(!lv.micOn);
     if (a === "cam") return setCam(!lv.camOn);
     if (a === "flip") return flipCam();
-    if (a === "invite" || a === "guests") return showGuests();
+    if (a === "invite") return showInvite();
+    if (a === "guests") return showGuests();
     if (a === "heart") return like(true);
     if (a === "gifts") return showGiftsIn();
     if (a === "req") return showRequests();
@@ -968,7 +996,7 @@
     api({ action, liveId: lv.id, userId: uid }).then(r => { if (action === "invite") toast(r && r.state === "accepted" ? "They are joining your live" : "Invitation sent"); })
       .catch(e => toast(e.message)).then(() => { if (lv){ clearTimeout(lv.tickT); tick(); } });
   }
-  window.lvAnswer = function(uid, action){ closeSheet(); hostAnswer(uid, action); };
+  window.lvAnswer = function(uid, action){ if (!gpOpen()) closeSheet(); hostAnswer(uid, action); };
   const guestsOn = () => (lv.stage || []).filter(p => !p.host).length;
   function showRequests(){
     if (!lv) return;
@@ -990,13 +1018,31 @@
          `<button style="background:${dis ? "#888" : "#2468FF"}"${dis ? " disabled" : ""} onclick="lvAnswer('${E(v.id)}','${s === "Accept" ? "accept" : "invite"}')">${s}</button>`) + `</div>`; }).join("") +
       `<div class="row2" style="margin-top:12px"><button class="btn" style="background:#888" onclick="document.getElementById('lv-sheet').remove()">Close</button></div>`);
   }
-  /* host: who is a guest now (remove), and invite more */
+  /* host: Guests = requests, invite viewers, who is in (connected or not), remove */
+  const gpOpen = () => { const w = document.getElementById("lv-sheet"); return !!(w && w.querySelector(".lv-gp")); };
   function showGuests(){
     if (!lv || !lv.host) return;
-    const gs = (lv.stage || []).filter(p => !p.host);
-    sheet(`<h3>Guests · ${gs.length} of ${lv.maxGuests}</h3><p>Guests join with camera and microphone off.</p>` +
-      (gs.length ? gs.map(p => `<div class="rq">${avHtml(p)}<b>${E(p.name)}${p.cam === false ? " · 📷 off" : ""}${p.mic === false ? " · 🔇" : ""}</b><button style="background:#E11D48" onclick="lvAnswer('${E(p.id)}','remove')">Remove</button></div>`).join("") : `<p>No guests yet.</p>`) +
-      `<div class="row2" style="margin-top:12px"><button class="btn" style="background:#888" onclick="document.getElementById('lv-sheet').remove()">Close</button><button class="btn" onclick="lvInviteList()">Invite viewers</button></div>`);
+    const w = sheet(`<div class="lv-gp"><h3 style="display:flex;align-items:center;gap:8px"><span style="width:22px;height:22px;display:inline-flex">${IC.guests}</span>Guests</h3><div class="lv-gb"></div>
+      <div class="row2" style="margin-top:14px"><button class="btn" style="background:#888" data-x>Close</button><button class="btn" data-inv>Invite viewers</button></div></div>`);
+    w.querySelector("[data-x]").onclick = closeSheet;
+    w.querySelector("[data-inv]").onclick = () => { closeSheet(); showInvite(); };
+    fillGuests(true);
+  }
+  function fillGuests(force){
+    const b = document.querySelector("#lv-sheet .lv-gb"); if (!b || !lv) return;
+    const rq = lv.requests || [], gs = (lv.stage || []).filter(p => !p.host), on = new Set(gs.map(p => p.id));
+    const wait = (lv.viewerList || []).filter(v => ["invited", "accepted", "joined"].includes(v.guest) && !on.has(v.id));
+    const conn = p => !!(lv.streams && lv.streams.get(p.id)) || (p.cam === false && !!p.sessionId);
+    const sec = (t, c) => `<div style="margin:14px 0 4px;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.65">${E(t)}${c ? ` <span style="background:#0001;border-radius:10px;padding:1px 8px">${E(c)}</span>` : ""}</div>`;
+    const row = (p, st, col, btns) => `<div class="rq">${avHtml(p)}<div style="flex:1;min-width:0"><b style="display:block">${E(p.name)}</b><small style="color:${col};font-weight:700">${E(st)}</small></div>${btns || ""}</div>`;
+    const h = sec("Want to join", rq.length ? String(rq.length) : "") +
+      (rq.length ? rq.map(r => row(r, "Joins with camera and mic off", "#6B7280",
+        `<button style="background:#888" onclick="lvAnswer('${E(r.id)}','decline')">Decline</button><button style="background:#2468FF" onclick="lvAnswer('${E(r.id)}','accept')">Accept</button>`)).join("") : `<p style="margin:4px 0">No requests right now</p>`) +
+      sec("In the live", gs.length + " of " + lv.maxGuests) +
+      (gs.length ? gs.map(p => { const c = conn(p); return row(p, (c ? "Connected" : "Connecting…") + " · camera " + (p.cam === false ? "off" : "on") + " · mic " + (p.mic === false ? "off" : "on"), c ? "#16A34A" : "#D97706",
+        `<button style="background:#E11D48" onclick="if(confirm('Take this guest out of your live?'))lvAnswer('${E(p.id)}','remove')">Remove</button>`); }).join("") : `<p style="margin:4px 0">No guests yet</p>`) +
+      (wait.length ? sec("Invited", "") + wait.map(v => row(v, v.guest === "invited" ? "Waiting for an answer" : "Joining…", "#D97706")).join("") : "");
+    if (force || b.dataset.h !== h){ b.dataset.h = h; b.innerHTML = h; }
   }
   window.lvInviteList = function(){ closeSheet(); showInvite(); };
   /* host: the gifts people sent */
@@ -1023,7 +1069,10 @@
       <label style="display:block;margin:10px 0 4px;font-weight:700">Comments</label><select data-k="comments"><option value="everyone">Anyone</option><option value="friends">Friends</option><option value="off">Off</option></select>
       <label style="display:block;margin:10px 0 4px;font-weight:700">Gifts</label><select data-k="gifts"><option value="true">On</option><option value="false">Off</option></select>
       <label style="display:block;margin:10px 0 4px;font-weight:700">Most guests</label><select data-k="maxGuests">${Array.from({ length: 10 }, (x, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select>
-      <div class="row2" style="margin-top:16px"><button class="btn" style="background:#888" data-x>Cancel</button><button class="btn" data-ok>Save</button></div>`);
+      <div class="row2" style="margin-top:16px"><button class="btn" style="background:#888" data-x>Cancel</button><button class="btn" data-ok>Save</button></div>
+      <div class="row2" style="margin-top:10px"><button class="btn" style="background:#6D4AFF" data-share>Share this live</button><button class="btn" style="background:#FF2D87" data-gifts>Gifts you got · ${fmtN(lv.giftCount || 0)}</button></div>`);
+    w.querySelector("[data-share]").onclick = () => { closeSheet(); share(); };
+    w.querySelector("[data-gifts]").onclick = () => { closeSheet(); showGiftsIn(); };
     w.querySelector("[data-k=requests]").value = v.requests; w.querySelector("[data-k=comments]").value = v.comments;
     w.querySelector("[data-k=gifts]").value = String(v.gifts !== false); w.querySelector("[data-k=maxGuests]").value = String(v.maxGuests || 10);
     w.querySelector("[data-x]").onclick = closeSheet;
@@ -1095,12 +1144,7 @@
   const key = (a, cls, ic, label, aria, badge) => `<button class="lv-k ${cls}" data-a="${a}" aria-label="${E(aria || label)}"><i>${ic}${badge ? `<em>${E(badge)}</em>` : ""}</i><span>${E(label)}</span></button>`;
   function sideHtml(){
     const g = lv.myGuest, guest = lv.publishing;
-    if (lv.host){
-      const n = lv.requests.length;
-      return key("req", n ? "wait" : "", IC.hand, "Requests", "Requests to join", n ? String(n) : "") +
-        key("gifts", "pink", IC.gift, lv.giftCount ? fmtN(lv.giftCount) : "Gifts", "Gifts you got") +
-        key("share", "", IC.share, "Share", "Share live");
-    }
+    if (lv.host) return "";
     const join = guest || g === "joined" || g === "accepted" ? ""
       : g === "requested" ? key("join", "wait", IC.wait, "Waiting", "Cancel request")
       : g === "invited" ? key("join", "blue", IC.mail, "Invited", "Answer the invitation")
@@ -1113,16 +1157,29 @@
   }
   function dockHtml(){
     const mic = lv.micOn, cam = lv.camOn;
-    const media = key("cam", cam ? "on" : "off", IC.cam, cam ? "Cam on" : "Cam off", cam ? "Turn camera off" : "Turn camera on") +
-      key("mic", mic ? "on" : "off", IC.mic, mic ? "Mic on" : "Mic off", mic ? "Turn microphone off" : "Turn microphone on") +
-      key("flip", "", IC.flip, "Flip", "Switch front / back camera");
+    const media = key("cam", cam ? "on" : "off", IC.cam, cam ? "Cam On" : "Cam Off", cam ? "Turn camera off" : "Turn camera on") +
+      key("mic", mic ? "lime" : "off", IC.mic, mic ? "Mic On" : "Mic Off", mic ? "Turn microphone off" : "Turn microphone on") +
+      key("flip", "", IC.flip, "Switch", "Switch front / back camera");
     if (lv.host){
-      const on = guestsOn();
-      return `<div class="lv-tray">${media}${key("guests", on ? "blue" : "", IC.guests, "Guests", "Guests and invitations", on + "/" + lv.maxGuests)}${key("set", "", IC.gear, "Settings", "Live settings")}</div>` +
-        `<div class="big">${key("end", "red", IC.end, "End", "End live")}</div>`;
+      const on = guestsOn(), n = lv.requests.length;
+      return `<div class="lv-row3">${key("guests", n ? "wait" : on ? "blue" : "", IC.guests, "Guests", "Guests, requests and invitations", n ? String(n) : on + "/" + lv.maxGuests)}` +
+        `${key("set", "", IC.gear, "Settings", "Live settings")}<div class="big">${key("end", "red", IC.power, "End Live", "End live")}</div></div>`;
     }
     if (lv.publishing) return `<div class="lv-tray">${media}</div><div class="big">${key("stage", "red", IC.stage, "Leave guest", "Leave the guest seat")}</div>`;
     return "";
+  }
+  function hostColHtml(){
+    if (!lv || !lv.host) return "";
+    const mic = lv.micOn, cam = lv.camOn;
+    return key("cam", cam ? "on" : "off", IC.cam, cam ? "Cam On" : "Cam Off", cam ? "Turn camera off" : "Turn camera on") +
+      key("mic", mic ? "lime" : "off", IC.mic, mic ? "Mic On" : "Mic Off", mic ? "Turn microphone off" : "Turn microphone on") +
+      key("flip", "", IC.flip, "Switch", "Switch front / back camera");
+  }
+  function paintStats(){
+    const el = document.querySelector("#lv-ui .lv-st"); if (!el || !lv) return;
+    const h = `<span class="lk">${IC.like}${fmtN(lv.likes || 0)}</span>` +
+      (lv.statsOpen ? `<span class="ht">${IC.heart}${fmtN(lv.hearts || 0)}</span><span class="gf">${IC.gift}${fmtN(lv.giftCount || 0)}</span>` : "");
+    if (el.dataset.h !== h){ el.dataset.h = h; el.innerHTML = h; }
   }
   function paint(){
     const u = document.getElementById("lv-ui"); if (!u || !lv) return;
@@ -1137,6 +1194,15 @@
     if (side.dataset.h !== sh){ side.dataset.h = sh; side.innerHTML = sh; }
     const dock = q(".lv-dock"), dh = dockHtml();
     if (dock.dataset.h !== dh){ dock.dataset.h = dh; dock.innerHTML = dh; }
+    const hc = q(".lv-hcol"), hh = hostColHtml();
+    if (hc.dataset.h !== hh){ hc.dataset.h = hh; hc.innerHTML = hh; }
+    paintStats();
+    const rq = q(".lv-req"), nr = lv.host ? lv.requests.length : 0;
+    rq.classList.toggle("on", nr > 0);
+    if (nr) rq.querySelector("span").textContent = nr === 1 ? lv.requests[0].name + " wants to join" : nr + " people want to join";
+    u.classList.toggle("gst", !!lv.publishing && !lv.host);
+    if (canHide() && !lv.hideArmed) poke();
+    if (gpOpen()) fillGuests();
     const canSay = lv.host || lv.can.comment, inp = q(".lv-say input");
     q(".lv-in").style.visibility = canSay ? "" : "hidden"; q(".lv-say .send").style.visibility = canSay ? "" : "hidden";
     inp.disabled = !canSay;
@@ -1149,10 +1215,55 @@
   }
   setInterval(() => {
     if (!lv || !lv.t0) return;
-    const el = document.querySelector("#lv-ui .lv-tm"); if (!el) return;
+    const el = document.querySelector("#lv-ui .lv-clk"); if (!el) return;
     const s = Math.floor((Date.now() - lv.t0) / 1000);
-    el.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + (lv.hearts ? "  ❤ " + fmtN(lv.hearts) : "") + (lv.likes ? "  👍 " + fmtN(lv.likes) : "");
+    el.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
   }, 1000);
+  /* ---------- the buttons hide after 10 s (host and guests); a tap brings them back ---------- */
+  const canHide = () => !!(lv && lv.id && (lv.host || lv.publishing));
+  function poke(){
+    const u = document.getElementById("lv-ui"); if (!u || !lv) return;
+    lv.hideArmed = true;
+    clearTimeout(lv.hideT);
+    u.classList.remove("hid");
+    if (canHide() && !u.classList.contains("mini")) { const l = lv; l.hideT = setTimeout(() => { if (lv === l && canHide()) u.classList.add("hid"); }, 10000); }
+  }
+  function autoHideSetup(u){
+    let swallow = false;
+    u.addEventListener("pointerdown", e => {
+      if (u.classList.contains("mini")) return;
+      const was = u.classList.contains("hid");
+      poke();
+      /* the first tap only shows the buttons (it does not press what is under it) */
+      swallow = was && !e.target.closest(".lv-top,.lv-say,.lv-req,.lv-cms,.lv-row2");
+    }, true);
+    u.addEventListener("click", e => {
+      if (u.classList.contains("mini")) { e.stopPropagation(); e.preventDefault(); return lvRestore(); }
+      if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); }
+    }, true);
+    u.addEventListener("keydown", () => poke(), true);
+    /* Back: the live keeps going in a small window, and the rest of the site can be used */
+    try { history.pushState(Object.assign({}, history.state, { lvfull: 1 }), ""); } catch (e) {}
+  }
+  window.addEventListener("popstate", e => {
+    const u = document.getElementById("lv-ui");
+    if (!u || !lv || u.classList.contains("mini")) return;
+    e.stopImmediatePropagation();
+    if (!lv.id && !lv.host) { lvClose(null, true); return; }
+    closeSheet();
+    const a = document.activeElement; if (a && a.blur) a.blur();
+    u.classList.add("mini"); u.classList.remove("hid"); clearTimeout(lv.hideT);
+    discHide(false);
+    document.body.style.overscrollBehavior = ""; if (!disc) document.documentElement.style.overscrollBehavior = "";
+  }, true);
+  function lvRestore(){
+    const u = document.getElementById("lv-ui"); if (!u || !lv) return;
+    u.classList.remove("mini");
+    discHide(true);
+    document.documentElement.style.overscrollBehavior = "none"; document.body.style.overscrollBehavior = "none";
+    try { history.pushState(Object.assign({}, history.state, { lvfull: 1 }), ""); } catch (e) {}
+    layoutTiles(true); poke();
+  }
   /* the Live page stays under the live screen (hidden) and shows again when the live closes */
   function discHide(on){ if (disc) disc.el.style.display = on ? "none" : ""; }
   window.lvClose = function(msg, quiet){
@@ -1162,13 +1273,16 @@
       if (!lv.host && lv.publishing && !confirm("Leave this live? You are in it as a guest. Your camera and microphone go off.")) return;
     }
     const l = lv; lv = null;
-    clearTimeout(l.tickT); clearInterval(l.listT); clearTimeout(l.hT);
+    clearTimeout(l.tickT); clearInterval(l.listT); clearTimeout(l.hT); clearTimeout(l.hideT);
+    const wasMini = !!document.querySelector("#lv-ui.mini");
     if (l.hb && l.id && !l.host) api({ action: "heart", liveId: l.id, count: l.hb }).catch(() => {});
     if (l.id) api({ action: l.host ? "end" : "leave", liveId: l.id }).catch(() => {});
     try { if (l.pc) l.pc.close(); } catch (e) {}
     try { if (l.stream) l.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
     const u = document.getElementById("lv-ui"); if (u) u.remove();
     closeSheet();
+    /* take back the extra Back step the full live screen added */
+    if (!wasMini && history.state && history.state.lvfull) { try { history.back(); } catch (e) {} }
     document.body.style.overscrollBehavior = "";
     if (!disc) document.documentElement.style.overscrollBehavior = "";
     discHide(false);

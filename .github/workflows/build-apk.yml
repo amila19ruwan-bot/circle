@@ -4937,6 +4937,8 @@ jobs:
                   android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTask"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".LiveCall$Screen" android:exported="false" android:launchMode="singleTask"
+                  android:supportsPictureInPicture="true" android:resizeableActivity="true"
+                  android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
                   android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
               <activity android:name=".IncomingCallActivity" android:exported="false"
