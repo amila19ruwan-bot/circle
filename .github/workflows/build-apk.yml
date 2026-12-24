@@ -1381,6 +1381,14 @@ jobs:
           /* Stage 3: holds the native video renderers. Not started yet; the accept button still goes to the web call. */
           public class NativeCallActivity {
             static volatile VideoTrack remoteTrack;
+            /* true once a picture of the other side has really arrived */
+            static volatile boolean remoteFrame = false;
+            /* connected, but the other side's picture is still on its way: our own live video stays big (4 seconds at most) */
+            static final long FRAME_WAIT = 4000L;
+            static boolean waitingFrame() {
+              return connectedAt > 0 && !audioOnly && remoteTrack != null && !remoteFrame && !remoteCamOff
+                  && System.currentTimeMillis() - connectedAt < FRAME_WAIT;
+            }
             static volatile VideoTrack localTrack;
             static SurfaceViewRenderer remoteView;
             static SurfaceViewRenderer localView;
@@ -1813,7 +1821,7 @@ jobs:
             static void closeScreen() {
               /* forget the old call's state so the next call starts clean (no stale "connected" layout) */
               connectedAt = 0; phase = 0; last = "Calling";
-              remoteTrack = null; localTrack = null;
+              remoteTrack = null; localTrack = null; remoteFrame = false;
               remoteCamOff = false; localCamOff = false; audioOnly = false;
               FloatingCall.fh.post(new Runnable() { public void run() { FloatingCall.hide(); } });
               try { ((android.app.NotificationManager) NativeSignal.appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)).cancelAll(); } catch (Exception e) { }
@@ -1823,9 +1831,15 @@ jobs:
               if (s != null) s.runOnUiThread(new Runnable() { public void run() { s.finish(); } });
             }
 
-            static void attachRemote(VideoTrack t) {
-              remoteTrack = t;
-              if (remoteView != null) t.addSink(remoteView);
+            static void attachRemote(final VideoTrack t) {
+              remoteTrack = t; remoteFrame = false;
+              /* the first real picture of the other side: only now does it take the big box (layoutViews) */
+              t.addSink(new org.webrtc.VideoSink() { public void onFrame(org.webrtc.VideoFrame f) {
+                if (remoteFrame || remoteTrack != t) return;
+                remoteFrame = true;
+                final NativeCallScreen fs = NativeCallScreen.inst;
+                if (fs != null) fs.runOnUiThread(new Runnable() { public void run() { fs.layoutViews(); } });
+              } });
               /* a video track that arrives later (the other side turned its camera on) redraws the call screen */
               final NativeCallScreen rs = NativeCallScreen.inst;
               if (rs != null) rs.runOnUiThread(new Runnable() { public void run() { rs.layoutViews(); } });
@@ -2326,6 +2340,7 @@ jobs:
             TextView edgeTab;
             View selfBorder;
             boolean swapped = false;
+            boolean frameWaitSet = false;
 
             /* Only the small box can be a media-overlay SurfaceView (it sits above the window).
                So the big box is always the "remote" renderer and the small box is always "local";
@@ -2333,6 +2348,12 @@ jobs:
             void layoutViews() {
               /* connected = the call has connected (not "the other video arrived"), so coming back from the popup keeps the other side big */
               boolean connected = NativeCallActivity.connectedAt > 0;
+              /* answered, but their picture is not here yet: keep our own video big and moving.
+                 (switching at once left our last picture frozen in the big box for about a second) */
+              if (NativeCallActivity.waitingFrame()) {
+                connected = false;
+                if (!frameWaitSet) { frameWaitSet = true; new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { if (inst == NativeCallScreen.this) layoutViews(); } }, NativeCallActivity.FRAME_WAIT + 100L); }
+              }
               /* video call while dialing: our own camera is big. audio call: the other person's photo/letter is big from the start */
               boolean selfBig = swapped || (!connected && !NativeCallActivity.audioOnly);
               org.webrtc.VideoTrack bigTrack = selfBig ? NativeCallActivity.localTrack : NativeCallActivity.remoteTrack;
@@ -2727,6 +2748,7 @@ jobs:
             }
 
             private boolean backPatched = false;
+            private boolean jsBridgeAdded = false;
             private volatile boolean atTop = true;
             private volatile boolean inCall = false;
             private boolean permAsked = false;
@@ -2903,6 +2925,9 @@ jobs:
               webView.setBackgroundColor(0xFF0D0D12);
 
               /* bridge between the web page (native-push.js) and the app */
+              /* only once per web view: adding it again after every call left the page holding the old, dropped object,
+                 and the next call then failed with "Could not start the call" */
+              if (!jsBridgeAdded) { jsBridgeAdded = true;
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
                 public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName, String peerAvatarUrl) {
@@ -2916,8 +2941,9 @@ jobs:
                     tk = getSharedPreferences("circle_native", 0).getString("access", null);
                     if (tk != null) NativeSignal.token = tk;
                   }
-                  if (tk == null) return false;
+                  if (tk == null) { GroupCall.diag("call start failed: no login"); return false; }
                   if (NativeSignal.userId == null) NativeSignal.userId = myId;
+                  try {
                   NativeSignal.ensureReady();
                   NativeCall.end();
                   NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, tk, video);
@@ -2927,6 +2953,12 @@ jobs:
                   oi.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
                   startActivity(oi);
                   return true;
+                  } catch (Throwable t) {
+                    /* the reason goes to the server log, so it can be found */
+                    GroupCall.diag("call start failed: " + t);
+                    try { NativeCall.end(); } catch (Throwable t2) { }
+                    return false;
+                  }
                 }
 
                 @JavascriptInterface
@@ -3287,6 +3319,7 @@ jobs:
                   });
                 }
               }, "CircleNative");
+              }
 
               if (!backPatched) {
                 backPatched = true;
