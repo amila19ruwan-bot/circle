@@ -164,7 +164,11 @@ async function startCall(kind){
     } catch (e) {}
     callStarting = false;
     let okN = false;
-    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || "", (window.profCache || {})[peer] && window.profCache[peer].avatar_url || ""); } catch (e) { okN = false; }
+    try { okN = !!window.CircleNative.startOutgoing(peer, cidN, kind === "video", me.id, (window.profCache || {})[peer] && window.profCache[peer].name || "", me.name || "", (window.profCache || {})[peer] && window.profCache[peer].avatar_url || ""); } catch (e) {
+      okN = false;
+      /* the reason goes to the server log, so it can be found */
+      try { fetch(SUPABASE_URL + "/functions/v1/group-call?diag=1", { method: "POST", headers: { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY, "Content-Type": "text/plain" }, body: "call start failed (page): " + String(e && e.message || e).slice(0, 300) }).catch(() => {}); } catch (x) {}
+    }
     if (okN) {
       try { pushNotify(peer, { kind: "call", callId: cidN, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {}); } catch (e) { }
       return;
