@@ -251,11 +251,57 @@ jobs:
             static void applyToken(JSONObject s) {
               try {
                 String nt = s.getString("access_token");
-                if (nt.equals(token)) return;
-                token = nt; userId = s.getJSONObject("user").getString("id");
-                if (ws != null) ws.send(new JSONObject().put("topic", "realtime:call-" + userId).put("event", "access_token")
-                  .put("payload", new JSONObject().put("access_token", nt)).put("ref", String.valueOf(++ref)).toString());
+                if (!nt.equals(token)) { token = nt; userId = s.getJSONObject("user").getString("id"); }
+                pushToken();
+                if (!ownJoined) ensureReady(); /* our channel was closed by an old login: open it with the new one */
               } catch (Exception e) { }
+            }
+
+            /* the login the open socket knows. The server closes a channel when that login gets old, so every new one is handed over */
+            static volatile String sockToken = null;
+            static void pushToken() {
+              final WebSocket w = ws; final String t = token;
+              if (w == null || !wsOpen || t == null || t.equals(sockToken)) return;
+              sockToken = t;
+              try {
+                java.util.List<String> ids = new java.util.ArrayList<>(joinedPeers);
+                if (userId != null) ids.add(userId);
+                for (String id : ids) w.send(new JSONObject().put("topic", "realtime:call-" + id).put("event", "access_token")
+                  .put("payload", new JSONObject().put("access_token", t)).put("ref", String.valueOf(++ref)).toString());
+              } catch (Exception e) { }
+            }
+
+            /* when a login ends (ms), read from the login itself; 0 = unknown */
+            static long tokenEnd(String t) {
+              try {
+                String b = new String(android.util.Base64.decode(t.split("\\.")[1], android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING), "UTF-8");
+                return new JSONObject(b).optLong("exp", 0) * 1000L;
+              } catch (Exception e) { return 0; }
+            }
+
+            static volatile long connectAt = 0, lastRx = 0;
+            /* before a call (and when the app opens): make sure we can really hear the other phone.
+               The socket can look open while our channel is closed or the line is dead. */
+            static void ensureReady() {
+              h.post(() -> {
+                if (token == null) return;
+                long now = System.currentTimeMillis();
+                if (ws != null && now - connectAt < 5000L) return; /* just being opened: leave it alone */
+                boolean dead = ws == null || !wsOpen || !ownJoined || now - lastRx > 40000L;
+                if (dead) reopen(); else pushToken();
+              });
+            }
+            /* open the socket again, with the newest login there is */
+            static void reopen() {
+              try {
+                if (appCtx != null) {
+                  String acc = appCtx.getSharedPreferences("circle_native", 0).getString("access", null);
+                  if (acc != null && tokenEnd(acc) > tokenEnd(token)) token = acc;
+                }
+              } catch (Exception e) { }
+              long end = tokenEnd(token);
+              if (end > 0 && end < System.currentTimeMillis() + 5000L) refreshNow(); /* old login: refreshNow opens the socket after it */
+              else connect();
             }
 
             static boolean autoSnap = false;
@@ -328,7 +374,7 @@ jobs:
               final WebView wl = webRef;
               if (wl != null) {
                 h.post(() -> wl.evaluateJavascript("(function(){try{if(typeof sb!==\"undefined\"&&sb.auth)sb.auth.refreshSession();}catch(e){}})()", null));
-                h.postDelayed(() -> { try { snapshot(wl); } catch (Exception e) { } h.postDelayed(() -> { if (token != null && (ws == null || !wsOpen)) connect(); }, 800); }, 3500);
+                h.postDelayed(() -> { try { snapshot(wl); } catch (Exception e) { } h.postDelayed(() -> { if (token != null && (ws == null || !wsOpen || !ownJoined)) connect(); }, 800); }, 3500);
                 return;
               }
               final String rt = appCtx.getSharedPreferences("circle_native", 0).getString("refresh", null);
@@ -362,7 +408,7 @@ jobs:
             static volatile boolean wsOpen = false, ownJoined = false;
             static final java.util.List<Object[]> offlineQ = java.util.Collections.synchronizedList(new java.util.ArrayList<Object[]>());
             static void connect() {
-              final int gen = ++connGen; wsOpen = false; ownJoined = false;
+              final int gen = ++connGen; wsOpen = false; ownJoined = false; connectAt = lastRx = System.currentTimeMillis();
               if (ws != null) ws.cancel();
               final java.util.Map<String, java.util.List<JSONObject>> keep = new java.util.HashMap<>(pendingSend);
               joinedPeers.clear(); pendingSend.clear(); /* new socket: old peer joins are gone, but keep unsent messages */
@@ -380,7 +426,7 @@ jobs:
                   { java.util.List<Object[]> fq; synchronized (offlineQ) { fq = new java.util.ArrayList<>(offlineQ); offlineQ.clear(); }
                     for (Object[] o : fq) sendTo((String) o[0], (JSONObject) o[1]); }
                 }
-                @Override public void onMessage(WebSocket w, String text) { if (gen == connGen) handle(text); }
+                @Override public void onMessage(WebSocket w, String text) { if (gen == connGen) { lastRx = System.currentTimeMillis(); handle(text); } }
                 @Override public void onFailure(WebSocket w, Throwable t, Response r) {
                 if (gen != connGen) return; /* a socket we already replaced: ignore it */ wsOpen = false;
                 NativeCallActivity.status("Signal failed: " + t);
@@ -393,6 +439,7 @@ jobs:
 
             static void join() {
               try {
+                sockToken = token;
                 JSONObject cfg = new JSONObject()
                   .put("broadcast", new JSONObject().put("ack", false).put("self", false))
                   .put("presence", new JSONObject().put("key", ""))
@@ -417,6 +464,8 @@ jobs:
                   ws.send(new JSONObject().put("topic", "phoenix").put("event", "heartbeat")
                     .put("payload", new JSONObject()).put("ref", String.valueOf(++ref)).toString());
                 } catch (Exception e) { }
+                /* the socket is up but our own channel is not: we would not hear any call, so open it again */
+                if (wsOpen && !ownJoined && System.currentTimeMillis() - connectAt > 20000L) reopen();
                 beat(g);
               }, 25000);
             }
@@ -424,6 +473,21 @@ jobs:
             static void handle(String text) {
               try {
                 JSONObject m = new JSONObject(text);
+                String ev = m.optString("event");
+                if ("phx_close".equals(ev) || "phx_error".equals(ev)) {
+                  /* the server closed a channel (usually an old login). This was ignored before: the phone looked connected but heard nothing */
+                  String tc = m.optString("topic");
+                  if (tc.equals("realtime:call-" + userId)) {
+                    ownJoined = false;
+                    h.postDelayed(() -> { if (!ownJoined && System.currentTimeMillis() - connectAt > 1000L) reopen(); }, 1000L);
+                  } else if (tc.startsWith("realtime:call-")) {
+                    final String pr = tc.substring("realtime:call-".length());
+                    joinedPeers.remove(pr); /* the next message joins it again */
+                    final java.util.List<JSONObject> left = pendingSend.remove(pr);
+                    if (left != null) h.postDelayed(() -> { for (JSONObject x : left) sendTo(pr, x); }, 1000L);
+                  }
+                  return;
+                }
                 if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && !"ok".equals(m.optJSONObject("payload") == null ? "" : m.optJSONObject("payload").optString("status"))) refreshNow();
                 { JSONObject q0 = m.optJSONObject("payload"); if ("phx_reply".equals(m.optString("event")) && m.optString("topic").equals("realtime:call-" + userId) && q0 != null && "ok".equals(q0.optString("status"))) ownJoined = true; }
                 if ("phx_reply".equals(m.optString("event"))) { JSONObject rp = m.optJSONObject("payload");
@@ -725,13 +789,16 @@ jobs:
               audioMode(ctx, video);
               diagRoute("start");
               NativeCallActivity.status("Connecting");
-              iceReady = false; lastOfferSdp = "";
-              try { if (NativeSignal.ws == null || !NativeSignal.wsOpen) NativeSignal.h.post(NativeSignal::connect); } catch (Exception e) { }
+              iceReady = false; lastOfferSdp = ""; myAnswerSdp = "";
+              NativeSignal.ensureReady();
               /* accept goes out at once (the caller starts sending its offer); TURN + engine load at the same time */
               new Thread(() -> {
                 try {
-                  JSONObject acc = new JSONObject().put("type", "accept").put("callId", cid).put("from", me);
-                  NativeSignal.sendTo(from, acc);
+                  /* again every second until the caller's offer comes: one lost message used to leave the caller on "Calling" */
+                  for (int i = 0; i < 25 && callId != null && cid.equals(callId) && lastOfferSdp.isEmpty(); i++) {
+                    NativeSignal.sendTo(from, new JSONObject().put("type", "accept").put("callId", cid).put("from", me));
+                    Thread.sleep(1000);
+                  }
                 } catch (Exception e) { Log.w(TAG, "accept: " + e); }
               }).start();
               new Thread(() -> {
@@ -823,7 +890,9 @@ jobs:
               }).start();
             }
 
-            static void startCamera(Context ctx) {
+            /* opens the camera and shows it on the call screen; it does not need the connection (pc), so it can run first */
+            static void openCamera(Context ctx) {
+              vTrack = null;
               Camera2Enumerator en = new Camera2Enumerator(ctx);
               String front = null;
               for (String n : en.getDeviceNames()) { if (en.isFrontFacing(n)) { front = n; break; } }
@@ -836,12 +905,24 @@ jobs:
               cam.initialize(camHelper, ctx.getApplicationContext(), Beauty.wrap(vSrc.getCapturerObserver()));
               cam.startCapture(640, 480, 20);
               vTrack = pcf.createVideoTrack("circle-video", vSrc);
-              pc.addTrack(vTrack, Collections.singletonList("circle"));
-              NativeCallActivity.status("Sending video");
               NativeCallActivity.attachLocal(vTrack);
               NativeCallActivity.status("Camera ready");
             }
+            static void startCamera(Context ctx) {
+              if (cam == null) openCamera(ctx); /* an outgoing call has opened it already */
+              if (cam == null || vTrack == null) return;
+              pc.addTrack(vTrack, Collections.singletonList("circle"));
+              NativeCallActivity.status("Sending video");
+            }
 
+            static volatile String myAnswerSdp = "";
+            static volatile long myAnswerAt = 0;
+            static void sendAnswer(String cid, String sdp) {
+              if (cid == null) return;
+              myAnswerAt = System.currentTimeMillis();
+              try { sendTo(new JSONObject().put("type", "answer").put("callId", cid).put("sdp", new JSONObject().put("type", "answer").put("sdp", sdp))); }
+              catch (Exception e) { Log.w(TAG, "send answer " + e); }
+            }
             /* called from NativeSignal when the caller's offer arrives */
             public static synchronized void onOffer(final Context ctx, JSONObject p) {
               if (callId == null) return;
@@ -849,10 +930,13 @@ jobs:
               final String sdp;
               try { sdp = p.getJSONObject("sdp").getString("sdp"); }
               catch (Exception e) { Log.w(TAG, "bad offer " + e); return; }
-              /* the same offer again (the caller resends it until answered) is ignored */
-              if (sdp.equals(lastOfferSdp)) return;
+              /* the same offer again: the caller has not got our answer yet, so send the answer again (at most once a second) */
+              if (sdp.equals(lastOfferSdp)) {
+                if (!myAnswerSdp.isEmpty() && System.currentTimeMillis() - myAnswerAt > 1000L) sendAnswer(callId, myAnswerSdp);
+                return;
+              }
               if (pc == null && !iceReady) return; /* still loading: the next copy of the offer is used */
-              lastOfferSdp = sdp;
+              lastOfferSdp = sdp; myAnswerSdp = "";
               /* first offer: build the connection. A later offer in the same call is a renegotiation (camera turned on mid-call) */
               if (pc == null) {
                 NativeCallActivity.status("Offer received");
@@ -868,8 +952,8 @@ jobs:
                       pc.setLocalDescription(new SdpObserverAdapter() {
                         public void onSetSuccess() {
                           try {
-                            JSONObject sd = new JSONObject().put("type", "answer").put("sdp", ans.description);
-                            sendTo(new JSONObject().put("type", "answer").put("callId", callId).put("sdp", sd));
+                            myAnswerSdp = ans.description;
+                            sendAnswer(callId, ans.description);
                             resendCandsLater(callId, 1500L); resendCandsLater(callId, 4000L);
                           } catch (Exception e) { Log.w(TAG, "answer " + e); }
                         }
@@ -990,7 +1074,7 @@ jobs:
 
             static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
             static void setVideoOn(boolean on) { if (vTrack != null) vTrack.setEnabled(on); }
-            static String lastOfferSdp = "";
+            static volatile String lastOfferSdp = "";
             static String lastAnswerSdp = "";
             /* camera turned on during an audio call: start it, add the video track and send a new offer (renegotiation) */
             /* audio call: the video track is part of the connection from the start (no new offer later), but it stays off */
@@ -1169,12 +1253,28 @@ jobs:
                   end();
                 }
               }, 15000L);
+              NativeCallActivity.status("Calling...");
+              /* the other phone rings from the first moment, while the camera and the connection are prepared below.
+                 If they accept before the offer is ready, onAccept waits for it. */
+              new Thread(() -> ringUntilAccepted(cid, video)).start();
               new Thread(() -> {
                 try {
-                NativeCallActivity.status("Calling...");
-                loadIce(accessToken);
                 factory(ctx);
-                synchronized (NativeCall.class) { buildPc(ctx, video); }
+                /* our own camera first: the picture must not wait for the network */
+                if (video) synchronized (NativeCall.class) {
+                  if (callId == null || !cid.equals(callId)) return;
+                  try { openCamera(ctx); }
+                  catch (Throwable t) {
+                    Log.w(TAG, "camera first: " + t);
+                    try { if (cam != null) cam.dispose(); } catch (Throwable t2) { }
+                    cam = null; /* buildPc tries once more */
+                  }
+                }
+                loadIce(accessToken);
+                synchronized (NativeCall.class) {
+                  if (callId == null || !cid.equals(callId)) return; /* hung up while preparing */
+                  buildPc(ctx, video);
+                }
                 if (pc == null) { Log.w(TAG, "pc null"); if (callId != null && cid.equals(callId)) end(); return; }
                 outReady = true;
                 pc.createOffer(new SdpObserverAdapter() {
@@ -1185,15 +1285,20 @@ jobs:
                     }, o);
                   }
                 }, new MediaConstraints());
-                /* ring until accepted, for at most 45 seconds */
+                } catch (Throwable t) { Log.w(TAG, "startOutgoing: " + t); if (callId != null && cid.equals(callId)) end(); }
+              }).start();
+            }
+
+            /* ring until accepted, for at most 45 seconds */
+            static void ringUntilAccepted(final String cid, final boolean video) {
+                try {
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
                   try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
-                } catch (Throwable t) { Log.w(TAG, "startOutgoing: " + t); if (callId != null && cid.equals(callId)) end(); }
-              }).start();
+                } catch (Throwable t) { Log.w(TAG, "ring: " + t); }
             }
 
             /* the other phone accepted: send the offer until the answer comes */
@@ -1729,6 +1834,10 @@ jobs:
             static void attachLocal(VideoTrack t) {
               localTrack = t;
               if (localView != null) t.addSink(localView);
+              /* the call screen is often on already when the camera becomes ready: redraw it, so our own picture moves to the big box
+                 (without this it went only to the hidden small box and the screen stayed black) */
+              final NativeCallScreen ls = NativeCallScreen.inst;
+              if (ls != null) ls.runOnUiThread(new Runnable() { public void run() { ls.layoutViews(); } });
             }
           }
 
@@ -2454,10 +2563,11 @@ jobs:
             protected void onDestroy() {
               try { if (proxLock != null && proxLock.isHeld()) proxLock.release(); } catch (Throwable e) { }
               if (NativeCallActivity.screen == this) NativeCallActivity.screen = null;
+              if (inst == this) inst = null; /* never redraw a closed screen */
               /* only clear the shared views if they still belong to this screen: a new call's screen may already own them */
               if (NativeCallActivity.remoteView == remote) NativeCallActivity.remoteView = null;
               if (NativeCallActivity.localView == local) NativeCallActivity.localView = null;
-              NativeCallActivity.statusView = null;
+              if (NativeCallActivity.statusView == topTxtV) NativeCallActivity.statusView = null; /* a new call's screen may already own it */
               try {
                 if (NativeCallActivity.remoteTrack != null && remote != null) NativeCallActivity.remoteTrack.removeSink(remote);
                 if (NativeCallActivity.localTrack != null && local != null) NativeCallActivity.localTrack.removeSink(local);
@@ -2630,6 +2740,7 @@ jobs:
               /* a call is still going but its screen is closed (swiped away): opening the app brings the call page back */
               try { if (NativeCall.callId != null && NativeCallActivity.screen == null) startActivity(new android.content.Intent(this, NativeCallScreen.class)); } catch (Exception e) { }
               try { NativeSignal.snapshot(getBridge().getWebView()); NativeSignal.startAutoSnap(); } catch (Exception e) { }
+              NativeSignal.ensureReady(); /* ready for a call as soon as the app is open */
               boolean need = checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED;
               if (need && !permAsked) {
@@ -2807,7 +2918,7 @@ jobs:
                   }
                   if (tk == null) return false;
                   if (NativeSignal.userId == null) NativeSignal.userId = myId;
-                  if (NativeSignal.ws == null) NativeSignal.connect();
+                  NativeSignal.ensureReady();
                   NativeCall.end();
                   NativeCall.startOutgoing(MainActivity.this, cid, peer, myId, tk, video);
                   /* show the friend's photo while it rings (set after the start, which clears the old photo) */
