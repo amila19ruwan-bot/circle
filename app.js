@@ -2080,7 +2080,7 @@ try {
     if (!bar){
       bar = document.createElement("div");
       bar.setAttribute("role", "status");
-      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;padding:8px 14px;text-align:center;font:600 14px/1.3 system-ui,sans-serif;color:#fff;transition:transform .3s;transform:translateY(-100%)";
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;padding:calc(8px + var(--sat)) 14px 8px;text-align:center;font:600 14px/1.3 system-ui,sans-serif;color:#fff;transition:transform .3s;transform:translateY(-100%)";
       document.body.appendChild(bar);
     }
     clearTimeout(hideT);

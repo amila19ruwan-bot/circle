@@ -1,3 +1,5 @@
+/* height of the clock bar (top) and the gesture bar (bottom). The Android app fills in its own numbers (circleInsets in index.html) */
+:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
 :root{--blue:#2457D6;--blue2:#5B8CFF;--ink:#1F2A44;--mute:#667085;--line:#E6E9EF;--bg:#EEF1F7;--soft:#EEF1F6;--card:#fff;--tint:#E6EDFC;--tinttx:#1A45B0;--shadow:0 1px 2px rgba(16,24,40,.06),0 4px 14px rgba(16,24,40,.05)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0}
@@ -7,7 +9,7 @@ button{cursor:pointer;transition:transform .08s,opacity .15s}
 button:active{transform:scale(.97)}
 .hidden{display:none!important}
 #app{display:flex;flex-direction:column;height:100%;max-width:520px;margin:0 auto;background:var(--bg)}
-header{background:radial-gradient(circle at 78% -10%,rgba(255,255,255,.28),transparent 42%),radial-gradient(circle at 100% 100%,rgba(120,170,255,.45),transparent 50%),linear-gradient(135deg,#1747C9,#2F6BFF 60%,#4C8DFF);padding:calc(10px + env(safe-area-inset-top)) 16px 22px;display:flex;align-items:center;gap:10px;flex:none;border-radius:0 0 26px 26px;position:relative;z-index:2;box-shadow:0 6px 20px rgba(36,87,214,.3)}
+header{background:radial-gradient(circle at 78% -10%,rgba(255,255,255,.28),transparent 42%),radial-gradient(circle at 100% 100%,rgba(120,170,255,.45),transparent 50%),linear-gradient(135deg,#1747C9,#2F6BFF 60%,#4C8DFF);padding:calc(10px + var(--sat)) 16px 22px;display:flex;align-items:center;gap:10px;flex:none;border-radius:0 0 26px 26px;position:relative;z-index:2;box-shadow:0 6px 20px rgba(36,87,214,.3)}
 header h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.5px;color:#fff;display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 header h1::before{content:"";flex:none;width:34px;height:34px;border-radius:50%;border:4px solid #fff;background:radial-gradient(circle,#fff 0 4px,transparent 4.5px)}
 .hbtns{display:flex;align-items:center;gap:8px}
@@ -37,7 +39,7 @@ textarea:focus,input:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 4
 textarea{resize:none;min-height:84px}
 ::placeholder{color:var(--mute);opacity:.8}
 .empty{padding:28px 16px;text-align:center;color:var(--mute);background:var(--card);border-radius:18px;box-shadow:var(--shadow)}
-nav{display:flex;background:var(--card);margin:0 10px calc(10px + env(safe-area-inset-bottom));border-radius:26px;box-shadow:0 4px 24px rgba(16,24,40,.16);flex:none;overflow:hidden}
+nav{display:flex;background:var(--card);margin:0 10px calc(10px + var(--sab));border-radius:26px;box-shadow:0 4px 24px rgba(16,24,40,.16);flex:none;overflow:hidden}
 nav button{flex:1;height:64px;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:700;color:var(--mute);position:relative}
 nav button.on{color:var(--blue)}
 nav button.on::before{content:"";position:absolute;top:0;width:36px;height:4px;border-radius:0 0 4px 4px;background:var(--blue)}
@@ -46,11 +48,11 @@ html:has(#auth:not(.hidden)),html:has(#reset:not(.hidden)){background:#005efd}
 body:has(#auth:not(.hidden)),body:has(#reset:not(.hidden)){background:linear-gradient(165deg,#0047f2 0%,#005efd 48%,#0a7bff 100%) fixed;min-height:100%}
 #reset{width:calc(100% - 32px);max-width:420px;margin:40px auto 0;padding:28px 22px;display:flex;flex-direction:column;gap:12px;background:var(--card);border-radius:24px;box-shadow:0 10px 40px rgba(16,24,40,.2)}
 /* ---------- login page (mockup style) ---------- */
-#auth{position:relative;overflow:hidden;width:100%;max-width:520px;min-height:100%;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom));color:#fff}
+#auth{position:relative;overflow:hidden;width:100%;max-width:520px;min-height:100%;margin:0 auto;padding:calc(20px + var(--sat)) 22px calc(28px + var(--sab));color:#fff}
 #auth::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 94% 2%,rgba(140,205,255,.6),transparent 40%),radial-gradient(circle 80px at -5% 13%,rgba(255,255,255,.16),transparent 72%),radial-gradient(circle 110px at 2% 64%,rgba(255,255,255,.11),transparent 72%),radial-gradient(circle 60px at 38% 7%,rgba(255,255,255,.13),transparent 72%),radial-gradient(circle 120px at 100% 70%,rgba(255,255,255,.09),transparent 72%)}
 #auth>*{position:relative;z-index:1}
 .hero{position:relative;min-height:340px}
-.hero-girl{position:absolute;z-index:0;right:-22px;top:calc(-20px - env(safe-area-inset-top));width:min(70vw,340px);height:auto;pointer-events:none;user-select:none}
+.hero-girl{position:absolute;z-index:0;right:-22px;top:calc(-20px - var(--sat));width:min(70vw,340px);height:auto;pointer-events:none;user-select:none}
 .hero>:not(.hero-girl){position:relative;z-index:1}
 .brand{display:flex;align-items:center;gap:10px;font-size:38px;font-weight:800;letter-spacing:-1px;line-height:1.1;text-shadow:0 2px 10px rgba(0,30,140,.25)}
 .brand svg{width:42px;height:42px;flex:none}
@@ -163,7 +165,7 @@ main{position:relative;z-index:2;padding-top:2px}
 .act span{font-size:14.5px}
 .act.on{color:var(--blue)}
 @media(max-width:380px){.act span{font-size:13px}.act svg{width:21px;height:21px}}
-nav{margin:0 10px calc(10px + env(safe-area-inset-bottom));border-radius:30px;box-shadow:0 6px 28px rgba(16,24,40,.14)}
+nav{margin:0 10px calc(10px + var(--sab));border-radius:30px;box-shadow:0 6px 28px rgba(16,24,40,.14)}
 nav button{height:68px;font-size:11.5px;letter-spacing:-.1px;padding:0 2px}
 nav button.on::before{top:0;height:4px;width:40px}
 #t-home.on svg{fill:currentColor}
@@ -213,7 +215,7 @@ main>*{flex-shrink:0}
 .seg button.on{background:var(--card);color:var(--blue);box-shadow:0 2px 8px rgba(16,24,40,.1)}
 .pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:20px;overflow:hidden}
 .pgrid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:var(--soft);cursor:zoom-in}
-#lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.94);display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.94);display:flex;align-items:center;justify-content:center;padding:var(--sat) 0 var(--sab)}
 #lb img{max-width:100%;max-height:100%;object-fit:contain}
 .post-img{cursor:zoom-in}
 /* ---------- profile page v2 (mockup) ---------- */
@@ -272,7 +274,7 @@ main>*{flex-shrink:0}
 #app.chatmode header,#app.chatmode nav{display:none}
 #app.chatmode main{padding:0;gap:0;overflow:hidden}
 .chat{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
-.chat-top{flex:none;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 12px 12px;background:linear-gradient(160deg,#1240C4,#1F5CF0 55%,#2F7BFF);color:#fff;border-radius:0 0 22px 22px;box-shadow:0 6px 18px rgba(36,87,214,.25);position:relative;z-index:2}
+.chat-top{flex:none;display:flex;align-items:center;gap:10px;padding:calc(10px + var(--sat)) 12px 12px;background:linear-gradient(160deg,#1240C4,#1F5CF0 55%,#2F7BFF);color:#fff;border-radius:0 0 22px 22px;box-shadow:0 6px 18px rgba(36,87,214,.25);position:relative;z-index:2}
 .chat-top .bk{width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;display:flex;align-items:center;justify-content:center;padding:0;flex:none}
 .chat-top .bk svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .chat-who{display:flex;align-items:center;gap:10px;min-width:0;cursor:pointer}
@@ -285,11 +287,11 @@ main>*{flex-shrink:0}
 .msg i{display:block;font-style:normal;font-size:11px;opacity:.7;margin-top:2px;text-align:right}
 .dsep{align-self:center;font-size:12px;color:var(--mute);font-weight:700;margin:10px 0 2px}
 .seen{align-self:flex-end;font-size:11.5px;color:var(--mute);margin:-2px 6px 0 0}
-.chat-bar{flex:none;display:flex;gap:8px;align-items:flex-end;padding:8px 10px calc(10px + env(safe-area-inset-bottom));background:var(--bg)}
+.chat-bar{flex:none;display:flex;gap:8px;align-items:flex-end;padding:8px 10px calc(10px + var(--sab));background:var(--bg)}
 .chat-bar textarea{flex:1;min-height:46px;height:46px;max-height:120px;border-radius:24px;padding:12px 18px;border:0;background:#fff;box-shadow:var(--shadow);overflow-y:auto}
 .chat-bar .send{width:46px;height:46px;border-radius:50%;padding:0;flex:none;display:flex;align-items:center;justify-content:center}
 .chat-bar .send svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.chat-note{flex:none;text-align:center;color:var(--mute);padding:14px 16px calc(14px + env(safe-area-inset-bottom));background:var(--bg);font-weight:600}
+.chat-note{flex:none;text-align:center;color:var(--mute);padding:14px 16px calc(14px + var(--sab));background:var(--bg);font-weight:600}
 .crow{display:flex;gap:12px;align-items:center;cursor:pointer}
 .crow .mid{flex:1;min-width:0}
 .crow .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
@@ -329,7 +331,7 @@ body{background:linear-gradient(180deg,#F5F7FF 0%,#E9EFFF 60%,#E1EAFF 100%) fixe
 
 /* header */
 header{background:radial-gradient(circle at 86% 8%,rgba(255,255,255,.30),transparent 38%),radial-gradient(circle at 100% 100%,rgba(190,110,255,.55),transparent 55%),var(--head);
-  border-radius:0 0 34px 34px;margin-bottom:0;padding:calc(12px + env(safe-area-inset-top)) 16px 20px;
+  border-radius:0 0 34px 34px;margin-bottom:0;padding:calc(12px + var(--sat)) 16px 20px;
   box-shadow:0 10px 30px rgba(40,70,230,.28);overflow:hidden}
 header::after{display:none}
 header h1{cursor:pointer;font-size:34px;font-weight:800}
@@ -359,7 +361,7 @@ header h1{cursor:pointer;font-size:34px;font-weight:800}
 
 /* main + cards */
 main{padding:16px 14px 20px;gap:14px}
-#app[data-view=inbox] main{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
+#app[data-view=inbox] main{padding-bottom:calc(28px + var(--sab))}
 .card{background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.95);border-radius:32px;box-shadow:var(--shadow);padding:16px 18px}
 .empty{border-radius:28px;background:rgba(255,255,255,.9)}
 .btn{background:var(--grad);box-shadow:0 6px 16px rgba(70,80,240,.30)}
@@ -391,7 +393,7 @@ main{padding:16px 14px 20px;gap:14px}
 .rx.r1{background:#2F6BFF}
 
 /* bottom nav */
-nav{position:relative;z-index:3;margin:0 14px calc(12px + env(safe-area-inset-bottom));border-radius:36px;
+nav{position:relative;z-index:3;margin:0 14px calc(12px + var(--sab));border-radius:36px;
   background:rgba(255,255,255,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
   border:1px solid rgba(255,255,255,.95);box-shadow:0 10px 34px rgba(40,60,200,.22);overflow:visible;padding:0 4px}
 nav button{height:72px;padding:0 2px 8px;color:#44507F;font-size:12px;font-weight:700;border-radius:28px}
@@ -418,7 +420,7 @@ nav .badge{top:8px;right:calc(50% - 28px)}
 #app.chatmode main{position:relative;z-index:2}
 .chat{position:relative}
 .chat-top{background:radial-gradient(circle at 86% 8%,rgba(255,255,255,.28),transparent 38%),radial-gradient(circle at 100% 100%,rgba(190,110,255,.5),transparent 55%),var(--head);
-  border-radius:0 0 34px 34px;padding:calc(12px + env(safe-area-inset-top)) 12px 16px;gap:8px;overflow:hidden;box-shadow:0 10px 30px rgba(40,70,230,.28)}
+  border-radius:0 0 34px 34px;padding:calc(12px + var(--sat)) 12px 16px;gap:8px;overflow:hidden;box-shadow:0 10px 30px rgba(40,70,230,.28)}
 .chat-top .bk{width:46px;height:46px}
 .chat-who{flex:1;gap:10px}
 .chat-who .avw{position:relative;flex:none;display:block}
@@ -442,7 +444,7 @@ nav .badge{top:8px;right:calc(50% - 28px)}
 .tk{width:16px;height:16px}
 .tk.tk2{width:22px}
 .seen{font-size:14px}
-.chat-bar{background:none;gap:10px;align-items:center;padding:8px 12px calc(12px + env(safe-area-inset-bottom))}
+.chat-bar{background:none;gap:10px;align-items:center;padding:8px 12px calc(12px + var(--sab))}
 .cb-field{flex:1;min-width:0;display:flex;align-items:flex-end;gap:2px;background:rgba(255,255,255,.96);border:1px solid #fff;border-radius:30px;box-shadow:var(--shadow);padding:5px 6px;min-height:58px}
 .cb-field textarea,.cb-field textarea:focus{flex:1;min-width:0;border:0;box-shadow:none;background:none;min-height:46px;height:46px;max-height:120px;padding:12px 4px;border-radius:0;font-size:17px}
 .cb-ico{width:44px;height:46px;border:0;background:none;color:#3B5BDB;padding:0;display:flex;align-items:center;justify-content:center;flex:none}
@@ -455,7 +457,7 @@ nav .badge{top:8px;right:calc(50% - 28px)}
 .emo-tray button:active{background:var(--soft)}
 
 /* small things */
-.toast{position:fixed;left:50%;bottom:calc(112px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:86%;text-align:center;background:rgba(22,34,91,.94);color:#fff;padding:11px 20px;border-radius:999px;font-weight:600;font-size:14.5px;z-index:60;box-shadow:0 8px 24px rgba(10,20,80,.35)}
+.toast{position:fixed;left:50%;bottom:calc(112px + var(--sab));transform:translateX(-50%);max-width:86%;text-align:center;background:rgba(22,34,91,.94);color:#fff;padding:11px 20px;border-radius:999px;font-weight:600;font-size:14.5px;z-index:60;box-shadow:0 8px 24px rgba(10,20,80,.35)}
 .pcvr,.pcover{background:var(--head)}
 .seg button.on{background:var(--grad)}
 .soon .big,.ihead i{background:var(--grad)}
@@ -557,7 +559,7 @@ nav .badge{top:6px}
 
 /* v10: slimmer header, no stray swoosh, status bar colour matches header */
 #app::before{display:none!important}
-header{padding:calc(10px + env(safe-area-inset-top)) 16px 16px;background:radial-gradient(circle at 86% 8%,rgba(255,255,255,.26),transparent 38%),radial-gradient(circle at 100% 100%,rgba(190,110,255,.5),transparent 55%),linear-gradient(120deg,#0B3DD8 0%,#1B5BFA 50%,#5E66FF 80%,#9A52FF 100%)}
+header{padding:calc(10px + var(--sat)) 16px 16px;background:radial-gradient(circle at 86% 8%,rgba(255,255,255,.26),transparent 38%),radial-gradient(circle at 100% 100%,rgba(190,110,255,.5),transparent 55%),linear-gradient(120deg,#0B3DD8 0%,#1B5BFA 50%,#5E66FF 80%,#9A52FF 100%)}
 header h1{font-size:36px}
 header h1::before{width:46px;height:46px}
 #hb-search{width:50px;height:50px}
@@ -569,7 +571,7 @@ main{padding-top:12px}
 /* =====================================================================
    v11 - sizes scaled down to match the mockup proportions
    ===================================================================== */
-header{padding:calc(6px + env(safe-area-inset-top)) 14px 14px;border-radius:0 0 30px 30px}
+header{padding:calc(6px + var(--sat)) 14px 14px;border-radius:0 0 30px 30px}
 header h1{font-size:28px;gap:8px}
 header h1::before{width:36px;height:36px}
 #hb-search{width:40px;height:40px}
@@ -601,7 +603,7 @@ main{padding:0 12px 14px;margin-top:-6px;gap:10px}
 .act svg{width:20px;height:20px}
 
 /* nav */
-nav{border-radius:30px;margin:0 12px calc(10px + env(safe-area-inset-bottom))}
+nav{border-radius:30px;margin:0 12px calc(10px + var(--sab))}
 nav button{height:64px;padding:5px 2px 9px;font-size:11.5px}
 nav button svg{width:32px;height:32px;padding:7px}
 #t-reels{margin:3px 3px}
@@ -624,7 +626,7 @@ nav .badge{top:4px;right:calc(50% - 24px)}
 .ubadge{min-width:24px;height:24px;font-size:12px;right:16px;bottom:12px}
 
 /* chat */
-.chat-top{padding:calc(8px + env(safe-area-inset-top)) 12px 14px;border-radius:0 0 30px 30px}
+.chat-top{padding:calc(8px + var(--sat)) 12px 14px;border-radius:0 0 30px 30px}
 .chat-top .bk{width:40px;height:40px}
 .chat-who .av{width:46px;height:46px;font-size:16px}
 .chat-who .odot{width:13px;height:13px;border-width:2.5px}
@@ -760,7 +762,7 @@ header .hwave{opacity:.5}
 .crow2{display:flex;align-items:center;gap:12px;padding:6px 0}.crow2 b{flex:1}
 .crow2 .btn{flex:none;min-height:44px;padding:0 16px}
 .sheet{position:fixed;inset:0;z-index:300;background:rgba(10,20,60,.45);display:flex;align-items:flex-end}
-.sheet-in{width:100%;background:#fff;border-radius:26px 26px 0 0;padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px}
+.sheet-in{width:100%;background:#fff;border-radius:26px 26px 0 0;padding:12px 14px calc(14px + var(--sab));display:flex;flex-direction:column;gap:8px}
 .sheet-in button{min-height:52px;border:0;border-radius:16px;background:#F1F4FF;font-size:17px;font-weight:700;color:var(--ink);text-align:left;padding:0 18px}
 .sheet-in button.red{color:#D62839}.sheet-in button.cancel{text-align:center;background:#fff;color:var(--mute)}
 .tr{display:flex;align-items:center;gap:6px;flex:none}
@@ -804,7 +806,7 @@ header .hwave{opacity:.5}
 input,textarea{-webkit-user-select:text;user-select:text}
 
 /* ---- v22: install popup ---- */
-.inst{position:fixed;left:12px;right:12px;bottom:calc(104px + env(safe-area-inset-bottom,0px));z-index:400;display:flex;align-items:center;gap:12px;padding:10px 6px 10px 12px;background:#fff;border-radius:22px;box-shadow:0 10px 34px rgba(20,30,90,.35);animation:rxpop .25s ease-out both}
+.inst{position:fixed;left:12px;right:12px;bottom:calc(104px + var(--sab));z-index:400;display:flex;align-items:center;gap:12px;padding:10px 6px 10px 12px;background:#fff;border-radius:22px;box-shadow:0 10px 34px rgba(20,30,90,.35);animation:rxpop .25s ease-out both}
 .inst img{width:48px;height:48px;border-radius:12px;flex:none}
 .inst .it{flex:1;min-width:0}.inst b{display:block;font-size:16px;color:var(--ink)}.inst small{display:block;color:var(--mute);font-size:12.5px;line-height:1.25}
 .inst .btn{flex:none;min-height:44px;padding:0 18px}
@@ -827,10 +829,10 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .tkrow.s-seen,.tkl.s-seen,.crow .last .tkl.s-seen,.seen.s-seen{color:#E11D2E}
 
 /* language switcher */
-#auth>.langbtn{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;z-index:6;display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1.5px solid rgba(255,255,255,.7);border-radius:20px;background:rgba(255,255,255,.2);color:#fff;font:700 14px inherit;backdrop-filter:blur(6px);cursor:pointer}
+#auth>.langbtn{position:absolute;top:calc(12px + var(--sat));right:14px;z-index:6;display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1.5px solid rgba(255,255,255,.7);border-radius:20px;background:rgba(255,255,255,.2);color:#fff;font:700 14px inherit;backdrop-filter:blur(6px);cursor:pointer}
 .langbtn svg{width:18px;height:18px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round}
 #lang-pick{position:fixed;inset:0;z-index:200;background:rgba(10,20,60,.45);display:flex;align-items:flex-end;justify-content:center}
-#lang-pick .lp-card{width:100%;max-width:520px;background:#fff;border-radius:24px 24px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));color:#1b2559}
+#lang-pick .lp-card{width:100%;max-width:520px;background:#fff;border-radius:24px 24px 0 0;padding:16px 16px calc(18px + var(--sab));color:#1b2559}
 #lang-pick .lp-h{display:flex;align-items:center;justify-content:space-between;font-size:18px;margin-bottom:10px}
 #lang-pick .lp-x{border:0;background:#eef2ff;border-radius:50%;width:32px;height:32px;font-size:15px;color:#1b2559}
 #lang-pick .lp-i{display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 16px;margin-top:8px;border:1.5px solid #dbe4ff;border-radius:14px;background:#f6f8ff;font-size:17px;font-weight:600;color:#1b2559;text-align:start}
