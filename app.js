@@ -1,4 +1,15 @@
 window.__t0 = Date.now();
+/* inside the Android app? True even when the phone part (CircleNative) was not ready yet as this page loaded */
+window.inCircleApp = () => { try { return !!window.CircleNative || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return !!window.CircleNative; } };
+/* it only becomes visible to a page that loads after it: load once more, otherwise calls would not work until the next start */
+try {
+  if (window.CircleNative) sessionStorage.removeItem("circle_nat_reload");
+  else if (window.inCircleApp() && !sessionStorage.getItem("circle_nat_reload")){ sessionStorage.setItem("circle_nat_reload", "1"); location.reload(); }
+} catch (e) {}
+/* the app was opened or came back to the screen less than 5 seconds ago: what arrived meanwhile makes no sound */
+let shownAt = window.__t0;
+document.addEventListener("visibilitychange", () => { if (!document.hidden) shownAt = Date.now(); });
+const justOpened = () => Date.now() - shownAt < 5000;
 const SUPABASE_URL = "https://ggdhjgolamlkcubqvwrw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_FI4NgKFzyvp1WM_CVHtUjQ_nYHt7hzg";
 let recovering = /type=recovery/.test(location.hash);
@@ -360,7 +371,7 @@ async function refreshBell(){
   if (mb){ mb.textContent = mn > 9 ? "9+" : mn; mb.classList.toggle("hidden", !mn); }
   if (!me2){
     /* first check after opening the app only remembers the count: old unread messages are not "new", so no sound */
-    if (lastUnread >= 0 && Date.now() - (window.__t0 || 0) > 5000 && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
+    if (lastUnread >= 0 && !justOpened() && mn > lastUnread && !rtOk && !(cur && cur.t === "chat")) tone("in");
     lastUnread = mn;
     if (mn) sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("receiver", me.id).is("delivered_at", null).then(() => {}, () => {});
   }
@@ -1221,7 +1232,7 @@ function tone(kind){
       o.connect(g); g.connect(audioCtx.destination); o.start(now + d); o.stop(now + d + len + 0.15);
     });
     if (!audioCtx) unlockAudio();
-    if (audioCtx && t[1].length){ if (audioCtx.state === "running") play(); else audioCtx.resume().then(play).catch(() => {}); }
+    if (audioCtx && t[1].length){ if (audioCtx.state === "running") play(); else { const asked = Date.now(); audioCtx.resume().then(() => { if (Date.now() - asked < 1000) play(); /* a sound that waited while the app was closed is dropped */ }).catch(() => {}); } }
   } catch (e) {}
   try { const v = VIBS[cfg[k + "Vib"]]; if (v && v[1].length && navigator.vibrate) navigator.vibrate(v[1]); } catch (e) {}
 }
@@ -1259,7 +1270,7 @@ function onIncoming(m){
   sb.from("messages").update({ delivered_at: new Date().toISOString() }).eq("id", m.id).is("delivered_at", null).then(() => {}, () => {});
   const inThis = cur && cur.t === "chat" && cur.id === m.sender;
   /* only a fresh message makes a sound (nothing when the app is just being opened) */
-  if (Date.now() - new Date(m.created_at || Date.now()).getTime() < 15000 && Date.now() - (window.__t0 || 0) > 5000) tone("in");
+  if (Date.now() - new Date(m.created_at || Date.now()).getTime() < 15000 && !justOpened()) tone("in");
   touchRecent(m.sender);
   if (inThis) loadChat(false);
   else { refreshBell(); listRefresh(); }

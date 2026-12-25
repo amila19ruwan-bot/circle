@@ -31,10 +31,11 @@
   /* an invite that came while the app was closed (push): ask the server for open invites */
   async function gcCheckPending(){
     if (!me || gc || gcInv) return;
-    if (window.CircleNative) return;
+    if (inCircleApp()) return;
     try { const d = await api({ action: "pending" }); if (d.invite) gcInvite(d.invite); } catch (e) {}
   }
   window.gcCheckPending = gcCheckPending;
+  window.gcBusy = () => !!(gc || gcInv); /* a group call is ringing or going on in this page */
   /* accepted on the phone's own ring screen (app was closed / in the background) */
   setInterval(() => {
     try {
@@ -45,7 +46,7 @@
   }, 700);
 
   function gcInvite(p){
-    if (window.CircleNative) return; /* inside the app only the phone's own ring screen is used */
+    if (inCircleApp()) return; /* inside the app only the phone's own ring screen is used */
     if (!p || !p.callId || gc || gcInv || (typeof call !== "undefined" && call)) return;
     gcInv = p;
     const ui = document.createElement("div"); ui.id = "gc-inv";
@@ -103,6 +104,7 @@
     if (gc) return soon("You are already in a group call");
     /* the app already has a group call running: show it instead of starting (and ringing) a new one */
     try { if (window.CircleNative && CircleNative.groupActive && CircleNative.groupActive()){ if (CircleNative.showGroup) CircleNative.showGroup(); return; } } catch (e) {}
+    try { if (window.CircleNative && CircleNative.callBusy && CircleNative.callBusy()) return soon("Finish the current call first"); } catch (e) {}
     if (gcStarting) return;
     gcStarting = true; setTimeout(() => { gcStarting = false; }, 4000);
     /* a dark "starting" screen at once, so the chat list does not sit there while the call is set up */
