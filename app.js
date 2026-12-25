@@ -1038,12 +1038,13 @@ function csStop(){
 }
 function csMsg(t){ const m = $("cs-msg"); if (m) m.textContent = t; }
 function csTime(s){ s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function csRange(){ const a = Number($("cs-from").value) || 0; $("cs-at").textContent = csTime(a) + " – " + csTime(a + CS_SEC); }
 function renderCallSong(){
   csStop(); csBuf = null;
   const song = me.settings && me.settings.call_song;
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}
     <div class="name" id="cs-name" style="margin-top:10px;overflow-wrap:anywhere"></div>
-    <div id="cs-cut" class="hidden"><div class="meta">Start the song from</div><div class="row"><input id="cs-from" type="range" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Start the song from"><b id="cs-at">0:00</b></div></div>
+    <div id="cs-cut" class="hidden"><div class="meta" style="margin-top:8px">Choose which 30 seconds to play</div><input id="cs-from" type="range" min="0" max="0" step="1" value="0" style="width:100%;margin:10px 0 4px" aria-label="Choose which 30 seconds to play"><div style="text-align:center"><b id="cs-at"></b></div></div>
     <input id="cs-file" type="file" accept="audio/*" class="hidden" onchange="csPick(this)">
     <div class="btns" style="margin-top:12px"><button class="btn alt" onclick="$('cs-file').click()">Choose a song</button><button class="btn alt hidden" id="cs-play" onclick="csListen()">Listen</button></div>
     <div class="btns" style="margin-top:10px"><button class="btn alt hidden" id="cs-del" onclick="csRemove()">Remove</button><button class="btn hidden" id="cs-save" onclick="csSave()">Save</button></div>
@@ -1051,7 +1052,8 @@ function renderCallSong(){
   $("cs-name").textContent = song ? song.name || "Song" : "No song yet";
   $("cs-play").classList.toggle("hidden", !song);
   $("cs-del").classList.toggle("hidden", !song);
-  $("cs-from").oninput = e => { csStop(); $("cs-at").textContent = csTime(e.target.value); };
+  $("cs-from").oninput = () => { csStop(); csRange(); };
+  $("cs-from").onchange = () => { csStop(); csListen(); }; /* finger lifted: the chosen part plays at once */
 }
 async function csPick(input){
   const f = input.files && input.files[0]; input.value = ""; if (!f) return;
@@ -1068,7 +1070,7 @@ async function csPick(input){
   } catch (e) { return csMsg("Could not open this song. Try another one."); }
   $("cs-name").textContent = csName;
   const max = Math.max(0, Math.floor(csBuf.duration - CS_SEC));
-  $("cs-from").max = max; $("cs-from").value = 0; $("cs-at").textContent = "0:00";
+  $("cs-from").max = max; $("cs-from").value = 0; csRange();
   $("cs-cut").classList.toggle("hidden", !max);
   $("cs-play").classList.remove("hidden"); $("cs-save").classList.remove("hidden");
   csMsg("");
