@@ -345,9 +345,10 @@ function show(v, keep){
   lbRaw();
   if (typeof stopReels === "function") stopReels();
   if (v.t !== "chat") stopChatPoll();
+  if (v.t !== "callsong") csStop(); /* the song must not go on after leaving its page */
   $("app").classList.toggle("chatmode", v.t === "chat");
   $("app").dataset.view = v.t;
-  const hl = v.t === "edit" || v.t === "callsong" || v.t === "pfmenu" || v.t === "album" ? "me" : v.t === "compose" ? "home" : v.t === "reelnew" ? "reels" : v.t;
+  const hl = v.t === "edit" || v.t === "pfmenu" || v.t === "album" ? "me" : v.t === "compose" ? "home" : v.t === "reelnew" ? "reels" : v.t;
   TABS.forEach(x => $("t-" + x).classList.toggle("on", x === hl));
   { const hs = $("hb-share"); if (hs){ if (!hs.firstChild) hs.innerHTML = ic("share"); hs.classList.toggle("hidden", !(v.t === "me" || v.t === "profile")); } }
   $("title").textContent = TITLES[v.t] || "Circle";
@@ -573,7 +574,6 @@ function renderPfMenu(id){
   const mine = id === me.id;
   const body = mine
     ? menuRow("openEdit()", "✏️", "linear-gradient(135deg,#60a5fa,#1d4ed8)", "Edit profile", "Name, bio and details")
-      + menuRow("openCallSong()", "🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")
       + menuRow("openLang()", "🌐", "linear-gradient(135deg,#06b6d4,#0e7490)", "Language", "")
       + menuRow("openSaved()", "🔖", "linear-gradient(135deg,#fb923c,#f59e0b)", "Saved posts (" + saved.size + ")", "")
       + menuRow("logout()", "🚪", "linear-gradient(135deg,#a855f7,#7c3aed)", "Log out", "")
@@ -1038,19 +1038,58 @@ function csStop(){
 }
 function csMsg(t){ const m = $("cs-msg"); if (m) m.textContent = t; }
 function csTime(s){ s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
-function csPart(){ return [Number($("cs-from").value) || 0, Number($("cs-len").value) || CS_SEC]; }
-/* a shorter part can start later in the song, so the end of the first slider follows the length */
+let csA = 0, csB = 0; /* the chosen part, in seconds */
+function csPart(){ return [csA, csB - csA]; }
 function csRange(){
-  $("cs-from").max = Math.max(0, Math.floor(csBuf.duration - $("cs-len").value));
-  const [a, n] = csPart();
-  $("cs-lent").textContent = n; $("cs-at").textContent = csTime(a) + " – " + csTime(a + n);
+  const d = csBuf.duration, sel = $("cs-sel"); if (!sel) return;
+  sel.style.left = csA / d * 100 + "%"; sel.style.width = (csB - csA) / d * 100 + "%";
+  $("cs-at").textContent = csTime(csA) + " – " + csTime(csB); $("cs-lent").textContent = Math.round(csB - csA) + "s";
+  [["cs-l", csA], ["cs-r", csB]].forEach(([id, v]) => { const h = $(id); h.setAttribute("aria-valuemin", 0); h.setAttribute("aria-valuemax", Math.round(d)); h.setAttribute("aria-valuenow", Math.round(v)); });
+}
+/* move one end (l / r) or the whole part (m). 5 to 30 seconds: past that the other end is pulled along */
+function csMove(kind, v){
+  const d = csBuf.duration, min = Math.min(CS_MIN, d), lim = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+  if (kind === "m"){ const n = csB - csA; csA = lim(v, 0, d - n); csB = csA + n; }
+  else if (kind === "l"){ csA = lim(v, 0, d - min); csB = lim(csB, csA + min, Math.min(d, csA + CS_SEC)); }
+  else { csB = lim(v, min, d); csA = lim(csA, Math.max(0, csB - CS_SEC), csB - min); }
+  csRange();
+}
+/* the song drawn as small bars, so the loud and quiet parts can be seen */
+function csWave(){
+  const cv = $("cs-wave"), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2, g = cv.getContext("2d"), x = csBuf.getChannelData(0);
+  const n = Math.floor(w / 6), step = Math.floor(x.length / n), pk = [];
+  for (let i = 0; i < n; i++){ let m = 0; for (let j = i * step, e = j + step; j < e; j += 16) m = Math.max(m, Math.abs(x[j])); pk.push(m); }
+  const top = Math.max(0.01, ...pk);
+  g.fillStyle = "#8fa6e8";
+  pk.forEach((m, i) => { const y = Math.max(4, m / top * h * .8); g.fillRect(i * 6 + 1, (h - y) / 2, 4, y); });
+}
+function csBarInit(){
+  const bar = $("cs-bar"); let kind = null, off = 0;
+  const at = e => { const b = bar.getBoundingClientRect(); return (e.clientX - b.left) / b.width * csBuf.duration; };
+  bar.onpointerdown = e => {
+    if (!csBuf || kind) return;
+    e.preventDefault(); bar.setPointerCapture(e.pointerId); csStop();
+    const id = e.target.id, t = at(e);
+    kind = id === "cs-l" ? "l" : id === "cs-r" ? "r" : "m";
+    if (kind === "m" && (t < csA || t > csB)) csMove("m", t - (csB - csA) / 2); /* a tap elsewhere brings the part there */
+    off = t - (kind === "r" ? csB : csA);
+  };
+  bar.onpointermove = e => { if (kind) csMove(kind, at(e) - off); };
+  bar.onpointerup = () => { if (kind){ kind = null; csStop(); csListen(); } }; /* finger lifted: the chosen part plays at once */
+  bar.onpointercancel = () => { kind = null; };
+  bar.onkeydown = e => {
+    const k = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (!k || !csBuf) return;
+    e.preventDefault(); csStop(); if (e.target.id === "cs-r") csMove("r", csB + k); else csMove("l", csA + k);
+  };
 }
 function renderCallSong(){
   csStop(); csBuf = null;
   const song = me.settings && me.settings.call_song;
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}
     <div class="name" id="cs-name" style="margin-top:10px;overflow-wrap:anywhere"></div>
-    <div id="cs-cut" class="hidden"><div class="row" style="margin-top:12px;justify-content:space-between"><span class="meta">How long (seconds)</span><b id="cs-lent"></b></div><input id="cs-len" type="range" min="5" max="30" step="1" value="30" style="width:100%;margin:8px 0 4px" aria-label="How long (seconds)"><div class="row" style="margin-top:10px;justify-content:space-between"><span class="meta">Which part of the song</span><b id="cs-at"></b></div><input id="cs-from" type="range" min="0" max="0" step="1" value="0" style="width:100%;margin:8px 0 4px" aria-label="Which part of the song"><div class="meta">It repeats until you answer</div></div>
+    <div id="cs-cut" class="hidden"><div class="cs-top"><b id="cs-at"></b><b id="cs-lent"></b></div>
+      <div id="cs-bar" class="cs-bar"><canvas id="cs-wave"></canvas><div id="cs-sel" class="cs-sel"><i id="cs-l" class="cs-h l" role="slider" tabindex="0" aria-label="Start"></i><i id="cs-r" class="cs-h r" role="slider" tabindex="0" aria-label="End"></i><u id="cs-pos"></u></div></div>
+      <div class="meta">Drag the two ends to choose the part (5 to 30 seconds)</div><div class="meta">It repeats until you answer</div></div>
     <input id="cs-file" type="file" accept="audio/*" class="hidden" onchange="csPick(this)">
     <div class="btns" style="margin-top:12px"><button class="btn alt" onclick="$('cs-file').click()">Choose a song</button><button class="btn alt hidden" id="cs-play" onclick="csListen()">Listen</button></div>
     <div class="btns" style="margin-top:10px"><button class="btn alt hidden" id="cs-del" onclick="csRemove()">Remove</button><button class="btn hidden" id="cs-save" onclick="csSave()">Save</button></div>
@@ -1058,8 +1097,7 @@ function renderCallSong(){
   $("cs-name").textContent = song ? song.name || "Song" : "No song yet";
   $("cs-play").classList.toggle("hidden", !song);
   $("cs-del").classList.toggle("hidden", !song);
-  $("cs-from").oninput = $("cs-len").oninput = () => { csStop(); csRange(); };
-  $("cs-from").onchange = $("cs-len").onchange = () => { csStop(); csListen(); }; /* finger lifted: the chosen part plays at once */
+  csBarInit();
 }
 async function csPick(input){
   const f = input.files && input.files[0]; input.value = ""; if (!f) return;
@@ -1075,9 +1113,10 @@ async function csPick(input){
     csBuf = buf; csName = f.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Song";
   } catch (e) { return csMsg("Could not open this song. Try another one."); }
   $("cs-name").textContent = csName;
-  const whole = Math.min(CS_SEC, Math.floor(csBuf.duration));
-  $("cs-len").max = Math.max(CS_MIN, whole); $("cs-len").value = whole; $("cs-from").value = 0; csRange();
+  csA = 0; csB = Math.min(CS_SEC, csBuf.duration);
   $("cs-cut").classList.toggle("hidden", csBuf.duration <= CS_MIN);
+  if (csBuf.duration > CS_MIN) csWave();
+  csRange();
   $("cs-play").classList.remove("hidden"); $("cs-save").classList.remove("hidden");
   csMsg("");
 }
@@ -1104,6 +1143,7 @@ function csListen(){
   if (csBuf) src = csUrl = URL.createObjectURL(csWav(csBuf, ...csPart()));
   if (!src) return;
   const a = csAudio = new Audio(src);
+  if (csBuf){ const line = () => { const u = $("cs-pos"); if (csAudio !== a || !u){ if (u) u.style.opacity = 0; return; } if (a.duration){ u.style.opacity = 1; u.style.left = a.currentTime / a.duration * 100 + "%"; } requestAnimationFrame(line); }; line(); }
   a.loop = true; /* repeats, the same as the caller hears it */
   $("cs-play").textContent = "Stop";
   a.play().catch(() => { if (csAudio === a){ csStop(); csMsg("Could not play the song."); } });
@@ -1553,6 +1593,7 @@ function drawSettings(){
   if (sec && SET_SEC[sec]) m.innerHTML = back + SET_SEC[sec]();
   else m.innerHTML = back +
     `<div class="card sg setrow" onclick="shareApp()">${setHead("📤", "linear-gradient(135deg,#f59e0b,#ea580c)", "Share Circle", "Invite friends and family")}<span class="chev">›</span></div>` +
+    `<div class="card sg setrow" onclick="openCallSong()">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}<span class="chev">›</span></div>` +
     setRow("sound", "🔊", "linear-gradient(135deg,#60a5fa,#1d4ed8)", "Vibration & Sound", "Tones, volume and vibration") +
     setRow("status", "💬", "linear-gradient(135deg,#22c55e,#15803d)", "Message Status", "Control sent, delivered and seen options") +
     setRow("quality", "🎥", "linear-gradient(135deg,#a855f7,#7c3aed)", "Video Call Quality", "Low, Medium or High") +

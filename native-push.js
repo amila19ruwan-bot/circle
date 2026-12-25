@@ -137,6 +137,8 @@
   function atTop(el) {
     /* the live screen fills the whole screen: swiping down there means "the live before", never a refresh */
     if (document.getElementById("lv-ui")) return false;
+    /* dragging the caller-song bar is never a refresh */
+    if (el && el.closest && el.closest(".cs-bar")) return false;
     /* the touched post or row may have been redrawn (feed / live row refresh) and is no longer on the page:
        then its scrolled parents cannot be found, so also check the main page box itself */
     if (el && !el.isConnected) el = null;
