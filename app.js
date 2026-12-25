@@ -1549,6 +1549,16 @@ const SET_SEC = {
     <button class="btn" style="width:100%" onclick="doInstall()">📲 Install Circle</button></div>`,
   blocked: () => `<div class="card sg">${setHead("⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "")}<div id="blk-list"></div></div>`
 };
+/* phone app only: ask now if there is a newer app; the Update bar appears when there is one */
+let updBusy = false;
+async function checkUpdate(){
+  if (updBusy) return; updBusy = true;
+  const say = t => { const e = document.querySelector("#set-upd small"); if (e) e.textContent = t; };
+  say("Checking…");
+  try { const r = await circleCheckUpdate(); say(r.latest > r.cur ? "A new version of Circle is available" : "You have the newest version"); }
+  catch (e) { say("Could not check. Check your internet and try again."); }
+  updBusy = false;
+}
 function openSetSub(k){ navTo({ t: "settings", s: k }); }
 function drawSettings(){
   const m = $("main"), y = m.scrollTop, sec = cur && cur.s;
@@ -1564,7 +1574,8 @@ function drawSettings(){
     setRow("notif", "🔔", "linear-gradient(135deg,#fb923c,#f59e0b)", "Notifications", "Messages and calls") +
     (window.openCallSetup ? `<div class="card sg setrow" onclick="openCallSetup()">${setHead("📞", "linear-gradient(135deg,#10b981,#047857)", "Lock screen calls", "Show calls on the lock screen when the app is closed")}<span class="chev">›</span></div>` : "") +
     (installEv ? setRow("install", "📲", "linear-gradient(135deg,#06b6d4,#0e7490)", "Install app", "Add Circle to your home screen") : "") +
-    setRow("blocked", "⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "Unblock people you blocked");
+    setRow("blocked", "⛔", "linear-gradient(135deg,#334155,#0f172a)", "Blocked People", "Unblock people you blocked") +
+    (window.circleInstalled && circleInstalled() ? `<div class="card sg setrow" id="set-upd" onclick="checkUpdate()">${setHead("🔄", "linear-gradient(135deg,#0ea5e9,#0369a1)", "Check for a new version", "Circle 1." + circleInstalled())}<span class="chev">›</span></div>` : "");
   m.scrollTop = y; paintBlocked(); paintPushSt();
 }
 async function fillBlocked(){
