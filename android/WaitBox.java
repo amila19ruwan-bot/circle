@@ -96,7 +96,7 @@ public class WaitBox {
     Activity a = screen();
     if (a != null && a != host) {
       if (box != null && box.getParent() instanceof ViewGroup) ((ViewGroup) box.getParent()).removeView(box);
-      try { box = build(a); a.addContentView(box, params(a)); host = a; } catch (Exception e) { Log.w("WaitBox", "box " + e); box = null; host = null; }
+      try { box = build(a); ((ViewGroup) a.getWindow().getDecorView()).addView(box, params(a)); host = a; } catch (Exception e) { Log.w("WaitBox", "box " + e); box = null; host = null; }
       if (noted) { noted = false; nm().cancel(NOTIF); }
     } else if (a == null && !noted && (host == null || n > 0)) {
       if (host == null || host.isFinishing() || host.getWindow().getDecorView().getWindowVisibility() != View.VISIBLE) note();
@@ -165,11 +165,13 @@ public class WaitBox {
   private static int dp(Context c, int v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
   private static GradientDrawable shape(int color, int radius) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(radius); return g; }
 
+  /* right under the clock, where other apps' banners come. The box sits on the whole window: on the page itself (which
+     already starts below the clock) the clock's height was counted twice and the box came too low */
   private static FrameLayout.LayoutParams params(Activity a) {
     int top = 0;
     if (Build.VERSION.SDK_INT >= 23) { WindowInsets w = a.getWindow().getDecorView().getRootWindowInsets(); if (w != null) top = w.getSystemWindowInsetTop(); }
     FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-    p.setMargins(dp(a, 10), top + dp(a, 8), dp(a, 10), 0);
+    p.setMargins(dp(a, 10), top + dp(a, 2), dp(a, 10), 0);
     return p;
   }
 
