@@ -2,6 +2,11 @@ name: Build Circle APK
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Give this version to the phones (off = only check that it builds)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -598,12 +603,7 @@ jobs:
           /* the other side ended / cancelled / declined: stop ringing and remove the call notification */
           static void cancelRing(String id) {
             if (appCtx == null || id == null || id.isEmpty()) return;
-            CallHelper.markDone(id);
-            CallHelper.stopRing();
-            android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
-            nm.cancel(CallHelper.NOTIF_ID);
-            nm.cancel(id.hashCode());
-            IncomingCallActivity.dismiss(id);
+            CallHelper.closeRing(appCtx, id);
           }
 
           static android.app.PendingIntent ringAction(android.content.Intent base, String extra, int code) {
@@ -623,16 +623,25 @@ jobs:
             /* we also hear the calls sent to friends whose channel we joined earlier: only a ring addressed to us rings us */
             String to = inner.optString("to", "");
             if (!to.isEmpty() && NativeSignal.userId != null && !to.equals(NativeSignal.userId)) return;
+            /* already told "busy" or "declined" and it still rings: that answer was lost, say it again */
+            String said = CallHelper.replies.get(id);
+            if (said != null) { CallHelper.reply(from, id, said); return; }
+            /* another call is ringing here (in or out): this one does not come in, the caller hears "busy" */
+            if (!CallHelper.isDone(id) && CallHelper.ringingOther(id)) { CallHelper.markDone(id); CallHelper.reply(from, id, "busy"); return; }
             /* already in a call: this call's state stays untouched */
             if (CallHelper.inOtherCall(id)) {
               if (CallHelper.isDone(id)) return;
               /* a small box at the top of the call page; the caller is told to wait. A third caller is told "busy" */
               boolean waits = WaitBox.offer(appCtx, id, from, inner.optString("name", ""), "", inner.optString("kind", "audio"), false);
-              if (!waits) CallHelper.markDone(id);
-              try { sendTo(from, new org.json.JSONObject().put("type", waits ? "waiting" : "busy").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
+              if (!waits) { CallHelper.markDone(id); CallHelper.reply(from, id, "busy"); return; }
+              try { sendTo(from, new org.json.JSONObject().put("type", "waiting").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
               return;
             }
             if (CallHelper.isDone(id)) return; /* already ended, declined or told "busy" */
+            if (!CallHelper.claimRing(id, from, false)) { CallHelper.markDone(id); CallHelper.reply(from, id, "busy"); return; }
+            /* both phones stop at the same moment: the caller says how long it will still ring */
+            if (inner.has("left")) CallHelper.ringUntil(id, inner.optLong("left") + 1500L);
+            CallHelper.watchCancel(appCtx, id);
             /* tell the caller that this phone rings (with every ring message, so one lost answer does not matter): their song starts now */
             try { sendTo(from, new org.json.JSONObject().put("type", "ringing").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
             /* set the call type now: the call screen reads it on open, and a leftover value from the last call made it start on the speaker */
@@ -806,7 +815,7 @@ jobs:
             public static synchronized void answer(final Context ctx, final String cid, final String from,
                                                    final String me, final String accessToken, final boolean video) {
               isCaller = false; synchronized (candLog) { candLog.clear(); } synchronized (pendRemote) { pendRemote.clear(); remoteSet = false; }
-              callId = cid; peerId = from; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
+              callId = cid; CallHelper.releaseRing(cid); peerId = from; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
@@ -1476,7 +1485,7 @@ jobs:
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted && !outBusy) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); cancelOut(); end(); return; }
-                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
+                  try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("left", Math.max(0L, 45000L - (System.currentTimeMillis() - t0))).put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
                 } catch (Throwable t) { Log.w(TAG, "ring: " + t); }
@@ -1489,13 +1498,14 @@ jobs:
               if (!WAITING.equals(NativeCallActivity.last)) NativeCallActivity.status(WAITING);
             }
             static final String WAITING = "On another call \u00B7 please wait";
+            static final String BUSY = "Busy \u00B7 on another call";
 
             /* the other person is in a call and one more is waiting already: say so with a busy tone and keep the page for 5 seconds, instead of vanishing at once */
             static void onBusy(final String cid) {
               if (callId == null || !callId.equals(cid) || !isCaller || outAccepted || outBusy) return;
               outBusy = true;
               stopRingback();
-              NativeCallActivity.status("On another call");
+              NativeCallActivity.status(BUSY);
               ringH.post(() -> {
                 if (!cid.equals(callId)) return;
                 try {
@@ -1980,7 +1990,7 @@ jobs:
               else if (t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
               else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.equals("Got: accept") || t.equals("Got: offer") || t.equals("Got: answer")) { t = "Connecting"; rank = 3; }
               else if (t.equals(NativeCall.WAITING)) rank = 2;
-              else if (t.equals("On another call")) rank = 5;
+              else if (t.equals(NativeCall.BUSY)) rank = 5;
               else if (t.equals("No answer") || t.startsWith("No camera") || t.startsWith("Camera error")) rank = 0;
               else return; /* internal steps (signal, ice, camera) are not shown */
               if (t.equals("Ringing") && t.equals(last)) return; /* comes every second: nothing to redraw */
@@ -3141,7 +3151,12 @@ jobs:
               if (!jsBridgeAdded) { jsBridgeAdded = true;
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
+                public boolean callBusy() { return CallHelper.busyNow(); }
+
+                @JavascriptInterface
                 public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName, String peerAvatarUrl) {
+                  /* a call is ringing or going on: it is never replaced by a new one */
+                  if (CallHelper.busyNow()) return false;
                   NativeCallActivity.peerName = peerName == null ? "" : peerName;
                   NativeCallActivity.myName = myName == null ? "" : myName;
                   String tk = NativeSignal.token;
@@ -3297,7 +3312,7 @@ jobs:
                 public boolean startGroup(String callId, String kind) {
                   GroupCall.installCrashReport();
                   GroupCall.diag("startGroup oneToOne=" + (NativeCall.callId != null) + " active=" + GroupCall.active());
-                  if (NativeCall.callId != null) return false;
+                  if (NativeCall.callId != null || !CallHelper.ringId.isEmpty()) return false;
                   try { NativeSignal.snapshot(getBridge().getWebView()); } catch (Exception e) { }
                   final String cid = callId, k = kind;
                   NativeSignal.freshenToken(() -> {
@@ -3929,8 +3944,80 @@ jobs:
             public static boolean inOtherCall(String id) {
               return (NativeCall.callId != null && !id.equals(NativeCall.callId)) || (GroupCall.active() && !id.equals(GroupCall.callId));
             }
+            /* ---- one ringing call at a time ----
+               ringId = the incoming call that rings now. It is kept while Accept opens the call, until the call itself has started. */
+            static volatile String ringId = "", ringFrom = "";
+            static volatile boolean ringGroup = false, ringAccepted = false;
+            private static Runnable ringEnd;
+            private static final java.util.Set<String> watched = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            /* calls that were told "busy" or "decline": said again if the caller still rings */
+            static final java.util.Map<String, String> replies = new java.util.concurrent.ConcurrentHashMap<>();
+            static void reply(String to, String id, String what) {
+              if (id == null || id.isEmpty()) return;
+              replies.put(id, what);
+              Context c = NativeSignal.appCtx != null ? NativeSignal.appCtx : svcCtx;
+              if (c != null) sendSignal(c, to, id, what);
+            }
+            /* another call is ringing: one that comes in, or one of ours that is not answered yet */
+            public static boolean ringingOther(String id) {
+              String r = ringId;
+              if (!r.isEmpty() && !r.equals(id)) return true;
+              if (NativeCall.callId != null && !id.equals(NativeCall.callId) && NativeCall.isCaller && !NativeCall.outAccepted) return true;
+              return GroupCall.active() && !id.equals(GroupCall.callId) && !GroupCall.hadOthers;
+            }
+            /* a call is ringing or going on: no new call can be started */
+            public static boolean busyNow() { return !ringId.isEmpty() || NativeCall.callId != null || GroupCall.active(); }
+            /* false = another call already rings */
+            static synchronized boolean claimRing(String id, String from, boolean group) {
+              if (id == null || id.isEmpty()) return true;
+              if (id.equals(ringId)) return true;
+              if (ringingOther(id)) return false;
+              ringId = id; ringFrom = from == null ? "" : from; ringGroup = group; ringAccepted = false;
+              ringUntil(id, 50000L); /* only a safety net: normally the caller ends it after 45 seconds */
+              return true;
+            }
+            static synchronized void ringUntil(final String id, long ms) {
+              if (!id.equals(ringId) || ringAccepted) return;
+              if (ringEnd != null) main.removeCallbacks(ringEnd);
+              ringEnd = () -> {
+                if (!id.equals(ringId)) return;
+                if (ringAccepted) { releaseRing(id); return; }
+                String from = ringFrom; boolean g = ringGroup;
+                Context c = NativeSignal.appCtx != null ? NativeSignal.appCtx : svcCtx;
+                closeRing(c, id);
+                if (!g) reply(from, id, "decline"); /* the other side stops too, if it still rings */
+              };
+              main.postDelayed(ringEnd, ms);
+            }
+            /* Accept was tapped: other calls stay out until the call has started (10 seconds at most) */
+            static synchronized void acceptRing(String id) {
+              if (id == null || id.isEmpty() || ringingOther(id)) return;
+              ringId = id; ringAccepted = false;
+              ringUntil(id, 10000L);
+              ringAccepted = true;
+            }
+            static synchronized void releaseRing(String id) {
+              if (id == null || !id.equals(ringId)) return;
+              ringId = ""; ringAccepted = false;
+              if (ringEnd != null) main.removeCallbacks(ringEnd);
+              ringEnd = null;
+            }
+            /* this call is over: its ring, banner and page close. The ring of another call is not touched */
+            static void closeRing(Context c, String id) {
+              if (id == null || id.isEmpty()) return;
+              String r = ringId;
+              boolean other = !r.isEmpty() && !r.equals(id);
+              markDone(id);
+              releaseRing(id);
+              if (!other) {
+                stopRing();
+                if (c != null) try { android.app.NotificationManager nm = (android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); nm.cancel(NOTIF_ID); nm.cancel(id.hashCode()); } catch (Exception e) {}
+              }
+              IncomingCallActivity.dismiss(id);
+            }
             public static void markDone(String id) {
               if (id != null && !id.isEmpty()) doneCalls.add(id);
+              if (!ringAccepted) releaseRing(id);
               try { if (svcCtx != null && id != null && id.equals(svcCallId)) CallRingService.stop(svcCtx); } catch (Exception e) {}
             }
             public static final java.util.Set<String> nativeSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -4031,7 +4118,7 @@ jobs:
                 }
               } catch (Exception e) {}
               stopper = new Runnable() { public void run() { stopRing(); } };
-              main.postDelayed(stopper, 45000);
+              main.postDelayed(stopper, 52000);
             }
 
             /* volume key while ringing = silence the ringtone and vibration (the call keeps ringing on screen) */
@@ -4071,10 +4158,11 @@ jobs:
               final String key = sp.getString("key", "");
               if (url.isEmpty() || key.isEmpty()) return;
               final Context app = ctx.getApplicationContext();
+              if (!watched.add(callId)) return; /* the push and the socket both bring the ring: one watcher is enough */
               new Thread(new Runnable() {
                 public void run() {
-                  long end = System.currentTimeMillis() + 50000;
-                  while (System.currentTimeMillis() < end && isRinging()) {
+                  long end = System.currentTimeMillis() + 52000;
+                  while (System.currentTimeMillis() < end && callId.equals(ringId) && !isDone(callId)) {
                     try {
                       HttpURLConnection c = (HttpURLConnection) new URL(url + "/rest/v1/call_cancels?select=call_id&call_id=eq." + java.net.URLEncoder.encode(callId, "UTF-8")).openConnection();
                       c.setConnectTimeout(5000);
@@ -4089,14 +4177,7 @@ jobs:
                         r.close();
                       }
                       c.disconnect();
-                      if (res.contains(callId)) {
-                      markDone(callId);
-                        stopRing();
-                        android.app.NotificationManager nm = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
-                        nm.cancel(NOTIF_ID);
-                        IncomingCallActivity.dismiss(callId);
-                        return;
-                      }
+                      if (res.contains(callId)) { closeRing(app, callId); return; }
                     } catch (Exception e) {}
                     try { Thread.sleep(1500); } catch (Exception e) {}
                   }
@@ -4126,7 +4207,7 @@ jobs:
             }
 
             /* tell the caller "declined" through the Supabase Realtime broadcast REST endpoint */
-            public static void sendDecline(Context ctx, String callerId, String callId) { sendSignal(ctx, callerId, callId, "decline"); }
+            public static void sendDecline(Context ctx, String callerId, String callId) { if (callId != null && !callId.isEmpty()) replies.put(callId, "decline"); sendSignal(ctx, callerId, callId, "decline"); }
 
             /* tell the caller "ringing" so their screen shows Ringing... even when this phone is locked */
             public static void sendRinging(Context ctx, String callerId, String callId) { sendSignal(ctx, callerId, callId, "ringing"); }
@@ -4630,12 +4711,8 @@ jobs:
                 MainActivity.endCallFromNative(c);
                 return;
               }
-            CallHelper.markDone(i.getStringExtra("callId"));
-              CallHelper.stopRing();
-              NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-              nm.cancel(CallHelper.NOTIF_ID);
               CallHelper.sendDecline(c, i.getStringExtra("callerId"), i.getStringExtra("callId"));
-              IncomingCallActivity.dismiss(i.getStringExtra("callId"));
+              CallHelper.closeRing(c, i.getStringExtra("callId"));
             }
           }
           JAVA
@@ -4679,11 +4756,7 @@ jobs:
                 String id = d.get("callId");
                 /* the other side hung up a call that is going on here: end it */
                 if (id != null && id.equals(NativeCall.callId)) { new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> { if (id.equals(NativeCall.callId)) NativeCallActivity.endNowQuiet(); }); }
-                CallHelper.markDone(id);
-                CallHelper.stopRing();
-                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                nm.cancel(CallHelper.NOTIF_ID);
-                IncomingCallActivity.dismiss(id);
+                CallHelper.closeRing(getApplicationContext(), id);
                 return;
               }
               super.onMessageReceived(m);
@@ -4717,6 +4790,12 @@ jobs:
               final boolean isGroup = "group_call".equals(d.get("type"));
               if (CallHelper.isDone(callId)) return;
               if (isGroup && callId.equals(GroupCall.callId) && GroupCall.active()) return;
+              if (NativeSignal.appCtx == null) NativeSignal.appCtx = getApplicationContext();
+              /* another call is ringing here (in or out): this one does not come in, the caller hears "busy" */
+              if (CallHelper.ringingOther(callId)) {
+                if (!isGroup) { CallHelper.markDone(callId); CallHelper.reply(callerId, callId, "busy"); }
+                return;
+              }
               /* a call is going on: only a small box at the top (WaitBox), no ring and no call screen over it */
               if (CallHelper.inOtherCall(callId)) {
                 if (name.trim().isEmpty() || "Circle".equals(name)) {
@@ -4724,10 +4803,14 @@ jobs:
                   if (!w0[0].isEmpty()) name = w0[0];
                 }
                 boolean waits = WaitBox.offer(getApplicationContext(), callId, callerId, name, avatar, kind, isGroup);
-                if (!isGroup) { if (!waits) CallHelper.markDone(callId); CallHelper.sendSignal(getApplicationContext(), callerId, callId, waits ? "waiting" : "busy"); }
+                if (!isGroup) { if (waits) CallHelper.sendSignal(getApplicationContext(), callerId, callId, "waiting"); else { CallHelper.markDone(callId); CallHelper.reply(callerId, callId, "busy"); } }
                 return;
               }
 
+              if (!CallHelper.claimRing(callId, callerId, isGroup)) {
+                if (!isGroup) { CallHelper.markDone(callId); CallHelper.reply(callerId, callId, "busy"); }
+                return;
+              }
               CallHelper.startRing(getApplicationContext());
               if (!isGroup) {
                 CallHelper.watchCancel(getApplicationContext(), callId);
@@ -4735,7 +4818,7 @@ jobs:
               } else {
                 /* a group invite that nobody answers stops ringing after 45 seconds */
                 final String gid = callId;
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (!CallHelper.isDone(gid) && !CallHelper.isAccepted(gid)) { CallHelper.markDone(gid); CallHelper.stopRing(); try { ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(CallHelper.NOTIF_ID); } catch (Exception e) { } IncomingCallActivity.dismiss(gid); } }, 45000L);
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (!CallHelper.isDone(gid) && !CallHelper.isAccepted(gid)) CallHelper.closeRing(getApplicationContext(), gid); }, 45000L);
               }
 
               /* the push had no name (shows "Circle"): look the caller up */
@@ -5001,6 +5084,8 @@ jobs:
               if (isGroupCall) { GroupCall.installCrashReport(); GroupCall.diag("ring screen open auto=" + in.getBooleanExtra("autoAccept", false) + " fg=" + CallHelper.foreground); }
               boolean video = "video".equals(callKind);
               if (callId != null && !callId.isEmpty()) CallHelper.nativeSeen.add(callId);
+              /* opened from an old banner, or while another call rings: nothing to show */
+              if (!in.getBooleanExtra("autoAccept", false) && (CallHelper.isDone(callId) || !CallHelper.claimRing(callId, callerId, isGroupCall))) { finish(); return; }
 
               /* Answer tapped on the top banner: go straight to the call. No ringing page, no ring, no camera preview
                  (the full Accept/Decline page used to flash up and then disappear). Only a short "Connecting" screen. */
@@ -5184,8 +5269,8 @@ jobs:
           loadPhoto(photo, initial);
 
               h.postDelayed(new Runnable() {
-                public void run() { CallHelper.markDone(callId); CallHelper.stopRing(); cancelNotif(); finish(); }
-              }, 43000);
+                public void run() { CallHelper.closeRing(getApplicationContext(), callId); finish(); }
+              }, 52000);
 
               warmUp();
               if (in.getBooleanExtra("autoAccept", false)) doAccept();
@@ -5270,15 +5355,14 @@ jobs:
 
             private void doDecline() {
               stopCam();
-            CallHelper.markDone(callId);
-              CallHelper.stopRing();
-              cancelNotif();
+              CallHelper.closeRing(getApplicationContext(), callId);
               if (!isGroupCall) CallHelper.sendDecline(getApplicationContext(), callerId, callId);
               finish();
             }
 
             private void doAccept() {
               stopCam();
+              CallHelper.acceptRing(callId);
               CallHelper.stopRing();
               cancelNotif();
               final Runnable launch = new Runnable() {
@@ -5329,8 +5413,7 @@ jobs:
                   if (waitStart == 0) waitStart = System.currentTimeMillis();
                   if (System.currentTimeMillis() - waitStart < 5000) { h.postDelayed(this, 200); return; }
                   /* no saved login after waiting: never open the web page for a call */
-                  CallHelper.markDone(callId);
-                  CallHelper.stopRing();
+                  CallHelper.closeRing(getApplicationContext(), callId);
                   android.widget.Toast.makeText(getApplicationContext(), "Could not connect the call. Open Circle and sign in again.", android.widget.Toast.LENGTH_LONG).show();
                   finish();
                 }
@@ -5639,7 +5722,7 @@ jobs:
             static void start(final Context c, final String id, final boolean vid) {
               if (active()) return;
               ctx = c.getApplicationContext();
-              callId = id; video = vid; rejoins = 0; pulling = false; muted = false; camOff = false; speaker = true; front = true; over = false; t0 = System.currentTimeMillis(); aloneSince = 0; hadOthers = false; stage = "begin"; gotTrack = false; gotFrame = false;
+              hadOthers = false; callId = id; video = vid; rejoins = 0; pulling = false; muted = false; camOff = false; speaker = true; front = true; over = false; CallHelper.releaseRing(id); t0 = System.currentTimeMillis(); aloneSince = 0; hadOthers = false; stage = "begin"; gotTrack = false; gotFrame = false;
               members = new JSONArray(); mids.clear(); pulled.clear(); synchronized (remoteVid) { remoteVid.clear(); } synchronized (lastFrame) { lastFrame.clear(); }
               work = Executors.newSingleThreadExecutor();
               final String wid = id;
@@ -6303,6 +6386,7 @@ jobs:
           path: Circle.apk
 
       - name: Publish APK to Releases
+        if: ${{ inputs.publish }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}

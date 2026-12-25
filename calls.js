@@ -1,7 +1,7 @@
 /* Circle v28: voice + video calls (WebRTC). No SQL needed.
    Signals travel over Supabase Realtime broadcast: each user listens on channel "call-<their id>".
    Works while both people have the app open. */
-const CALL_RING_SEC = 40;
+const CALL_RING_SEC = 45; /* the same as in the Android app */
 const seenCalls = new Set(); /* ring ids already handled, so repeated rings do not bring back a declined call */
 /* Add a TURN server here if calls do not connect on mobile data, e.g.
    { urls: "turn:YOUR_HOST:443", username: "USER", credential: "PASS" } */
@@ -120,7 +120,7 @@ function clStyle(){
 
 /* ---------- signalling ---------- */
 function callsInit(){
-  if (callCh || !me || window.CircleNative) return; /* the Android app uses only the native call engine */
+  if (callCh || !me || inCircleApp()) return; /* the Android app uses only the native call engine */
   clStyle();
   ensureIce(); /* TURN credentials ready before any call */
   try {
@@ -147,7 +147,8 @@ async function sendSig(to, payload){
 async function startCall(kind){
   if (!me || !chatId) return;
   enablePush(true).catch(() => {}); /* ask for notification permission on the first call */
-  if (call || callStarting) return soon("You are already in a call");
+  if (call || callStarting || (window.gcBusy && gcBusy())) return soon("You are already in a call");
+  try { if (window.CircleNative && CircleNative.callBusy && CircleNative.callBusy()) return soon("You are already in a call"); } catch (e) {}
   if (typeof blockSet !== "undefined" && (blockSet.has(chatId) || (typeof blockedBy !== "undefined" && blockedBy.has(chatId)))) return soon("You cannot call this person");
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return soon("Calls are not supported in this browser");
   callStarting = true;
@@ -175,7 +176,7 @@ async function startCall(kind){
     }
   }
   /* the Android app never falls back to the web call (the native call engine is the only one) */
-  if (window.CircleNative){ callStarting = false; return soon("Could not start the call"); }
+  if (inCircleApp()){ callStarting = false; return soon("Could not start the call"); }
   /* show the call screen at once; camera/mic and the profile load behind it */
   const c0 = newCall(peer, (window.profCache || {})[peer] || { id: peer, name: "…", avatar_url: "" }, kind, true, "c" + Date.now() + Math.random().toString(36).slice(2, 6));
   c0.state = "starting";
@@ -190,7 +191,9 @@ async function startCall(kind){
     setSt("Calling…");
     ringLoop("out");
     c0.ringT = setTimeout(() => { if (call === c0 && c0.state === "calling") endCall("noanswer"); }, CALL_RING_SEC * 1000);
-    sendSig(peer, { type: "ring", callId: c0.id, kind });
+    const ringEnd = Date.now() + CALL_RING_SEC * 1000;
+    const sendRing = () => sendSig(peer, { type: "ring", callId: c0.id, kind, left: Math.max(0, ringEnd - Date.now()) });
+    sendRing();
     /* v75: the push only means the phone is being woken up: it still says "Calling…". "Ringing…" appears only when the other side really answers with a "ringing" signal */
     pushNotify(peer, { kind: "call", callId: c0.id, callKind: kind, callerId: me.id, callerName: me.name, avatar: me.avatar_url || "" }).catch(() => {});
     /* the real name fills in when the profile arrives (placeholder until then) */
@@ -209,7 +212,7 @@ async function startCall(kind){
     const cid = call.id;
     const reI = setInterval(() => {
       if (!call || call.id !== cid || call.state !== "calling") return clearInterval(reI);
-      sendSig(peer, { type: "ring", callId: cid, kind });
+      sendRing();
       if (call.pre && call.offerSdp) sendSig(peer, { type: "offer", callId: cid, sdp: call.offerSdp });
     }, 1000);
     wakeOn();
@@ -236,13 +239,22 @@ async function onSig(p){
   if (!p || !me || !p.from || p.from === me.id) return;
   if (p.type === "ring"){
     /* inside the APK the phone's own ring screen is the only incoming-call UI: the web page never shows one */
-    if (window.CircleNative) return; /* Android app: only the native call screen, never the web call screen */
+    if (inCircleApp()) return; /* Android app: only the native call screen, never the web call screen */
+    /* already told "busy" or "decline" and it still rings: that answer was lost, say it again */
+    if (callReplies.has(p.callId)) return void sendSig(p.from, { type: callReplies.get(p.callId), callId: p.callId });
+    /* both sides stop at the same moment: the caller says how long it will still ring */
+    if (call && call.id === p.callId && call.state === "incoming" && p.left >= 0) ringLeft(call, p.left + 1500);
     if (seenCalls.has(p.callId)) return;
     seenCalls.add(p.callId);
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
     try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     if (endedCalls.has(p.callId)) return; /* the caller already cancelled */
-    if (call || callStarting){ if (!(call && call.id === p.callId)) waitRing(p); return; }
+    if (call || callStarting || (window.gcBusy && gcBusy())){
+      if (call && call.id === p.callId) return;
+      /* a call that is still ringing (in or out): no second call comes in, the caller hears "busy" */
+      if (!call || ["starting", "calling", "incoming", "busy"].includes(call.state)) return sayBusy(p);
+      return void waitRing(p);
+    }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
     const [{ data: u }, { data: f }, { data: cx }] = await Promise.all([
       sb.from("profiles").select("id,name,avatar_url").eq("id", p.from).maybeSingle(),
@@ -250,7 +262,8 @@ async function onSig(p){
         .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle(),
       sb.from("call_cancels").select("call_id").eq("call_id", p.callId).maybeSingle()
     ]);
-    if (!u || !f || call) return;
+    if (!u || !f) return;
+    if (call || callStarting) return sayBusy(p); /* another call began to ring while this one was looked up */
     /* inside the APK the phone's own ring screen is the only incoming UI: give a late push 4s to show it, then stay silent if it did */
     try {
       const NN = window.CircleNative;
@@ -280,7 +293,7 @@ async function onSig(p){
         if (data && call === c1 && c1.state === "incoming") endCall("remote", true);
       } catch (e) {}
     }, 1500);
-    call.ringT = setTimeout(() => { if (call && call.state === "incoming") endCall("missed", true); }, (CALL_RING_SEC + 3) * 1000);
+    ringLeft(call, p.left >= 0 ? p.left + 1500 : 50000);
     return;
   }
   /* remember cancelled calls: the cancel can arrive while the ring is still being set up */
@@ -308,10 +321,21 @@ async function onSig(p){
 }
 
 /* ---------- a second call while a call is going on: a small box at the top, the call itself is not touched ---------- */
+const callReplies = new Map(); /* call id -> "busy" or "decline" */
+function sayBusy(p){
+  if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
+  callReplies.set(p.callId, "busy"); endedCalls.add(p.callId);
+  sendSig(p.from, { type: "busy", callId: p.callId });
+}
+/* not answered: this side stops by itself after ms, and tells the caller */
+function ringLeft(c, ms){
+  clearTimeout(c.ringT);
+  c.ringT = setTimeout(() => { if (call === c && c.state === "incoming" && !c.accepting) endCall("missed"); }, ms);
+}
 let waitC = null; /* { p: the ring message, el, t } */
 function waitClose(){ if (!waitC) return; clearInterval(waitC.t); if (waitC.el) waitC.el.remove(); waitC = null; }
 async function waitRing(p){
-  if (waitC) return void sendSig(p.from, { type: "busy", callId: p.callId }); /* one waiting call at a time */
+  if (waitC) return sayBusy(p); /* one waiting call at a time */
   if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
   const w = waitC = { p, el: null, t: null };
   const [{ data: u }, { data: f }] = await Promise.all([
@@ -323,7 +347,7 @@ async function waitRing(p){
   if (!u || !f || endedCalls.has(p.callId)) return waitClose();
   const b = w.el = document.createElement("div"); b.className = "cw-box"; b.setAttribute("role", "alertdialog");
   b.innerHTML = `${avatar(u.name, false, u.avatar_url)}<div class="cw-t"><b>${esc(u.name)}</b><small>${p.kind === "video" ? "Incoming video call…" : "Incoming call…"}</small></div><button class="cw-no" aria-label="Decline">${CALL_IC.end}</button><button class="cw-yes" aria-label="End this call and answer">${p.kind === "video" ? CALL_IC.cam : CALL_IC.mic}</button>`;
-  b.querySelector(".cw-no").onclick = () => { endedCalls.add(p.callId); sendSig(p.from, { type: "decline", callId: p.callId }); waitClose(); };
+  b.querySelector(".cw-no").onclick = () => { endedCalls.add(p.callId); callReplies.set(p.callId, "decline"); sendSig(p.from, { type: "decline", callId: p.callId }); waitClose(); };
   b.querySelector(".cw-yes").onclick = () => { waitClose(); endCall("end"); waitTake(p, true); };
   document.body.appendChild(b);
   const t0 = Date.now(); let n = 0;
@@ -347,7 +371,7 @@ function waitTake(p, answer){
 
 /* the other person is in a call: the call page stays for a moment and says so, instead of vanishing */
 function peerBusy(c){
-  stopRing(); clearTimeout(c.ringT); c.state = "busy"; setSt("On another call");
+  stopRing(); clearTimeout(c.ringT); c.state = "busy"; setSt("Busy · on another call");
   setTimeout(() => { if (call === c && c.state === "busy") endCall("remote", true); }, 5000);
 }
 
@@ -596,7 +620,7 @@ async function endCall(why, fromRemote){
   callStarting = false;
   if (!fromRemote){
     if (was === "starting"){ /* never rang: nothing to tell the other side */ }
-    else if (was === "incoming") sendSig(c.peer, { type: "decline", callId: c.id });
+    else if (was === "incoming") callReplies.set(c.id, "decline"), sendSig(c.peer, { type: "decline", callId: c.id });
     else if (was === "calling"){
       /* tell the other side to stop ringing: realtime (sent 3 times so one lost message does not matter) ... */
       const cancel = () => sendSig(c.peer, { type: "cancel", callId: c.id });

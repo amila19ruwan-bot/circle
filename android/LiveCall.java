@@ -214,7 +214,7 @@ public class LiveCall {
     return self[0];
   }
 
-  static boolean busy() { return NativeCall.callId != null || GroupCall.active(); }
+  static boolean busy() { return CallHelper.busyNow(); }
 
   /* ---------- my camera and my mic, each on its own (work thread) ---------- */
   static void startAudio() {

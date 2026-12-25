@@ -132,6 +132,7 @@ public class WaitBox {
     final String cid = id, who = from, nameNow = name, kindNow = kind;
     final boolean g = group, seen = host != null || CallHelper.foreground;
     clear();
+    if (!CallHelper.claimRing(cid, who, g)) { CallHelper.markDone(cid); if (!g) CallHelper.reply(who, cid, "busy"); return; }
     CallHelper.lastRing = new String[]{cid, who, nameNow, kindNow};
     CallHelper.startRing(ctx);
     if (!g) { CallHelper.watchCancel(ctx, cid); CallHelper.sendRinging(ctx, who, cid); }
