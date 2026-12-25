@@ -1027,58 +1027,94 @@ const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
 
 /* ---------- my caller song: whoever calls me hears it until I answer ---------- */
-/* the songs come from the admin page (call_songs); a person picks one of them and 5 to 30 seconds of it */
-let csAudio = null, csList = [], csOpen = "", csBar = null, csBusy = false;
+/* a song from the admins' list (call_songs) or one from the person's own phone ("own"), and 5 to 30 seconds of it */
+let csAudio = null, csList = [], csOpen = "", csBar = null, csBusy = false, csFile = null, csUrl = null;
 function openCallSong(){ navTo({ t: "callsong" }); }
 function csStop(){
   if (csAudio){ try { csAudio.pause(); } catch (e) {} csAudio = null; }
+  if (csUrl){ URL.revokeObjectURL(csUrl); csUrl = null; }
   if (csBar) csBar.pos(null);
   const b = $("cs-play"); if (b) b.textContent = "Listen";
 }
 async function renderCallSong(){
-  csStop(); csBar = null; csOpen = "";
+  csStop(); csBar = null; csOpen = ""; csFile = null;
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}<div id="cs-list" role="radiogroup" aria-label="My caller song"><div class="empty">Loading…</div></div></div>`;
-  const { data, error } = await sb.from("call_songs").select("id,name,url,seconds,peaks").order("created_at", { ascending: false });
+  const { data, error } = await sb.from("call_songs").select("*").order("created_at", { ascending: false });
   if (!$("cs-list")) return;
   if (error){ $("cs-list").innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
   csList = data || []; csDraw();
 }
-function csMine(){ const c = me.settings && me.settings.call_song; return c && csList.some(s => s.id === c.id) ? c : null; }
+function csMine(){ const c = me.settings && me.settings.call_song; return c && (c.own || csList.some(s => s.id === c.id)) ? c : null; }
+function csOwn(){ return me.settings && me.settings.my_song || null; } /* my own song stays here, so it can be picked again after trying another */
 function csDraw(){
   const el = $("cs-list"); if (!el) return;
   csStop(); csBar = null;
-  const mine = csMine(), on = mine ? mine.id : "";
-  const row = (id, name, icon) => `<div class="cs-row${on === id ? " on" : ""}"><button class="cs-pick" role="radio" aria-checked="${on === id}" onclick="csTap('${esc(id)}')"><span>${icon}</span><b>${esc(name)}</b><i></i></button>${id && csOpen === id ? `<div id="cs-cut"></div><div class="meta">Drag the two ends to choose the part (5 to 30 seconds)</div><div class="btns"><button class="btn alt" id="cs-play" onclick="csListen()">Listen</button><button class="btn" onclick="csSave()">Save</button></div>` : ""}</div>`;
-  el.innerHTML = row("", "Normal tone", "🔔") + csList.map(s => row(s.id, s.name, "🎵")).join("") + (csList.length ? "" : `<div class="meta">No songs yet</div>`);
+  const mine = csMine(), on = mine ? (mine.own ? "own" : mine.id) : "", own = csOwn();
+  const acts = `<button class="btn alt" id="cs-play" onclick="csListen()">Listen</button><button class="btn" id="cs-save" onclick="csSave()">Save</button>`;
+  const bar = `<div id="cs-cut"></div><div class="meta">Drag the two ends to choose the part (5 to 30 seconds)</div>`;
+  const row = (id, name, icon, body) => `<div class="cs-row${on === id ? " on" : ""}"><button class="cs-pick" role="radio" aria-checked="${on === id}" onclick="csTap('${esc(id)}')"><span>${icon}</span><b>${esc(name)}</b><i></i></button>${id && csOpen === id ? body : ""}</div>`;
+  el.innerHTML = row("", "Normal tone", "🔔")
+    + row("own", csFile ? csFile.name : own ? own.name : "A song from my phone", "📱", (csFile ? bar : "") + `<div class="btns">${csFile || own ? acts : ""}</div><div class="btns"><button class="btn alt" onclick="$('cs-file').click()">Choose another song</button></div>`)
+    + csList.map(s => row(s.id, s.name, "🎵", bar + `<div class="btns">${acts}</div>`)).join("")
+    + `<input id="cs-file" type="file" accept="audio/*" class="hidden" onchange="csPick(this)"><div id="cs-msg" class="meta" style="min-height:20px"></div>`;
+  const again = { min: 5, max: 30, touch: csStop, done: () => { csStop(); csListen(); } };
+  if (csOpen === "own"){ if (csFile) csBar = makeSongBar($("cs-cut"), Object.assign({ dur: csFile.dur, peaks: csFile.peaks(0, csFile.dur) }, again)); return; }
   const s = csList.find(x => x.id === csOpen); if (!s) return;
-  csBar = makeSongBar($("cs-cut"), { dur: +s.seconds, peaks: s.peaks, min: 5, max: 30, from: mine && on === s.id ? mine.from : 0, len: mine && on === s.id ? mine.len : 30, touch: csStop, done: () => { csStop(); csListen(); } });
+  /* the admin may use only a part of the stored file: base .. base + seconds */
+  const pk = s.peaks || [], t = +(s.total || s.seconds), b0 = +s.base || 0, cutPk = pk.slice(Math.floor(b0 / t * pk.length), Math.ceil((b0 + +s.seconds) / t * pk.length));
+  csBar = makeSongBar($("cs-cut"), Object.assign({ dur: +s.seconds, peaks: cutPk, from: on === s.id ? mine.from : 0, len: on === s.id ? mine.len : 30 }, again));
+}
+async function csPick(input){
+  const f = input.files && input.files[0]; input.value = ""; if (!f) return;
+  csStop(); const msg = t => { const m = $("cs-msg"); if (m) m.textContent = t; }; msg("Opening the song…");
+  let s; try { s = await openSongFile(f); } catch (e) { return msg(e.message); }
+  if (!$("cs-list")) return; /* left the page */
+  csFile = s; csOpen = "own"; csDraw();
 }
 /* a song opens its bar and starts playing; "Normal tone" is saved at once */
 function csTap(id){
   if (!id) return csStore({ id: "" }); /* chosen on purpose: the "pick a song" note is not shown any more */
+  if (id === "own" && !csFile && !csOwn()) return $("cs-file").click();
   if (csOpen === id){ csOpen = ""; return csDraw(); }
   csOpen = id; csDraw(); csListen();
 }
 function csListen(){
   if (csAudio) return csStop();
-  const s = csList.find(x => x.id === csOpen); if (!s || !csBar) return;
-  const from = csBar.from, len = csBar.len, a = csAudio = playSongPart(s.url, from, len);
+  let url, from = 0, len;
+  if (csOpen === "own"){
+    if (csFile){ len = csBar.len; url = csUrl = URL.createObjectURL(csFile.wav(csBar.from, len)); }
+    else if (csOwn()){ url = csOwn().url; len = csOwn().len; }
+  } else { const s = csList.find(x => x.id === csOpen); if (s && csBar){ url = s.url; from = (+s.base || 0) + csBar.from; len = csBar.len; } }
+  if (!url) return;
+  const a = csAudio = playSongPart(url, from, len);
   $("cs-play").textContent = "Stop";
   a.play().catch(() => { if (csAudio === a){ csStop(); soon("Could not play the song."); } });
   const line = () => { if (csAudio !== a || !csBar) return; csBar.pos((a.currentTime - from) / len); requestAnimationFrame(line); }; line();
 }
-function csSave(){
-  if (!csBar || !csOpen) return;
+async function csSave(){
   const r = x => Math.round(x * 10) / 10;
-  csStore({ id: csOpen, name: (csList.find(x => x.id === csOpen) || {}).name, from: r(csBar.from), len: r(csBar.len) });
+  if (csOpen !== "own"){
+    if (csBar && csOpen) csStore({ id: csOpen, name: (csList.find(x => x.id === csOpen) || {}).name, from: r(csBar.from), len: r(csBar.len) });
+    return;
+  }
+  if (!csFile) return csOwn() && csStore(csOwn());
+  const b = $("cs-save"), f = csFile, len = csBar.len; if (b.disabled) return;
+  const blob = f.wav(csBar.from, len), path = me.id + "/my-song.wav"; /* one file per person: a new song replaces the old one */
+  csStop(); b.disabled = true; $("cs-msg").textContent = "Uploading…";
+  try {
+    try { await sb.storage.from(BUCKET).remove([path]); } catch (e) {} /* only matters when the backup storage was used */
+    const url = await uploadMedia(BUCKET, path, blob, "audio/wav");
+    if (csFile === f) csFile = null;
+    await csStore({ own: true, name: f.name, url: url + "?v=" + Date.now(), from: 0, len: Math.floor(len * 10) / 10 }); /* ?v= : phones fetch the new song, not the old copy */
+  } catch (e) { b.disabled = false; const m = $("cs-msg"); if (m) m.textContent = "Upload failed: " + (e && e.message || ""); }
 }
 /* opening Messages without a caller song: a note that says where to pick one. "Later" hides it until the next day */
 async function csHint(){
   const c = me && me.settings && me.settings.call_song, day = new Date().toDateString();
-  if (!me || (c && c.id === "")) return;
+  if (!me || (c && (c.id === "" || c.own))) return;
   try { if (localStorage.getItem("circle_cs_later") === day) return; } catch (e) {}
   const { data } = await sb.from("call_songs").select("id");
-  if (!data || !data.length || data.some(s => c && s.id === c.id)) return; /* nothing to pick yet, or already picked */
+  if (!data || data.some(s => c && s.id === c.id)) return; /* already picked */
   if (!(cur && cur.t === "inbox") || $("cs-hint") || $("sheet") || (typeof call !== "undefined" && call)) return;
   const d = document.createElement("div"); d.id = "cs-hint"; d.className = "cs-hint"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true");
   d.innerHTML = `<div class="cs-hc"><div class="cs-hi">🎵</div><b>Set your caller song</b><p>When friends call you, they hear the song you choose until you answer.</p><p class="cs-where">Messages › ☰ › Settings › My caller song</p><button class="btn" id="cs-go">Choose a song</button><button class="btn alt" id="cs-later">Later</button></div>`;
@@ -1094,7 +1130,7 @@ async function csStore(song){
   try {
     const { data: p, error: e1 } = await sb.from("profiles").select("settings").eq("id", me.id).single();
     if (e1) throw e1;
-    const st = Object.assign({}, p.settings); st.call_song = song;
+    const st = Object.assign({}, p.settings); st.call_song = song; if (song.own) st.my_song = song;
     const { error } = await sb.from("profiles").update({ settings: st }).eq("id", me.id);
     if (error) throw error;
     me.settings = st; csOpen = ""; csDraw(); soon("Saved");
