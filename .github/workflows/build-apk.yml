@@ -222,7 +222,9 @@ jobs:
                      (writing into the page's storage from here raced with the page's own refresh and signed the user out) */
                   return;
                 }
-                if (sameUser && newExp == oldExp && newExp > 0) return;
+                /* the same end time is not always the same login (two can be made in one second): keep the newest,
+                   because using an older one makes the server log the user out */
+                if (sameUser && newExp == oldExp && newExp > 0 && s.optString("refresh_token").equals(sp0.getString("refresh", ""))) return;
                 sp0.edit().putString("session", s.toString()).apply();
                 appCtx.getSharedPreferences("circle_native", 0).edit()
                   .putString("access", s.getString("access_token"))
@@ -367,13 +369,24 @@ jobs:
             }
 
             static volatile long lastRefresh = 0;
+            /* when the page was asked to renew the login and has not run it yet (0 = nothing waiting) */
+            static volatile long pageAskAt = 0;
             /* the realtime join was rejected (login expired): get a fresh token and reconnect, at most once a minute */
             static void refreshNow() {
               if (appCtx == null || System.currentTimeMillis() - lastRefresh < 60000L) return;
               lastRefresh = System.currentTimeMillis();
               final WebView wl = webRef;
               if (wl != null) {
-                h.post(() -> wl.evaluateJavascript("(function(){try{if(typeof sb!==\"undefined\"&&sb.auth)sb.auth.refreshSession();}catch(e){}})()", null));
+                /* While the app is in the background the page sleeps and these requests wait in line. They used to pile up (one a minute)
+                   and all ran when the app was opened: dozens of new logins at once, and in the end the user was logged out.
+                   Now: only one may wait, and the page renews the login only when it is really about to end, one at a time. */
+                if (pageAskAt > 0 && System.currentTimeMillis() - pageAskAt < 600000L) return;
+                pageAskAt = System.currentTimeMillis();
+                h.post(() -> wl.evaluateJavascript("(function(){try{if(typeof sb===\"undefined\"||!sb.auth||window.__loginAsk)return;window.__loginAsk=1;"
+                  + "var done=function(){window.__loginAsk=0;};"
+                  + "sb.auth.getSession().then(function(r){var s=r&&r.data&&r.data.session;"
+                  + "if(s&&(s.expires_at||0)*1000-Date.now()<120000)return sb.auth.refreshSession();}).then(done,done);}catch(e){window.__loginAsk=0;}})()",
+                  v -> pageAskAt = 0));
                 h.postDelayed(() -> { try { snapshot(wl); } catch (Exception e) { } h.postDelayed(() -> { if (token != null && (ws == null || !wsOpen || !ownJoined)) connect(); }, 800); }, 3500);
                 return;
               }
@@ -4444,6 +4457,7 @@ jobs:
               Map<String, String> d = m.getData();
               String type = d.get("type");
               if ("call".equals(type)) {
+                logRing(m, d);
                 /* always ring natively: inside the APK the web page never shows an incoming-call screen, even when the app is open */
                 showCall(d);
                 return;
@@ -4471,6 +4485,22 @@ jobs:
                 return;
               }
               super.onMessageReceived(m);
+            }
+
+            /* server log: when the call reached this phone and whether it may show the call screen (to find out why a locked phone did not ring) */
+            private void logRing(RemoteMessage m, Map<String, String> d) {
+              try {
+                String id = d.get("callId") == null ? "" : d.get("callId");
+                String uid = getSharedPreferences("circle_native", 0).getString("uid", "?");
+                android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                GroupCall.diag("RING " + id.substring(0, Math.min(16, id.length())) + " to=" + uid.substring(0, Math.min(6, uid.length()))
+                    + " late=" + (System.currentTimeMillis() - m.getSentTime()) + "ms prio=" + m.getPriority() + "/" + m.getOriginalPriority()
+                    + " locked=" + (km != null && km.isKeyguardLocked()) + " screen=" + (pm != null && pm.isInteractive())
+                    + " notif=" + androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+                    + " full=" + CallHelper.canFullScreen(this) + " over=" + CallHelper.canOverlay(this) + " bat=" + CallHelper.ignoringBattery(this)
+                    + " done=" + CallHelper.isDone(id) + " " + Build.MODEL);
+              } catch (Throwable t) { }
             }
 
             private void showCall(Map<String, String> d) {
