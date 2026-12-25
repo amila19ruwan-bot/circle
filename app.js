@@ -366,7 +366,7 @@ function show(v, keep){
   else if (v.t === "settings") renderSettings();
   else if (v.t === "compose") renderCompose();
   else if (v.t === "reelnew") renderReelNew();
-  else if (v.t === "inbox") renderInbox();
+  else if (v.t === "inbox") { renderInbox(); csHint(); }
   else if (v.t === "groups") renderGroups();
   else if (v.t === "chat") renderChat(v.id);
   else ({ home: renderHome, friends: renderFriends, reels: renderReels, market: () => renderSoon(v.t), search: renderSearch })[v.t]();
@@ -1027,46 +1027,77 @@ const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
 
 /* ---------- my caller song: whoever calls me hears it until I answer ---------- */
-/* the songs come from the admin page (call_songs); a person only picks one of them */
-let csAudio = null, csList = [], csBusy = false;
+/* the songs come from the admin page (call_songs); a person picks one of them and 5 to 30 seconds of it */
+let csAudio = null, csList = [], csOpen = "", csBar = null, csBusy = false;
 function openCallSong(){ navTo({ t: "callsong" }); }
 function csStop(){
   if (csAudio){ try { csAudio.pause(); } catch (e) {} csAudio = null; }
-  document.querySelectorAll(".cs-play.on").forEach(b => { b.classList.remove("on"); b.textContent = "▶"; });
+  if (csBar) csBar.pos(null);
+  const b = $("cs-play"); if (b) b.textContent = "Listen";
 }
 async function renderCallSong(){
-  csStop();
+  csStop(); csBar = null; csOpen = "";
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}<div id="cs-list" role="radiogroup" aria-label="My caller song"><div class="empty">Loading…</div></div></div>`;
-  const { data, error } = await sb.from("call_songs").select("id,name,url").order("created_at", { ascending: false });
+  const { data, error } = await sb.from("call_songs").select("id,name,url,seconds,peaks").order("created_at", { ascending: false });
   if (!$("cs-list")) return;
   if (error){ $("cs-list").innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
   csList = data || []; csDraw();
 }
+function csMine(){ const c = me.settings && me.settings.call_song; return c && csList.some(s => s.id === c.id) ? c : null; }
 function csDraw(){
   const el = $("cs-list"); if (!el) return;
-  const mine = me.settings && me.settings.call_song && me.settings.call_song.id;
-  const on = csList.some(s => s.id === mine) ? mine : "";
-  const row = (id, name, song) => `<div class="cs-row${on === id ? " on" : ""}">${song ? `<button class="cs-play" onclick="csListen(this,'${esc(id)}')" aria-label="Listen">▶</button>` : `<span class="cs-play none">🔔</span>`}<button class="cs-pick" role="radio" aria-checked="${on === id}" onclick="csChoose('${esc(id)}')"><b>${esc(name)}</b><i></i></button></div>`;
-  el.innerHTML = row("", "Normal tone", false) + csList.map(s => row(s.id, s.name, true)).join("") + (csList.length ? "" : `<div class="meta">No songs yet</div>`);
+  csStop(); csBar = null;
+  const mine = csMine(), on = mine ? mine.id : "";
+  const row = (id, name, icon) => `<div class="cs-row${on === id ? " on" : ""}"><button class="cs-pick" role="radio" aria-checked="${on === id}" onclick="csTap('${esc(id)}')"><span>${icon}</span><b>${esc(name)}</b><i></i></button>${id && csOpen === id ? `<div id="cs-cut"></div><div class="meta">Drag the two ends to choose the part (5 to 30 seconds)</div><div class="btns"><button class="btn alt" id="cs-play" onclick="csListen()">Listen</button><button class="btn" onclick="csSave()">Save</button></div>` : ""}</div>`;
+  el.innerHTML = row("", "Normal tone", "🔔") + csList.map(s => row(s.id, s.name, "🎵")).join("") + (csList.length ? "" : `<div class="meta">No songs yet</div>`);
+  const s = csList.find(x => x.id === csOpen); if (!s) return;
+  csBar = makeSongBar($("cs-cut"), { dur: +s.seconds, peaks: s.peaks, min: 5, max: 30, from: mine && on === s.id ? mine.from : 0, len: mine && on === s.id ? mine.len : 30, touch: csStop, done: () => { csStop(); csListen(); } });
 }
-function csListen(b, id){
-  const was = b.classList.contains("on"); csStop(); if (was) return;
-  const s = csList.find(x => x.id === id); if (!s) return;
-  const a = csAudio = new Audio(s.url); a.loop = true; /* repeats, the same as the caller hears it */
-  b.classList.add("on"); b.textContent = "■";
+/* a song opens its bar and starts playing; "Normal tone" is saved at once */
+function csTap(id){
+  if (!id) return csStore({ id: "" }); /* chosen on purpose: the "pick a song" note is not shown any more */
+  if (csOpen === id){ csOpen = ""; return csDraw(); }
+  csOpen = id; csDraw(); csListen();
+}
+function csListen(){
+  if (csAudio) return csStop();
+  const s = csList.find(x => x.id === csOpen); if (!s || !csBar) return;
+  const from = csBar.from, len = csBar.len, a = csAudio = playSongPart(s.url, from, len);
+  $("cs-play").textContent = "Stop";
   a.play().catch(() => { if (csAudio === a){ csStop(); soon("Could not play the song."); } });
+  const line = () => { if (csAudio !== a || !csBar) return; csBar.pos((a.currentTime - from) / len); requestAnimationFrame(line); }; line();
+}
+function csSave(){
+  if (!csBar || !csOpen) return;
+  const r = x => Math.round(x * 10) / 10;
+  csStore({ id: csOpen, name: (csList.find(x => x.id === csOpen) || {}).name, from: r(csBar.from), len: r(csBar.len) });
+}
+/* opening Messages without a caller song: a note that says where to pick one. "Later" hides it until the next day */
+async function csHint(){
+  const c = me && me.settings && me.settings.call_song, day = new Date().toDateString();
+  if (!me || (c && c.id === "")) return;
+  try { if (localStorage.getItem("circle_cs_later") === day) return; } catch (e) {}
+  const { data } = await sb.from("call_songs").select("id");
+  if (!data || !data.length || data.some(s => c && s.id === c.id)) return; /* nothing to pick yet, or already picked */
+  if (!(cur && cur.t === "inbox") || $("cs-hint") || $("sheet") || (typeof call !== "undefined" && call)) return;
+  const d = document.createElement("div"); d.id = "cs-hint"; d.className = "cs-hint"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true");
+  d.innerHTML = `<div class="cs-hc"><div class="cs-hi">🎵</div><b>Set your caller song</b><p>When friends call you, they hear the song you choose until you answer.</p><p class="cs-where">Messages › ☰ › Settings › My caller song</p><button class="btn" id="cs-go">Choose a song</button><button class="btn alt" id="cs-later">Later</button></div>`;
+  const later = () => { try { localStorage.setItem("circle_cs_later", day); } catch (e) {} };
+  d.querySelector("#cs-later").onclick = () => { later(); ovClose("cshint") || d.remove(); };
+  d.querySelector("#cs-go").onclick = () => { if (!ovClose("cshint", openCallSong)){ d.remove(); openCallSong(); } };
+  document.body.appendChild(d);
+  ovOpen("cshint", () => { later(); d.remove(); }); /* the phone's Back button closes it too */
 }
 /* settings holds other things too: read the newest copy and change only the song */
-async function csChoose(id){
+async function csStore(song){
   if (csBusy) return; csBusy = true;
-  const s = csList.find(x => x.id === id);
   try {
     const { data: p, error: e1 } = await sb.from("profiles").select("settings").eq("id", me.id).single();
     if (e1) throw e1;
-    const st = Object.assign({}, p.settings); if (s) st.call_song = { id: s.id, name: s.name, url: s.url }; else delete st.call_song;
+    const st = Object.assign({}, p.settings); st.call_song = song;
     const { error } = await sb.from("profiles").update({ settings: st }).eq("id", me.id);
     if (error) throw error;
-    me.settings = st; csStop(); csDraw(); soon("Saved");
+    me.settings = st; csOpen = ""; csDraw(); soon("Saved");
   } catch (e) { soon(e && e.message || "Failed"); }
   csBusy = false;
 }

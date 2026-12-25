@@ -59,16 +59,6 @@
   select { font: inherit; padding: 10px 12px; border-radius: 14px; border: 1px solid #c7d2fe; background: #fff; color: var(--ink); flex: 1; min-width: 0; }
   .bulkbar { position: sticky; top: 70px; z-index: 4; text-align: right; }
   .cmrow { display: flex; gap: 8px; align-items: flex-start; border-top: 1px solid #e0e7ff; padding: 8px 0; }
-/* caller song: one bar, drag either end (or the middle) to choose the part */
-.cs-top{display:flex;justify-content:space-between;margin:14px 0 8px}
-.cs-bar{position:relative;height:64px;margin:0 16px 10px;background:rgba(47,107,255,.10);touch-action:none;user-select:none;-webkit-user-select:none;direction:ltr;cursor:pointer}
-.cs-bar canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.cs-sel{position:absolute;top:-3px;bottom:-3px;background:rgba(236,72,153,.22);border-top:3px solid #ec4899;border-bottom:3px solid #ec4899;box-sizing:border-box;cursor:grab}
-.cs-h{position:absolute;top:-3px;bottom:-3px;width:16px;background:#ec4899;cursor:ew-resize;touch-action:none}
-.cs-h.l{right:100%;border-radius:8px 0 0 8px}.cs-h.r{left:100%;border-radius:0 8px 8px 0}
-.cs-h:before{content:"";position:absolute;top:-8px;bottom:-8px;width:36px}.cs-h.l:before{right:0}.cs-h.r:before{left:0}
-.cs-h:after{content:"";position:absolute;left:7px;top:50%;height:20px;margin-top:-10px;width:2px;background:#fff;border-radius:2px}
-#cs-pos{position:absolute;top:0;bottom:0;width:2px;background:#1d2a8a;opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
@@ -944,6 +934,7 @@ handleReport = async function(id, st, warn){
 };
 
 </script>
+<script src="songbar.js?v=1"></script>
 <script src="admin-songs.js?v=1"></script>
 <script>
 start();
