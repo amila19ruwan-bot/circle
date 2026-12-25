@@ -847,10 +847,25 @@ function ringLoop(dir){
   };
   go();
   call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
+  if (dir === "out") peerSong(call);
+}
+/* the song the other person chose for their callers: it takes over from the normal tone when it is ready, until they answer */
+async function peerSong(c){
+  const off = () => call !== c || c.state !== "calling" || !c.ringI;
+  try {
+    const { data } = await sb.from("profiles").select("settings").eq("id", c.peer).maybeSingle();
+    const url = data && data.settings && data.settings.call_song && data.settings.call_song.url;
+    if (!url || !/^https:/.test(url) || off()) return;
+    const a = new Audio(url); a.loop = true; c.songA = a;
+    await a.play();
+    if (off() || c.songA !== a){ a.pause(); return; }
+    clearInterval(c.ringI); c.ringI = null;
+  } catch (e) { /* no song: the normal tone goes on */ }
 }
 function stopRing(){
   if (!call) return;
   if (call.ringI){ clearInterval(call.ringI); call.ringI = null; }
+  if (call.songA){ try { call.songA.pause(); } catch (e) {} call.songA = null; }
   if (call.natRing){ call.natRing = false; try { window.CircleNative.stopRingtone(); } catch (e) {} }
 }
 /* v75: volume key pressed while a call is ringing: silence the ring only (volume level stays as it is) */
