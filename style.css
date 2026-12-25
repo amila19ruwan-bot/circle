@@ -359,7 +359,7 @@ header h1{cursor:pointer;font-size:34px;font-weight:800}
 
 /* main + cards */
 main{padding:16px 14px 20px;gap:14px}
-#app[data-view=inbox] main{padding-bottom:104px}
+#app[data-view=inbox] main{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
 .card{background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.95);border-radius:32px;box-shadow:var(--shadow);padding:16px 18px}
 .empty{border-radius:28px;background:rgba(255,255,255,.9)}
 .btn{background:var(--grad);box-shadow:0 6px 16px rgba(70,80,240,.30)}
@@ -402,17 +402,6 @@ nav button.on::before{top:auto;bottom:7px;width:44px;height:4px;border-radius:4p
 #t-reels.on::before{bottom:5px}
 nav .badge{top:8px;right:calc(50% - 28px)}
 
-/* floating bell + settings (Messages screen) */
-.fab{display:none;position:absolute;right:16px;bottom:calc(22px + env(safe-area-inset-bottom));z-index:6;align-items:center;gap:8px;padding:6px 10px 6px 6px;border-radius:999px;
-  background:linear-gradient(135deg,rgba(20,80,235,.82),rgba(120,80,255,.82));border:1px solid rgba(255,255,255,.7);
-  box-shadow:0 10px 26px rgba(50,60,220,.4);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-#app[data-view=inbox] .fab{display:flex}
-.fab i{width:1.5px;height:32px;background:rgba(255,255,255,.7)}
-.fab button{position:relative;border:0;padding:0;display:flex;align-items:center;justify-content:center;color:#fff}
-.fab svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.fab-bell{width:58px;height:58px;border-radius:50%;background:var(--glass),linear-gradient(135deg,#1B6BFF,#6F4DFF);border:2px solid rgba(255,255,255,.9)!important;box-shadow:inset 0 1px 6px rgba(255,255,255,.45)}
-.fab-set{width:44px;height:44px;background:none}
-.fab-set svg{width:28px;height:28px}
 
 /* conversation list */
 .crow{border-radius:44px;padding:14px 18px 14px 14px;gap:14px;position:relative;background:rgba(255,255,255,.96)}
@@ -541,13 +530,6 @@ nav button.on::before{bottom:6px;width:46px}
 #t-reels.on{margin:4px 4px}
 nav .badge{top:6px}
 
-/* floating bell + gear: no pill, like the mockup */
-.fab{background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0;gap:12px;right:18px;bottom:calc(56px + env(safe-area-inset-bottom))}
-.fab-bell{width:64px;height:64px;background:radial-gradient(circle at 35% 22%,rgba(150,190,255,.85),rgba(25,70,240,.8) 60%,rgba(10,40,190,.95));border:3px solid rgba(255,255,255,.9)!important;box-shadow:inset 0 2px 8px rgba(255,255,255,.5),0 8px 20px rgba(30,60,220,.4)}
-.fab i{height:38px;background:rgba(255,255,255,.85)}
-.fab-set{filter:drop-shadow(0 2px 4px rgba(20,40,160,.4))}
-.fab-set svg{fill:#fff;stroke:#fff}
-.fab-set svg circle{fill:#4D7DFF;stroke:none}
 
 /* chat bubbles: rounder, glossier, vivid blue-to-violet */
 .msg{border-radius:32px}
@@ -572,8 +554,6 @@ nav .badge{top:6px}
 #app[data-view=inbox] header h1::before{width:44px;height:44px}
 #app[data-view=inbox] #hb-new{width:50px;height:50px}
 #app[data-view=inbox] .hav .av{width:52px;height:52px}
-.fab-set svg{fill:none;stroke:#fff}
-.fab-set svg circle{fill:none;stroke:#fff}
 
 /* v10: slimmer header, no stray swoosh, status bar colour matches header */
 #app::before{display:none!important}
@@ -642,11 +622,6 @@ nav .badge{top:4px;right:calc(50% - 24px)}
 .crow .meta{font-size:12.5px}
 .crow .last{font-size:15px}
 .ubadge{min-width:24px;height:24px;font-size:12px;right:16px;bottom:12px}
-.fab{bottom:calc(46px + env(safe-area-inset-bottom))}
-.fab-bell{width:52px;height:52px}
-.fab-set{width:38px;height:38px}
-.fab-set svg{width:24px;height:24px}
-.fab i{height:30px}
 
 /* chat */
 .chat-top{padding:calc(8px + env(safe-area-inset-top)) 12px 14px;border-radius:0 0 30px 30px}
@@ -735,12 +710,6 @@ nav button{font-size:12px;color:#1B2A66}
 .crow.un .last{font-weight:500;padding-right:38px}
 .ubadge{min-width:26px;height:26px;font-size:13px;right:18px;bottom:14px;background:linear-gradient(180deg,#2D6BFF,#1747E0);box-shadow:none}
 
-/* floating bell + gear: solid white icons, higher up, like the screenshot */
-.fab{bottom:calc(104px + env(safe-area-inset-bottom))}
-.fab-bell{width:50px;height:50px}
-.fab-bell svg{fill:#fff;stroke:#fff;width:26px;height:26px}
-.fab-set svg{fill:#fff;stroke:#fff;width:28px;height:28px}
-.fab-set svg circle{fill:#3F6DFF;stroke:none}
 
 /* ---- Chat ---- */
 .chat-top{padding-bottom:20px}
@@ -753,8 +722,6 @@ nav button{font-size:12px;color:#1B2A66}
 /* v12b */
 .comp textarea{font-size:10.5px;padding:10px 8px}
 @media(max-width:400px){.comp textarea{font-size:9.5px;padding:10px 6px}}
-.fab-set svg{fill:none;stroke:#fff;stroke-width:2.2}
-.fab-set svg circle{fill:none;stroke:#fff}
 
 /* v13: header bottom edge is perfectly straight (no wave) */
 header::after,.chat-top::after,#app[data-view=inbox] header::after{display:none!important;content:none!important}
@@ -869,3 +836,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 #lang-pick .lp-i{display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 16px;margin-top:8px;border:1.5px solid #dbe4ff;border-radius:14px;background:#f6f8ff;font-size:17px;font-weight:600;color:#1b2559;text-align:start}
 #lang-pick .lp-i.on{border-color:#2457D6;background:#e8efff}
 #lang-pick .lp-i i{font-style:normal;color:#2457D6;font-weight:800}
+/* Messages: menu (three lines) at the top right */
+#hb-menu{display:none;position:relative}
+#app[data-view=inbox] #hb-menu{display:flex;align-items:center;justify-content:center}
+.mcount{display:inline-block;min-width:22px;padding:0 6px;border-radius:11px;background:#E5484D;color:#fff;font-size:13px;line-height:22px;text-align:center}

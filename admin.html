@@ -184,7 +184,7 @@ function showHomeView(){
     </div>`);
 }
 function showHome2(t){ setTab(t); }
-function setBody(html){ $("tabBody").innerHTML = html; }
+function setBody(html){ csStop(); /* a song must not go on after leaving its page */ $("tabBody").innerHTML = html; }
 function avatarHtml(name, url){
   return `<div class="av">${url ? `<img src="${esc(url)}" alt="">` : esc((name || "?").trim().charAt(0).toUpperCase())}</div>`;
 }
@@ -364,6 +364,7 @@ function route(st){
   st = st || { s: "home" };
   if (st.s === "users"){ tab = "users"; userCtx = null; return loadUsers(); }
   if (st.s === "content"){ userCtx = null; return loadContent(); }
+  if (st.s === "songs") return loadSongs();
   if (st.s === "user" && st.id){
     userCtx = { id: st.id, open: !!st.open };
     loadUserView();
@@ -401,6 +402,7 @@ function showHomeView(){
     <div class="home" style="margin-top:14px">
       <button class="big" onclick="go({s:'users'})">👤 Profiles</button>
       <button class="big ghost" onclick="go({s:'content'})">🎬 Posts &amp; Videos</button>
+      <button class="big ghost" onclick="go({s:'songs'})">🎵 Caller songs</button>
       <button class="big ghost" onclick="go({s:'reports'})">🚩 Reports</button>
       <button class="big ghost" onclick="go({s:'log'})">📜 Admin Activity Log</button></div>`);
   loadStats();
@@ -620,6 +622,7 @@ showHomeView = function(){
     <div class="home" style="margin-top:14px">
       <button class="big" onclick="go({s:'users'})">👤 Profiles</button>
       <button class="big ghost" onclick="go({s:'content'})">🎬 Posts &amp; Videos</button>
+      <button class="big ghost" onclick="go({s:'songs'})">🎵 Caller songs</button>
       <button class="big ghost" onclick="go({s:'reports'})">🚩 Reports</button>
       <button class="big ghost" onclick="go({s:'log'})">📜 Admin Activity Log</button>
       ${canStatus() ? `<button class="big ghost" onclick="go({s:'trash'})">🗑️ Deleted content</button>` : ""}</div>
@@ -930,6 +933,10 @@ handleReport = async function(id, st, warn){
   try { await rpc("admin_handle_report", { p_id: id, p_status: st, p_note: note, p_warn: !!warn }); toast("Report " + st); loadReports(); } catch (e) {}
 };
 
+</script>
+<script src="songbar.js?v=1"></script>
+<script src="admin-songs.js?v=1"></script>
+<script>
 start();
 </script>
 </body>

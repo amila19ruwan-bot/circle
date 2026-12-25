@@ -242,7 +242,7 @@ async function onSig(p){
     /* already declined / cancelled on the phone's own ringing screen: do not ring it again inside the app */
     try { const NN = window.CircleNative; if (NN && ((NN.isCallDone && NN.isCallDone(p.callId)) || (NN.isNativeHandling && NN.isNativeHandling(p.callId)))) return; } catch (e) {}
     if (endedCalls.has(p.callId)) return; /* the caller already cancelled */
-    if (call || callStarting){ if (!(call && call.id === p.callId)) sendSig(p.from, { type: "busy", callId: p.callId }); return; }
+    if (call || callStarting){ if (!(call && call.id === p.callId)) waitRing(p); return; }
     if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
     const [{ data: u }, { data: f }, { data: cx }] = await Promise.all([
       sb.from("profiles").select("id,name,avatar_url").eq("id", p.from).maybeSingle(),
@@ -285,8 +285,10 @@ async function onSig(p){
   }
   /* remember cancelled calls: the cancel can arrive while the ring is still being set up */
   if ((p.type === "cancel" || p.type === "end") && p.callId) endedCalls.add(p.callId);
+  if (waitC && waitC.p.callId === p.callId && (p.type === "cancel" || p.type === "end")) return waitClose();
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
+  else if (p.type === "waiting" && call.caller && call.state === "calling") setSt("On another call · please wait");
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
   else if (p.type === "offer" && !call.caller){ setSt("Step: offer received"); if (call.state === "incoming") call.pendingOffer = call.pendingOffer || p.sdp; else await gotOffer(p.sdp); }
   else if (p.type === "answer" && call.caller && call.pc){
@@ -299,9 +301,53 @@ async function onSig(p){
   else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.rc = (call.rc || 0) + 1; call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
   else if (p.type === "cam"){ call.peerCamOff = !!p.off; paintPeerCam(); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
-  else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
+  else if (p.type === "busy" && call.caller && call.state === "calling") peerBusy(call);
   else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
   else if (p.type === "end"){ endCall("remote", true); }
+}
+
+/* ---------- a second call while a call is going on: a small box at the top, the call itself is not touched ---------- */
+let waitC = null; /* { p: the ring message, el, t } */
+function waitClose(){ if (!waitC) return; clearInterval(waitC.t); if (waitC.el) waitC.el.remove(); waitC = null; }
+async function waitRing(p){
+  if (waitC) return void sendSig(p.from, { type: "busy", callId: p.callId }); /* one waiting call at a time */
+  if (typeof blockSet !== "undefined" && (blockSet.has(p.from) || (typeof blockedBy !== "undefined" && blockedBy.has(p.from)))) return;
+  const w = waitC = { p, el: null, t: null };
+  const [{ data: u }, { data: f }] = await Promise.all([
+    sb.from("profiles").select("id,name,avatar_url").eq("id", p.from).maybeSingle(),
+    sb.from("friendships").select("id").eq("status", "accepted")
+      .or(`and(requester.eq.${me.id},addressee.eq.${p.from}),and(requester.eq.${p.from},addressee.eq.${me.id})`).maybeSingle()
+  ]).catch(() => [{}, {}]);
+  if (waitC !== w) return;
+  if (!u || !f || endedCalls.has(p.callId)) return waitClose();
+  const b = w.el = document.createElement("div"); b.className = "cw-box"; b.setAttribute("role", "alertdialog");
+  b.innerHTML = `${avatar(u.name, false, u.avatar_url)}<div class="cw-t"><b>${esc(u.name)}</b><small>${p.kind === "video" ? "Incoming video call…" : "Incoming call…"}</small></div><button class="cw-no" aria-label="Decline">${CALL_IC.end}</button><button class="cw-yes" aria-label="End this call and answer">${p.kind === "video" ? CALL_IC.cam : CALL_IC.mic}</button>`;
+  b.querySelector(".cw-no").onclick = () => { endedCalls.add(p.callId); sendSig(p.from, { type: "decline", callId: p.callId }); waitClose(); };
+  b.querySelector(".cw-yes").onclick = () => { waitClose(); endCall("end"); waitTake(p, true); };
+  document.body.appendChild(b);
+  const t0 = Date.now(); let n = 0;
+  const tick = async () => {
+    if (waitC !== w) return;
+    if (!call && !callStarting){ waitClose(); return waitTake(p, false); } /* the first call ended by itself: ring normally */
+    if (Date.now() - t0 > CALL_RING_SEC * 1000){ endedCalls.add(p.callId); return waitClose(); }
+    if (n % 2 === 0) sendSig(p.from, { type: "waiting", callId: p.callId });
+    if (n++ % 3 === 0){ try { tone("in"); } catch (e) {} if (await callCancelled({ id: p.callId }) && waitC === w) waitClose(); }
+  };
+  tick(); w.t = setInterval(tick, 1000);
+}
+/* the waiting call becomes the normal incoming call; answered at once when Answer was pressed */
+function waitTake(p, answer){
+  setTimeout(async () => {
+    if (call || endedCalls.has(p.callId)) return;
+    seenCalls.delete(p.callId); await onSig(p);
+    if (answer && call && call.id === p.callId && call.state === "incoming") acceptCall();
+  }, 700); /* the page of the old call closes first */
+}
+
+/* the other person is in a call: the call page stays for a moment and says so, instead of vanishing */
+function peerBusy(c){
+  stopRing(); clearTimeout(c.ringT); c.state = "busy"; setSt("On another call");
+  setTimeout(() => { if (call === c && c.state === "busy") endCall("remote", true); }, 5000);
 }
 
 /* ---------- WebRTC ---------- */
@@ -853,10 +899,9 @@ function ringLoop(dir){
 async function peerSong(c){
   const off = () => call !== c || c.state !== "calling" || !c.ringI;
   try {
-    const { data } = await sb.from("profiles").select("settings").eq("id", c.peer).maybeSingle();
-    const url = data && data.settings && data.settings.call_song && data.settings.call_song.url;
-    if (!url || !/^https:/.test(url) || off()) return;
-    const a = new Audio(url); a.loop = true; c.songA = a;
+    const { data: s } = await sb.rpc("caller_song", { p_user: c.peer });
+    if (!s || !/^https:/.test(s.url) || off()) return;
+    const a = playSongPart(s.url, +s.from, +s.len); c.songA = a;
     await a.play();
     if (off() || c.songA !== a){ a.pause(); return; }
     clearInterval(c.ringI); c.ringI = null;
