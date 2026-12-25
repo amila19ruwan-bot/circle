@@ -1027,160 +1027,48 @@ const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
 
 /* ---------- my caller song: whoever calls me hears it until I answer ---------- */
-/* 5 to 30 seconds (it repeats until I answer), small mono WAV (1 MB at most), plays on every phone. One file per person: a new song replaces the old one. */
-const CS_SEC = 30, CS_MIN = 5, CS_RATE = 16000;
-let csBuf = null, csName = "", csAudio = null, csUrl = null;
+/* the songs come from the admin page (call_songs); a person only picks one of them */
+let csAudio = null, csList = [], csBusy = false;
 function openCallSong(){ navTo({ t: "callsong" }); }
 function csStop(){
   if (csAudio){ try { csAudio.pause(); } catch (e) {} csAudio = null; }
-  if (csUrl){ URL.revokeObjectURL(csUrl); csUrl = null; }
-  const b = $("cs-play"); if (b) b.textContent = "Listen";
+  document.querySelectorAll(".cs-play.on").forEach(b => { b.classList.remove("on"); b.textContent = "▶"; });
 }
-function csMsg(t){ const m = $("cs-msg"); if (m) m.textContent = t; }
-function csTime(s){ s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
-let csA = 0, csB = 0; /* the chosen part, in seconds */
-function csPart(){ return [csA, csB - csA]; }
-function csRange(){
-  const d = csBuf.duration, sel = $("cs-sel"); if (!sel) return;
-  sel.style.left = csA / d * 100 + "%"; sel.style.width = (csB - csA) / d * 100 + "%";
-  $("cs-at").textContent = csTime(csA) + " – " + csTime(csB); $("cs-lent").textContent = Math.round(csB - csA) + "s";
-  [["cs-l", csA], ["cs-r", csB]].forEach(([id, v]) => { const h = $(id); h.setAttribute("aria-valuemin", 0); h.setAttribute("aria-valuemax", Math.round(d)); h.setAttribute("aria-valuenow", Math.round(v)); });
-}
-/* move one end (l / r) or the whole part (m). 5 to 30 seconds: past that the other end is pulled along */
-function csMove(kind, v){
-  const d = csBuf.duration, min = Math.min(CS_MIN, d), lim = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-  if (kind === "m"){ const n = csB - csA; csA = lim(v, 0, d - n); csB = csA + n; }
-  else if (kind === "l"){ csA = lim(v, 0, d - min); csB = lim(csB, csA + min, Math.min(d, csA + CS_SEC)); }
-  else { csB = lim(v, min, d); csA = lim(csA, Math.max(0, csB - CS_SEC), csB - min); }
-  csRange();
-}
-/* the song drawn as small bars, so the loud and quiet parts can be seen */
-function csWave(){
-  const cv = $("cs-wave"), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2, g = cv.getContext("2d"), x = csBuf.getChannelData(0);
-  const n = Math.floor(w / 6), step = Math.floor(x.length / n), pk = [];
-  for (let i = 0; i < n; i++){ let m = 0; for (let j = i * step, e = j + step; j < e; j += 16) m = Math.max(m, Math.abs(x[j])); pk.push(m); }
-  const top = Math.max(0.01, ...pk);
-  g.fillStyle = "#8fa6e8";
-  pk.forEach((m, i) => { const y = Math.max(4, m / top * h * .8); g.fillRect(i * 6 + 1, (h - y) / 2, 4, y); });
-}
-function csBarInit(){
-  const bar = $("cs-bar"); let kind = null, off = 0;
-  const at = e => { const b = bar.getBoundingClientRect(); return (e.clientX - b.left) / b.width * csBuf.duration; };
-  bar.onpointerdown = e => {
-    if (!csBuf || kind) return;
-    e.preventDefault(); bar.setPointerCapture(e.pointerId); csStop();
-    const id = e.target.id, t = at(e);
-    kind = id === "cs-l" ? "l" : id === "cs-r" ? "r" : "m";
-    if (kind === "m" && (t < csA || t > csB)) csMove("m", t - (csB - csA) / 2); /* a tap elsewhere brings the part there */
-    off = t - (kind === "r" ? csB : csA);
-  };
-  bar.onpointermove = e => { if (kind) csMove(kind, at(e) - off); };
-  bar.onpointerup = () => { if (kind){ kind = null; csStop(); csListen(); } }; /* finger lifted: the chosen part plays at once */
-  bar.onpointercancel = () => { kind = null; };
-  bar.onkeydown = e => {
-    const k = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (!k || !csBuf) return;
-    e.preventDefault(); csStop(); if (e.target.id === "cs-r") csMove("r", csB + k); else csMove("l", csA + k);
-  };
-}
-function renderCallSong(){
-  csStop(); csBuf = null;
-  const song = me.settings && me.settings.call_song;
-  $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}
-    <div class="name" id="cs-name" style="margin-top:10px;overflow-wrap:anywhere"></div>
-    <div id="cs-cut" class="hidden"><div class="cs-top"><b id="cs-at"></b><b id="cs-lent"></b></div>
-      <div id="cs-bar" class="cs-bar"><canvas id="cs-wave"></canvas><div id="cs-sel" class="cs-sel"><i id="cs-l" class="cs-h l" role="slider" tabindex="0" aria-label="Start"></i><i id="cs-r" class="cs-h r" role="slider" tabindex="0" aria-label="End"></i><u id="cs-pos"></u></div></div>
-      <div class="meta">Drag the two ends to choose the part (5 to 30 seconds)</div><div class="meta">It repeats until you answer</div></div>
-    <input id="cs-file" type="file" accept="audio/*" class="hidden" onchange="csPick(this)">
-    <div class="btns" style="margin-top:12px"><button class="btn alt" onclick="$('cs-file').click()">Choose a song</button><button class="btn alt hidden" id="cs-play" onclick="csListen()">Listen</button></div>
-    <div class="btns" style="margin-top:10px"><button class="btn alt hidden" id="cs-del" onclick="csRemove()">Remove</button><button class="btn hidden" id="cs-save" onclick="csSave()">Save</button></div>
-    <div id="cs-msg" class="meta" style="min-height:20px;margin-top:8px"></div></div>`;
-  $("cs-name").textContent = song ? song.name || "Song" : "No song yet";
-  $("cs-play").classList.toggle("hidden", !song);
-  $("cs-del").classList.toggle("hidden", !song);
-  csBarInit();
-}
-async function csPick(input){
-  const f = input.files && input.files[0]; input.value = ""; if (!f) return;
+async function renderCallSong(){
   csStop();
-  if (f.size > 40 * 1048576) return csMsg("This file is too big. Choose a smaller song.");
-  csMsg("Opening the song…");
-  try {
-    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const data = await f.arrayBuffer(), ctx = new OAC(1, CS_RATE, CS_RATE);
-    const buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(data, ok, no); if (p && p.catch) p.catch(no); });
-    if (!$("cs-name")) return; /* left the page */
-    if (buf.duration < 1) throw new Error("too short");
-    csBuf = buf; csName = f.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Song";
-  } catch (e) { return csMsg("Could not open this song. Try another one."); }
-  $("cs-name").textContent = csName;
-  csA = 0; csB = Math.min(CS_SEC, csBuf.duration);
-  $("cs-cut").classList.toggle("hidden", csBuf.duration <= CS_MIN);
-  if (csBuf.duration > CS_MIN) csWave();
-  csRange();
-  $("cs-play").classList.remove("hidden"); $("cs-save").classList.remove("hidden");
-  csMsg("");
+  $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}<div id="cs-list" role="radiogroup" aria-label="My caller song"><div class="empty">Loading…</div></div></div>`;
+  const { data, error } = await sb.from("call_songs").select("id,name,url").order("created_at", { ascending: false });
+  if (!$("cs-list")) return;
+  if (error){ $("cs-list").innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+  csList = data || []; csDraw();
 }
-/* the chosen part as one mono WAV, with a soft start and end */
-function csWav(buf, from, sec){
-  const r = buf.sampleRate, a = Math.floor(from * r), n = Math.min(buf.length - a, Math.floor(sec * r)), chs = [];
-  for (let c = 0; c < buf.numberOfChannels; c++) chs.push(buf.getChannelData(c));
-  const mix = new Float32Array(n); let peak = 0.01;
-  for (let i = 0; i < n; i++){ let x = 0; for (const c of chs) x += c[a + i]; x /= chs.length; mix[i] = x; peak = Math.max(peak, Math.abs(x)); }
-  const gain = Math.min(4, 0.9 / peak), fade = Math.min(Math.floor(r * 0.3), n >> 1);
-  const v = new DataView(new ArrayBuffer(44 + n * 2)), str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++){
-    const f = fade ? Math.min(1, i / fade, (n - 1 - i) / fade) : 1;
-    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, mix[i] * gain * f)) * 32767, true);
-  }
-  return new Blob([v.buffer], { type: "audio/wav" });
+function csDraw(){
+  const el = $("cs-list"); if (!el) return;
+  const mine = me.settings && me.settings.call_song && me.settings.call_song.id;
+  const on = csList.some(s => s.id === mine) ? mine : "";
+  const row = (id, name, song) => `<div class="cs-row${on === id ? " on" : ""}">${song ? `<button class="cs-play" onclick="csListen(this,'${esc(id)}')" aria-label="Listen">▶</button>` : `<span class="cs-play none">🔔</span>`}<button class="cs-pick" role="radio" aria-checked="${on === id}" onclick="csChoose('${esc(id)}')"><b>${esc(name)}</b><i></i></button></div>`;
+  el.innerHTML = row("", "Normal tone", false) + csList.map(s => row(s.id, s.name, true)).join("") + (csList.length ? "" : `<div class="meta">No songs yet</div>`);
 }
-function csListen(){
-  if (csAudio) return csStop();
-  const song = me.settings && me.settings.call_song;
-  let src = song && song.url;
-  if (csBuf) src = csUrl = URL.createObjectURL(csWav(csBuf, ...csPart()));
-  if (!src) return;
-  const a = csAudio = new Audio(src);
-  if (csBuf){ const line = () => { const u = $("cs-pos"); if (csAudio !== a || !u){ if (u) u.style.opacity = 0; return; } if (a.duration){ u.style.opacity = 1; u.style.left = a.currentTime / a.duration * 100 + "%"; } requestAnimationFrame(line); }; line(); }
-  a.loop = true; /* repeats, the same as the caller hears it */
-  $("cs-play").textContent = "Stop";
-  a.play().catch(() => { if (csAudio === a){ csStop(); csMsg("Could not play the song."); } });
+function csListen(b, id){
+  const was = b.classList.contains("on"); csStop(); if (was) return;
+  const s = csList.find(x => x.id === id); if (!s) return;
+  const a = csAudio = new Audio(s.url); a.loop = true; /* repeats, the same as the caller hears it */
+  b.classList.add("on"); b.textContent = "■";
+  a.play().catch(() => { if (csAudio === a){ csStop(); soon("Could not play the song."); } });
 }
 /* settings holds other things too: read the newest copy and change only the song */
-async function csStore(song){
-  const { data: p, error: e1 } = await sb.from("profiles").select("settings").eq("id", me.id).single();
-  if (e1) throw e1;
-  const s = Object.assign({}, p.settings); if (song) s.call_song = song; else delete s.call_song;
-  const { error } = await sb.from("profiles").update({ settings: s }).eq("id", me.id);
-  if (error) throw error;
-  me.settings = s;
-}
-async function csUpload(blob){
-  const path = me.id + "/call-song.wav";
-  try { await sb.storage.from(BUCKET).remove([path]); } catch (e) {} /* only matters when the backup storage was used */
-  return uploadMedia(BUCKET, path, blob, "audio/wav");
-}
-async function csSave(){
-  if (!csBuf) return;
-  const b = $("cs-save"); if (b.disabled) return;
-  const blob = csWav(csBuf, ...csPart()), name = csName;
-  csStop(); b.disabled = true; csMsg("Uploading…");
+async function csChoose(id){
+  if (csBusy) return; csBusy = true;
+  const s = csList.find(x => x.id === id);
   try {
-    const url = await csUpload(blob);
-    await csStore({ url: url + "?v=" + Date.now(), name }); /* ?v= : phones fetch the new song, not the old copy */
-    if (cur && cur.t === "callsong") renderCallSong();
-    soon("Saved");
-  } catch (e) { b.disabled = false; csMsg("Upload failed: " + (e && e.message || "")); }
-}
-async function csRemove(){
-  csStop();
-  try {
-    await csStore(null);
-    csUpload(new Blob([new Uint8Array(1)], { type: "audio/wav" })).catch(() => {}); /* free the space */
-    if (cur && cur.t === "callsong") renderCallSong();
-  } catch (e) { csMsg(e && e.message || "Failed"); }
+    const { data: p, error: e1 } = await sb.from("profiles").select("settings").eq("id", me.id).single();
+    if (e1) throw e1;
+    const st = Object.assign({}, p.settings); if (s) st.call_song = { id: s.id, name: s.name, url: s.url }; else delete st.call_song;
+    const { error } = await sb.from("profiles").update({ settings: st }).eq("id", me.id);
+    if (error) throw error;
+    me.settings = st; csStop(); csDraw(); soon("Saved");
+  } catch (e) { soon(e && e.message || "Failed"); }
+  csBusy = false;
 }
 
 /* ---------- search + saved ---------- */

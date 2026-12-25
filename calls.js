@@ -299,9 +299,15 @@ async function onSig(p){
   else if (p.type === "ice") { (p.cands || (p.cand ? [p.cand] : [])).forEach(cd => { call.rc = (call.rc || 0) + 1; call.pc && call.pc.remoteDescription ? call.pc.addIceCandidate(cd).catch(() => {}) : call.q.push(cd); }); }
   else if (p.type === "cam"){ call.peerCamOff = !!p.off; paintPeerCam(); }
   else if (p.type === "decline" && call.caller){ soon("Call declined"); endCall("remote", true); }
-  else if (p.type === "busy" && call.caller){ soon("They are on another call"); endCall("remote", true); }
+  else if (p.type === "busy" && call.caller && call.state === "calling") peerBusy(call);
   else if (p.type === "cancel" && !call.caller){ endCall("remote", true); }
   else if (p.type === "end"){ endCall("remote", true); }
+}
+
+/* the other person is in a call: the call page stays for a moment and says so, instead of vanishing */
+function peerBusy(c){
+  stopRing(); clearTimeout(c.ringT); c.state = "busy"; setSt("On another call");
+  setTimeout(() => { if (call === c && c.state === "busy") endCall("remote", true); }, 5000);
 }
 
 /* ---------- WebRTC ---------- */
@@ -853,8 +859,7 @@ function ringLoop(dir){
 async function peerSong(c){
   const off = () => call !== c || c.state !== "calling" || !c.ringI;
   try {
-    const { data } = await sb.from("profiles").select("settings").eq("id", c.peer).maybeSingle();
-    const url = data && data.settings && data.settings.call_song && data.settings.call_song.url;
+    const { data: url } = await sb.rpc("caller_song", { p_user: c.peer });
     if (!url || !/^https:/.test(url) || off()) return;
     const a = new Audio(url); a.loop = true; c.songA = a;
     await a.play();

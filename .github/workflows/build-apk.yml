@@ -522,6 +522,7 @@ jobs:
             if ("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) NativeSignal.cancelRing(inner.optString("callId", ""));
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
+            else if ("busy".equals(ty)) NativeCall.onBusy(inner.optString("callId"));
             else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
             else if ("ring".equals(ty)) NativeSignal.showRing(inner);
             else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true), inner.optString("avatar", ""));
@@ -558,7 +559,7 @@ jobs:
           static synchronized void sendTo(String peer, JSONObject payload) {
             if (peer == null || token == null) return;
             String ty0 = payload.optString("type");
-            boolean oneShot = "accept".equals(ty0) || "answer".equals(ty0) || "end".equals(ty0) || "decline".equals(ty0) || "cam".equals(ty0) || "to_group".equals(ty0);
+            boolean oneShot = "accept".equals(ty0) || "answer".equals(ty0) || "end".equals(ty0) || "decline".equals(ty0) || "busy".equals(ty0) || "cam".equals(ty0) || "to_group".equals(ty0);
             boolean sockReady = ws != null && wsOpen && joinedPeers.contains(peer) && !pendingSend.containsKey(peer);
             if (oneShot || !sockReady) restSend(peer, payload);
             if (ws == null || !wsOpen) { offlineQ.add(new Object[]{peer, payload}); if (token != null) h.post(() -> { if (ws == null || !wsOpen) connect(); }); return; } /* socket is down: send when it is back */
@@ -620,11 +621,14 @@ jobs:
             /* we also hear the calls sent to friends whose channel we joined earlier: only a ring addressed to us rings us */
             String to = inner.optString("to", "");
             if (!to.isEmpty() && NativeSignal.userId != null && !to.equals(NativeSignal.userId)) return;
-            /* already in a call: a second caller is told "busy" (decline) and this call's state stays untouched */
-            if (NativeCall.callId != null && !id.equals(NativeCall.callId)) {
-              try { sendTo(from, new org.json.JSONObject().put("type", "decline").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
+            /* already in a call: a second caller is told "busy" and this call's state stays untouched */
+            if (CallHelper.inOtherCall(id)) {
+              CallHelper.markDone(id); /* the push for the same call must not ring either */
+              CallHelper.missedToast(appCtx, id, inner.optString("name", ""));
+              try { sendTo(from, new org.json.JSONObject().put("type", "busy").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
               return;
             }
+            if (CallHelper.isDone(id)) return; /* already ended, declined or told "busy" */
             /* set the call type now: the call screen reads it on open, and a leftover value from the last call made it start on the speaker */
             NativeCallActivity.audioOnly = !"video".equals(inner.optString("kind", "audio"));
             CallHelper.lastRing = new String[]{id, from, inner.optString("name", ""), inner.optString("kind", "audio")};
@@ -1214,7 +1218,7 @@ jobs:
               am.setSpeakerphoneOn(false);
             }
             /* ---- outgoing call (we ring; when the other phone accepts we send the offer) ---- */
-            static volatile boolean outAccepted, outAnswered, outReady;
+            static volatile boolean outAccepted, outAnswered, outReady, outBusy;
             /* v76: ICE candidates that arrive before the connection is ready are kept, not thrown away */
             static final java.util.List<IceCandidate> pendRemote = new ArrayList<>();
             /* every candidate we made in this call (sent again later in case the first copy was lost) */
@@ -1245,17 +1249,15 @@ jobs:
               new Thread(() -> {
                 try {
                   Request req = new Request.Builder()
-                    .url("https://" + HOST + "/rest/v1/profiles?select=settings&id=eq." + peer)
+                    .url("https://" + HOST + "/rest/v1/rpc/caller_song?p_user=" + peer)
                     .header("apikey", NativeSignal.KEY)
                     .header("Authorization", "Bearer " + accessToken)
                     .build();
                   String u = "";
                   try (Response r = http.newCall(req).execute()) {
                     if (!r.isSuccessful() || r.body() == null) return;
-                    JSONArray a = new JSONArray(r.body().string());
-                    JSONObject st = a.length() == 0 ? null : a.getJSONObject(0).optJSONObject("settings");
-                    JSONObject sg = st == null ? null : st.optJSONObject("call_song");
-                    if (sg != null) u = sg.optString("url", "");
+                    /* the answer is the song's address as JSON text, or null */
+                    u = new JSONArray("[" + r.body().string() + "]").optString(0, "");
                   }
                   if (!u.startsWith("https://")) return;
                   final java.io.File f = songFile(ctx, peer, u);
@@ -1329,7 +1331,7 @@ jobs:
               NativeSignal.appCtx = ctx.getApplicationContext();
               callId = cid; peerId = peer; myId = me; token = accessToken; NativeCallActivity.peerAvatar = ""; NativeCallActivity.peerPhoto = null; /* a new call must not show the previous person's photo */
               NativeCall.fetchMyAvatar(accessToken, me);
-              outAccepted = false; outAnswered = false; outReady = false; pendingOffer = null;
+              outAccepted = false; outAnswered = false; outReady = false; outBusy = false; pendingOffer = null;
               isCaller = true; synchronized (candLog) { candLog.clear(); } synchronized (pendRemote) { pendRemote.clear(); remoteSet = false; }
               NativeCallActivity.audioOnly = !video; NativeCallActivity.spkWanted = video;
               audioMode(ctx, video);
@@ -1391,12 +1393,28 @@ jobs:
             static void ringUntilAccepted(final String cid, final boolean video) {
                 try {
                 long t0 = System.currentTimeMillis();
-                while (callId != null && cid.equals(callId) && !outAccepted) {
+                while (callId != null && cid.equals(callId) && !outAccepted && !outBusy) {
                   if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
                   try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
                 } catch (Throwable t) { Log.w(TAG, "ring: " + t); }
+            }
+
+            /* the other person is in a call: say so with a busy tone and keep the page for 5 seconds, instead of vanishing at once */
+            static void onBusy(final String cid) {
+              if (callId == null || !callId.equals(cid) || !isCaller || outAccepted || outBusy) return;
+              outBusy = true;
+              stopRingback();
+              NativeCallActivity.status("On another call");
+              ringH.post(() -> {
+                if (!cid.equals(callId)) return;
+                try {
+                  if (ringback == null) ringback = new android.media.ToneGenerator(android.media.AudioManager.STREAM_VOICE_CALL, 80);
+                  ringback.startTone(android.media.ToneGenerator.TONE_SUP_BUSY, 3500);
+                } catch (Exception e) { }
+              });
+              ringH.postDelayed(() -> { if (cid.equals(callId) && !outAccepted) NativeCallActivity.endNowQuiet(); }, 5000L);
             }
 
             /* the other phone accepted: send the offer until the answer comes */
@@ -1871,6 +1889,7 @@ jobs:
               else if (t.equals("Calling...")) { t = "Calling"; rank = 1; }
               else if (t.equals("Got: ringing")) { t = "Ringing"; rank = 2; }
               else if (t.startsWith("Offer") || t.startsWith("Accepted") || t.equals("Connecting") || t.startsWith("ICE") || t.equals("Got: accept") || t.equals("Got: offer") || t.equals("Got: answer")) { t = "Connecting"; rank = 3; }
+              else if (t.equals("On another call")) rank = 5;
               else if (t.equals("No answer") || t.startsWith("No camera") || t.startsWith("Camera error")) rank = 0;
               else return; /* internal steps (signal, ice, camera) are not shown */
               /* once connected, keep the timer; never go back from Connecting to Ringing */
@@ -3812,6 +3831,17 @@ jobs:
             public static volatile android.graphics.Bitmap callerBitmap = null;
 
             private static final java.util.Set<String> doneCalls = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+            /* a one-to-one or group call other than this one is going on */
+            public static boolean inOtherCall(String id) {
+              return (NativeCall.callId != null && !id.equals(NativeCall.callId)) || (GroupCall.active() && !id.equals(GroupCall.callId));
+            }
+            private static volatile String lastMissed = "";
+            public static void missedToast(final Context ctx, String id, String name) {
+              if (ctx == null || id == null || id.equals(lastMissed)) return;
+              lastMissed = id;
+              final String who = name == null || name.trim().isEmpty() ? "Someone" : name.trim();
+              new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> { try { android.widget.Toast.makeText(ctx, who + " is calling you", android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { } });
+            }
             public static void markDone(String id) {
               if (id != null && !id.isEmpty()) doneCalls.add(id);
               try { if (svcCtx != null && id != null && id.equals(svcCallId)) CallRingService.stop(svcCtx); } catch (Exception e) {}
@@ -4600,6 +4630,12 @@ jobs:
               final boolean isGroup = "group_call".equals(d.get("type"));
               if (CallHelper.isDone(callId)) return;
               if (isGroup && callId.equals(GroupCall.callId) && GroupCall.active()) return;
+              /* a call is going on: no ring and no call screen on top of it. The caller is told "busy", and a short note shows who called */
+              if (CallHelper.inOtherCall(callId)) {
+                if (!isGroup) { CallHelper.markDone(callId); CallHelper.sendSignal(getApplicationContext(), callerId, callId, "busy"); }
+                CallHelper.missedToast(getApplicationContext(), callId, name);
+                return;
+              }
 
               CallHelper.startRing(getApplicationContext());
               if (!isGroup) {
