@@ -489,6 +489,9 @@ async function submitReel(){
 }
 
 /* ---------- reels inside the Home feed ---------- */
+/* true when the reels are not the ones already on the home page */
+let hrShown = "";
+function homeReelsNew(){ const k = JSON.stringify(homeReels), n = k !== hrShown; hrShown = k; return n; }
 async function loadHomeReels(){
   try { const { data, error } = await fetchReels(10); homeReels = error ? [] : (data || []); }
   catch (e) { homeReels = []; }

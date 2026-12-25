@@ -1,9 +1,9 @@
-const CACHE = "circle-v140";
+const CACHE = "circle-v141";
 const CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 /* everything the first screen needs, saved on the phone so the app opens without waiting for the network */
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "style.css?v=25", "style-v34.css?v=66", "reels.css?v=29",
-  "i18n.js?v=9", "songbar.js?v=2", "app.js?v=97", "reels.js?v=35", "calls.js?v=98", "groupcall.js?v=6", "live.js?v=8", "native-push.js?v=27"];
+  "i18n.js?v=10", "songbar.js?v=2", "offline.js?v=1", "app.js?v=98", "reels.js?v=36", "calls.js?v=98", "groupcall.js?v=6", "live.js?v=8", "native-push.js?v=27"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(
     SHELL.map(u => fetch(u, { cache: "reload" }).then(r => r.ok && c.put(u, r)).catch(() => {}))
@@ -12,7 +12,7 @@ self.addEventListener("install", e => {
   self.skipWaiting();
 });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== "circle-data" /* saved pages, see offline.js */).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener("fetch", e => {
@@ -21,6 +21,8 @@ self.addEventListener("fetch", e => {
   const u = new URL(req.url);
   const same = u.origin === location.origin;
   const cdn = u.hostname === "cdn.jsdelivr.net" || u.hostname === "fonts.googleapis.com" || u.hostname === "fonts.gstatic.com";
+  /* photos never change under the same address: the copy the phone already has is used, also without internet */
+  if (!same && !cdn && req.destination === "image" && /^https:/.test(req.url)) { e.respondWith(fetch(req, { cache: "force-cache" })); return; }
   if (!same && !cdn) return;
   const page = req.mode === "navigate" || (same && (u.pathname === "/" || u.pathname.endsWith("/index.html")));
   if (page) {

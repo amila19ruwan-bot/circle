@@ -43,22 +43,33 @@ function asResponse(o){ return new Response(o.body, { status: o.status, headers:
 function retryLater(){ return new Response(JSON.stringify({ error: "retry later" }), { status: 503, headers: { "Content-Type": "application/json" } }); }
 async function loginFetch(input, init){
   const url0 = typeof input === "string" ? input : (input && input.url) || "";
-  if (!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url0)) return fetch(input, init);
+  if (!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url0)) return Net.read(input, init);
   let rt = ""; try { rt = JSON.parse((init && init.body) || "{}").refresh_token || ""; } catch (e) {}
   let job = refreshShared.get(rt);
   if (!job){
+    if (Net.isBad()) return keepLogin(rt);
     job = refreshOnce(input, init).then(async r => ({ status: r.status, body: await r.text() }));
     refreshShared.set(rt, job);
-    job.finally(() => setTimeout(() => { if (refreshShared.get(rt) === job) refreshShared.delete(rt); }, 15000));
+    const drop = () => { if (refreshShared.get(rt) === job) refreshShared.delete(rt); };
+    /* a good answer is kept longer: if it came late, the next question gets it (the old token cannot be used twice) */
+    job.then(o => setTimeout(drop, o.status < 300 ? 600000 : 15000), drop);
   }
   let o;
-  try { o = await job; } catch (e) { return retryLater(); }
+  try { o = await Promise.race([job, Net.wait(Net.isBad() ? 0 : 3000)]); } catch (e) { Net.setBad(); return keepLogin(rt); }
+  if (o.late){ Net.slow(); Net.probe(); job.then(() => sb.auth.getSession(), () => {}); return keepLogin(rt); }
   if (o.status === 429 || o.status >= 500) return retryLater();
   return asResponse(o);
 }
+/* no internet: the login library would otherwise try for half a minute and hold up every page. It gets the same login back,
+   already marked as nearly over, so the server is asked again at the next step; nothing new is made up and nobody is logged out */
+function keepLogin(rt){
+  const s = offlineSession();
+  if (!s || s.refresh_token !== rt) return retryLater();
+  return new Response(JSON.stringify({ access_token: s.access_token, token_type: "bearer", expires_in: 5, refresh_token: rt, user: s.user, circle_offline: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+}
 async function refreshOnce(input, init){
   let r;
-  try { r = await fetch(input, init); } catch (e) { return retryLater(); }
+  r = await fetch(input, init); /* no internet: loginFetch keeps the saved login */
   try {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     if (r.ok || !/\/auth\/v1\/token\?grant_type=refresh_token/.test(url)) return r;
@@ -78,11 +89,13 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: 
 /* APK: every time the page gets a new login, give the phone the same one at once (not a minute later),
    so the phone never keeps an old, already-used refresh token */
 sb.auth.onAuthStateChange((ev, s) => {
-  if (!s || (ev !== "TOKEN_REFRESHED" && ev !== "SIGNED_IN")) return;
+  if (ev === "SIGNED_OUT" && me && !leaving) return location.reload(); /* the login is really over: show the login page */
+  if (!s || s.circle_offline || (ev !== "TOKEN_REFRESHED" && ev !== "SIGNED_IN")) return;
   try { if (window.CircleNative && window.CircleNative.setSession) window.CircleNative.setSession(JSON.stringify(s)); } catch (e) {}
 });
 /* deliberate log-out: the phone forgets its copy of the login too (otherwise an old copy could come back later) */
 function nativeForget(){ try { if (window.CircleNative && window.CircleNative.clearSession) window.CircleNative.clearSession(); } catch (e) {} }
+let leaving = false; /* logging out on purpose */
 const RECENT_KEY = "circle_recent";
 /* the saved login from storage, used only when the server cannot be reached (e.g. no internet) */
 function offlineSession(){
@@ -266,23 +279,37 @@ async function deleteAccount(){
     const { data, error } = await sb.functions.invoke("delete-account", { body: {} });
     if (error || !data || !data.ok) { alert("Could not delete the account: " + ((error && error.message) || (data && data.error) || "unknown error")); return location.reload(); }
   } catch (e) { alert("Could not delete the account. Check your internet and try again."); return location.reload(); }
-  try { sessionStorage.removeItem("circle_view"); localStorage.removeItem("circle_me"); } catch (e) {}
-  nativeForget();
+  leaving = true;
+  try { sessionStorage.removeItem("circle_view"); } catch (e) {}
+  await Net.forget(); nativeForget();
   try { await sb.auth.signOut(); } catch (e) {}
   alert("Your account has been deleted.");
   location.reload();
 }
-async function logout(){ try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} nativeForget(); await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
+async function logout(){ leaving = true; try { sessionStorage.removeItem("circle_view"); } catch (e) {} try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); if (s){ await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); await s.unsubscribe(); } } catch (e) {} await Net.forget(); nativeForget(); await sb.auth.signOut(); try { history.replaceState(null, ""); } catch (e) {} location.reload(); }
 
 /* ---------- boot ---------- */
-async function boot(user){
+/* the profile saved on this phone, when it belongs to this login */
+function savedMe(user){ try { const m = JSON.parse(localStorage.getItem("circle_me") || "null"); return m && m.id === user.id ? m : null; } catch (e) { return null; } }
+async function boot(user, quick){
+  if (quick){
+    /* open at once with what is on the phone; the server is asked behind the open page */
+    me = quick;
+    const msg = statusBlockMsg(me); if (msg){ forceLogout(msg); return; }
+    openApp();
+    const { data } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
+    if (!data) return;
+    me = data; try { localStorage.setItem("circle_me", JSON.stringify(data)); } catch (e) {}
+    const now = statusBlockMsg(me); if (now){ forceLogout(now); return; }
+    updateHeader();
+    return;
+  }
   const { data: p, error: pErr } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
   const fallbackName = (user.user_metadata && user.user_metadata.name) || (user.email || "").split("@")[0] || "User";
   if (p){ me = p; try { localStorage.setItem("circle_me", JSON.stringify(p)); } catch (e) {} }
   else if (pErr){
     /* no internet / server unreachable: open with the saved profile, never send the user to the login page */
-    let saved = null; try { saved = JSON.parse(localStorage.getItem("circle_me") || "null"); } catch (e) {}
-    me = saved && saved.id === user.id ? saved : { id: user.id, name: fallbackName };
+    me = savedMe(user) || { id: user.id, name: fallbackName };
   }
   else {
     const { data, error } = await sb.from("profiles").insert({ id: user.id, name: fallbackName }).select().single();
@@ -291,6 +318,9 @@ async function boot(user){
   }
   const blockMsg = statusBlockMsg(me);
   if (blockMsg){ forceLogout(blockMsg); return; }
+  openApp();
+}
+function openApp(){
   $("auth").classList.add("hidden");
   $("app").classList.remove("hidden");
   updateHeader();
@@ -497,8 +527,13 @@ async function renderHome(){
    <button onclick="go('reels')"><svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="11" rx="2.5" fill="currentColor"/><path d="M3.5 9L5 4.5l4.5 1L8 9M10.5 9L12 5.5l4.5 1L15 9M17 9l1.5-3.5L21 6" fill="currentColor"/><path d="M10.3 12.5v4.2l3.8-2.1z" fill="#fff" stroke="none"/></svg>Reels</button>
    <button id="p-go" onclick="addPost()"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z" fill="currentColor"/><path d="M14 7l3 3" stroke="#fff"/></svg>Post</button>
   </div></div><div id="prev"></div><input id="p-file" type="file" accept="image/*" class="hidden" onchange="pickPhoto(this)"></div><div id="feed"><div class="empty">Loading…</div></div>`;
+  /* the posts from last time show at once; new ones take their place when they arrive */
+  const old = savedFeed();
+  if (old){ feed = old; openCm = new Set(); cmts = {}; drawFeed(); }
   loadFeed(null);
 }
+function noNetText(e){ return Net.isBad() || /fetch|internet|network/i.test(e.message || "") ? "No internet. This page was not opened before, so there is nothing saved to show." : "Could not load posts: " + esc(e.message); }
+function savedFeed(){ try { const f = JSON.parse(localStorage.getItem("circle_feed") || "null"); return f && f.length ? f : null; } catch (e) { return null; } }
 async function loadFeed(userId, ids){
   let q = sb.from("posts")
     .select("id,user_id,body,image_url,created_at,profiles!user_id(name,avatar_url),likes(user_id" + (noReact ? "" : ",reaction") + "),comments(id)")
@@ -511,16 +546,16 @@ async function loadFeed(userId, ids){
   const homeFeed = !userId && !ids;
   if (error) {
     /* no internet: show the last home feed saved on this phone */
-    let cached = null; try { cached = homeFeed ? JSON.parse(localStorage.getItem("circle_feed") || "null") : null; } catch (e) {}
-    if (cached && cached.length){
-      feed = cached; openCm = new Set(); cmts = {};
-      drawFeed();
-      $("feed").insertAdjacentHTML("afterbegin", `<div class="empty" style="padding:10px 16px">Offline: showing saved posts</div>`);
-      return;
-    }
-    $("feed").innerHTML = `<div class="empty">Could not load posts: ${esc(error.message)}</div>`; return;
+    const cached = homeFeed && savedFeed();
+    if (cached){ feed = cached; openCm = new Set(); cmts = {}; drawFeed(); return; }
+    $("feed").innerHTML = `<div class="empty">${noNetText(error)}</div>`; return;
   }
-  if (homeFeed){ try { localStorage.setItem("circle_feed", JSON.stringify(data)); } catch (e) {} }
+  if (homeFeed){
+    const txt = JSON.stringify(data); let same = false;
+    try { same = localStorage.getItem("circle_feed") === txt && feed.length > 0 && !!$("feed").querySelector(".acts"); localStorage.setItem("circle_feed", txt); } catch (e) {}
+    /* nothing new: the page stays as it is (no jump while reading) */
+    if (same){ if (typeof loadHomeReels === "function") loadHomeReels().then(() => { if ($("feed") && tab === "home" && homeReelsNew()) drawFeed(); }).catch(() => {}); return; }
+  }
   /* posts show at once; the reels row is loaded in the background and added when it arrives */
   feed = data; openCm = new Set(); cmts = {};
   drawFeed();
@@ -553,18 +588,20 @@ function openAlbum(k, id){ navTo({ t: "album", id, k }); }
 async function renderAlbum(id, k){
   const title = k === "photos" ? "Photos" : k === "videos" ? "Videos" : "Posts";
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card"><div class="pbt">${title}</div><div id="alb"><div class="empty">Loading…</div></div></div>`;
-  let items = [];
+  let items = [], miss = null;
   if (k === "videos"){
-    const { data } = await fetchReels(200, id); pfReels = data || [];
+    const { data, error } = await fetchReels(200, id); miss = error; pfReels = data || [];
     items = pfReels.map(r => `<div class="pvt" onclick="openReelFull(${r.id})"><video src="${esc(r.video_url)}#t=0.1"${r.thumb_url ? ` poster="${esc(r.thumb_url)}"` : ""} muted playsinline preload="metadata"></video><span class="pvp">▶</span></div>`);
   } else {
-    const { data } = await sb.from("posts").select("id,body,image_url,created_at").eq("user_id", id).order("created_at", { ascending: false }).limit(300);
+    const { data, error } = await sb.from("posts").select("id,body,image_url,created_at").eq("user_id", id).order("created_at", { ascending: false }).limit(300);
+    miss = error;
     const list = data || [];
     items = k === "photos"
       ? list.filter(p => p.image_url).map(p => `<img src="${esc(p.image_url)}" alt="Photo" loading="lazy" onclick="openPhoto(this.src)">`)
       : list.filter(p => p.body && p.body.trim()).map(p => `<div class="ptxt" onclick="openPost(${p.id})"><span>${esc(p.body)}</span></div>`);
   }
   if (!(cur && cur.t === "album") || !$("alb")) return;
+  if (miss){ $("alb").innerHTML = `<div class="empty">${noNetText(miss)}</div>`; return; }
   $("alb").innerHTML = items.length ? `<div class="pgrid">${items.join("")}</div>` : `<div class="empty">${k === "photos" ? "No photos yet." : k === "videos" ? "No videos yet." : "No posts yet."}</div>`;
 }
 /* the ☰ menu: a full page in the app's own style */
@@ -1875,6 +1912,12 @@ async function doInstall(){
 /* ---------- start ---------- */
 (async () => {
   sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") { recovering = true; $("auth").classList.add("hidden"); $("app").classList.add("hidden"); $("reset").classList.remove("hidden"); } });
+  const kept = offlineSession(), quick = kept && !recovering && savedMe(kept.user);
+  if (quick){
+    /* the other pages (reels, calls) are in files that come after this one */
+    if (document.readyState === "loading") await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
+    return boot(kept.user, quick);
+  }
   let { data: { session } } = await sb.auth.getSession();
   /* no internet: the saved login is still valid on this phone, so open the app with it (the server is checked when online) */
   if (!session) session = offlineSession();
@@ -1977,8 +2020,9 @@ function statusBlockMsg(p){
   return null;
 }
 async function forceLogout(msg){
+  leaving = true;
   try { sessionStorage.setItem("circle_block_msg", msg); } catch (e) {}
-  nativeForget();
+  await Net.forget(); nativeForget();
   try { await sb.auth.signOut(); } catch (e) {}
   try { history.replaceState(null, ""); } catch (e) {}
   location.reload();
@@ -2034,11 +2078,17 @@ try {
     requestAnimationFrame(() => { bar.style.transform = "translateY(0)"; });
   }
   function hide(){ if (bar) bar.style.transform = "translateY(-100%)"; }
-  window.addEventListener("offline", () => show("You are offline. Showing saved content.", "#b45309"));
-  window.addEventListener("online", () => {
-    show("Back online", "#15803d");
-    hideT = setTimeout(hide, 2000);
-    if (typeof me !== "undefined" && me && tab === "home" && typeof loadFeed === "function") loadFeed().catch(() => {});
-  });
-  if (!navigator.onLine) show("You are offline. Showing saved content.", "#b45309");
+  const off = () => { show("You are offline. Showing saved content.", "#b45309"); hideT = setTimeout(hide, 4000); };
+  const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !!a.value; };
+  /* draw the open page again with the new things, but never while someone writes, watches or is in a call */
+  function again(all){
+    if (!me || !cur || typing() || ovStack.length || (typeof call !== "undefined" && call)) return;
+    if (cur.t === "home") loadFeed(null).catch(() => {});
+    else if (cur.t === "inbox") renderInbox(true);
+    else if (cur.t === "friends" || (all && !["reels", "reelnew", "compose", "edit", "chat", "callsong"].includes(cur.t))) rerender();
+  }
+  window.addEventListener("circle-offline", off);
+  window.addEventListener("circle-online", e => { show("Back online", "#15803d"); hideT = setTimeout(hide, 2000); again(e.detail && e.detail.missed); });
+  window.addEventListener("circle-fresh", () => again(false));
+  if (!navigator.onLine) Net.setBad();
 })();
