@@ -70,3 +70,44 @@
     return a;
   };
 })();
+
+/* ---------- opening a song file on the phone / computer ---------- */
+/* everything is stored as mono 16 kHz 16-bit WAV: the phones rely on that to fetch only the part they play */
+const CS_RATE = 16000;
+/* how loud the song is along its length (0..100), for drawing the bar */
+function csPeaks(x, from, n, count){
+  const step = n / count, pk = [];
+  for (let i = 0; i < count; i++){ let m = 0; for (let j = Math.floor(from + i * step), e = Math.min(x.length, Math.floor(from + (i + 1) * step)); j < e; j += 16) m = Math.max(m, Math.abs(x[j])); pk.push(m); }
+  const top = Math.max(0.01, ...pk);
+  return pk.map(m => Math.round(m / top * 100));
+}
+/* the chosen part as one mono WAV, with a soft start and end */
+function csWav(buf, from, sec){
+  const r = buf.sampleRate, a = Math.floor(from * r), n = Math.min(buf.length - a, Math.floor(sec * r)), chs = [];
+  for (let c = 0; c < buf.numberOfChannels; c++) chs.push(buf.getChannelData(c));
+  const mix = new Float32Array(n); let peak = 0.01;
+  for (let i = 0; i < n; i++){ let x = 0; for (const c of chs) x += c[a + i]; x /= chs.length; mix[i] = x; peak = Math.max(peak, Math.abs(x)); }
+  const gain = Math.min(4, 0.9 / peak), fade = Math.min(Math.floor(r * 0.3), n >> 1);
+  const v = new DataView(new ArrayBuffer(44 + n * 2)), str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++){
+    const f = fade ? Math.min(1, i / fade, (n - 1 - i) / fade) : 1;
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, mix[i] * gain * f)) * 32767, true);
+  }
+  return new Blob([v.buffer], { type: "audio/wav" });
+}
+/* returns { name, dur, peaks(from, len), wav(from, len) }; throws when the file is too big, too long or cannot be read */
+async function openSongFile(f){
+  if (f.size > 40 * 1048576) throw new Error("This file is too big. Choose a smaller song.");
+  let buf;
+  try {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const data = await f.arrayBuffer(), ctx = new OAC(1, CS_RATE, CS_RATE);
+    buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(data, ok, no); if (p && p.catch) p.catch(no); });
+  } catch (e) { buf = null; }
+  if (!buf || buf.duration < 5 || buf.duration > 900) throw new Error("Could not open this song. Use a song of 5 seconds to 15 minutes.");
+  const r = buf.sampleRate, x = buf.getChannelData(0);
+  return { name: f.name.replace(/\.[^.]+$/, "").slice(0, 80), dur: buf.duration,
+    peaks: (from, len) => csPeaks(x, Math.floor(from * r), Math.floor(len * r), 200), wav: (from, len) => csWav(buf, from, len) };
+}
