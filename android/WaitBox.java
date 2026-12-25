@@ -24,8 +24,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import okhttp3.Request;
-import okhttp3.Response;
 
 /* A second call while a call is going on: a small box at the top of the call page (Decline / End and answer).
    No ringing page and no ringtone, only a soft beep; the call that is going on is not touched.
@@ -119,16 +117,7 @@ public class WaitBox {
   /* a lost "cancel" message: ask the database whether the caller already hung up */
   private static void checkCancelled(final String cid) {
     if (group) return;
-    new Thread(() -> {
-      try {
-        Request rq = new Request.Builder()
-          .url("https://" + NativeCall.HOST + "/rest/v1/call_cancels?select=call_id&call_id=eq." + java.net.URLEncoder.encode(cid, "UTF-8"))
-          .header("apikey", NativeSignal.KEY).header("Authorization", "Bearer " + NativeSignal.KEY).build();
-        try (Response r = NativeCall.http.newCall(rq).execute()) {
-          if (r.isSuccessful() && r.body() != null && r.body().string().contains(cid)) { CallHelper.markDone(cid); cancel(cid); }
-        }
-      } catch (Exception e) { }
-    }).start();
+    new Thread(() -> { if (NativeCall.cancelled(cid)) { CallHelper.markDone(cid); cancel(cid); } }).start();
   }
 
   private static Intent ringIntent() {
