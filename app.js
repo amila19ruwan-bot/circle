@@ -1027,8 +1027,8 @@ const setAvatar = input => setImage(input, "avatar");
 const setCover = input => setImage(input, "cover");
 
 /* ---------- my caller song: whoever calls me hears it until I answer ---------- */
-/* 30 seconds, small mono WAV (about 1 MB), plays on every phone. One file per person: a new song replaces the old one. */
-const CS_SEC = 30, CS_RATE = 16000;
+/* 5 to 30 seconds (it repeats until I answer), small mono WAV (1 MB at most), plays on every phone. One file per person: a new song replaces the old one. */
+const CS_SEC = 30, CS_MIN = 5, CS_RATE = 16000;
 let csBuf = null, csName = "", csAudio = null, csUrl = null;
 function openCallSong(){ navTo({ t: "callsong" }); }
 function csStop(){
@@ -1038,13 +1038,19 @@ function csStop(){
 }
 function csMsg(t){ const m = $("cs-msg"); if (m) m.textContent = t; }
 function csTime(s){ s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
-function csRange(){ const a = Number($("cs-from").value) || 0; $("cs-at").textContent = csTime(a) + " – " + csTime(a + CS_SEC); }
+function csPart(){ return [Number($("cs-from").value) || 0, Number($("cs-len").value) || CS_SEC]; }
+/* a shorter part can start later in the song, so the end of the first slider follows the length */
+function csRange(){
+  $("cs-from").max = Math.max(0, Math.floor(csBuf.duration - $("cs-len").value));
+  const [a, n] = csPart();
+  $("cs-lent").textContent = n; $("cs-at").textContent = csTime(a) + " – " + csTime(a + n);
+}
 function renderCallSong(){
   csStop(); csBuf = null;
   const song = me.settings && me.settings.call_song;
   $("main").innerHTML = `<button class="back" onclick="goBack()">‹ Back</button><div class="card sg">${setHead("🎵", "linear-gradient(135deg,#ec4899,#be185d)", "My caller song", "Friends hear it until you answer")}
     <div class="name" id="cs-name" style="margin-top:10px;overflow-wrap:anywhere"></div>
-    <div id="cs-cut" class="hidden"><div class="meta" style="margin-top:8px">Choose which 30 seconds to play</div><input id="cs-from" type="range" min="0" max="0" step="1" value="0" style="width:100%;margin:10px 0 4px" aria-label="Choose which 30 seconds to play"><div style="text-align:center"><b id="cs-at"></b></div></div>
+    <div id="cs-cut" class="hidden"><div class="row" style="margin-top:12px;justify-content:space-between"><span class="meta">How long (seconds)</span><b id="cs-lent"></b></div><input id="cs-len" type="range" min="5" max="30" step="1" value="30" style="width:100%;margin:8px 0 4px" aria-label="How long (seconds)"><div class="row" style="margin-top:10px;justify-content:space-between"><span class="meta">Which part of the song</span><b id="cs-at"></b></div><input id="cs-from" type="range" min="0" max="0" step="1" value="0" style="width:100%;margin:8px 0 4px" aria-label="Which part of the song"><div class="meta">It repeats until you answer</div></div>
     <input id="cs-file" type="file" accept="audio/*" class="hidden" onchange="csPick(this)">
     <div class="btns" style="margin-top:12px"><button class="btn alt" onclick="$('cs-file').click()">Choose a song</button><button class="btn alt hidden" id="cs-play" onclick="csListen()">Listen</button></div>
     <div class="btns" style="margin-top:10px"><button class="btn alt hidden" id="cs-del" onclick="csRemove()">Remove</button><button class="btn hidden" id="cs-save" onclick="csSave()">Save</button></div>
@@ -1052,8 +1058,8 @@ function renderCallSong(){
   $("cs-name").textContent = song ? song.name || "Song" : "No song yet";
   $("cs-play").classList.toggle("hidden", !song);
   $("cs-del").classList.toggle("hidden", !song);
-  $("cs-from").oninput = () => { csStop(); csRange(); };
-  $("cs-from").onchange = () => { csStop(); csListen(); }; /* finger lifted: the chosen part plays at once */
+  $("cs-from").oninput = $("cs-len").oninput = () => { csStop(); csRange(); };
+  $("cs-from").onchange = $("cs-len").onchange = () => { csStop(); csListen(); }; /* finger lifted: the chosen part plays at once */
 }
 async function csPick(input){
   const f = input.files && input.files[0]; input.value = ""; if (!f) return;
@@ -1069,15 +1075,15 @@ async function csPick(input){
     csBuf = buf; csName = f.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Song";
   } catch (e) { return csMsg("Could not open this song. Try another one."); }
   $("cs-name").textContent = csName;
-  const max = Math.max(0, Math.floor(csBuf.duration - CS_SEC));
-  $("cs-from").max = max; $("cs-from").value = 0; csRange();
-  $("cs-cut").classList.toggle("hidden", !max);
+  const whole = Math.min(CS_SEC, Math.floor(csBuf.duration));
+  $("cs-len").max = Math.max(CS_MIN, whole); $("cs-len").value = whole; $("cs-from").value = 0; csRange();
+  $("cs-cut").classList.toggle("hidden", csBuf.duration <= CS_MIN);
   $("cs-play").classList.remove("hidden"); $("cs-save").classList.remove("hidden");
   csMsg("");
 }
-/* the chosen 30 seconds as one mono WAV, with a soft start and end */
-function csWav(buf, from){
-  const r = buf.sampleRate, a = Math.floor(from * r), n = Math.min(buf.length - a, Math.floor(CS_SEC * r)), chs = [];
+/* the chosen part as one mono WAV, with a soft start and end */
+function csWav(buf, from, sec){
+  const r = buf.sampleRate, a = Math.floor(from * r), n = Math.min(buf.length - a, Math.floor(sec * r)), chs = [];
   for (let c = 0; c < buf.numberOfChannels; c++) chs.push(buf.getChannelData(c));
   const mix = new Float32Array(n); let peak = 0.01;
   for (let i = 0; i < n; i++){ let x = 0; for (const c of chs) x += c[a + i]; x /= chs.length; mix[i] = x; peak = Math.max(peak, Math.abs(x)); }
@@ -1095,10 +1101,10 @@ function csListen(){
   if (csAudio) return csStop();
   const song = me.settings && me.settings.call_song;
   let src = song && song.url;
-  if (csBuf) src = csUrl = URL.createObjectURL(csWav(csBuf, Number($("cs-from").value) || 0));
+  if (csBuf) src = csUrl = URL.createObjectURL(csWav(csBuf, ...csPart()));
   if (!src) return;
   const a = csAudio = new Audio(src);
-  a.onended = csStop;
+  a.loop = true; /* repeats, the same as the caller hears it */
   $("cs-play").textContent = "Stop";
   a.play().catch(() => { if (csAudio === a){ csStop(); csMsg("Could not play the song."); } });
 }
@@ -1119,7 +1125,7 @@ async function csUpload(blob){
 async function csSave(){
   if (!csBuf) return;
   const b = $("cs-save"); if (b.disabled) return;
-  const blob = csWav(csBuf, Number($("cs-from").value) || 0), name = csName;
+  const blob = csWav(csBuf, ...csPart()), name = csName;
   csStop(); b.disabled = true; csMsg("Uploading…");
   try {
     const url = await csUpload(blob);
