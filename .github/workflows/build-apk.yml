@@ -524,7 +524,7 @@ jobs:
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
             else if ("waiting".equals(ty)) NativeCall.onWaiting(inner.optString("callId"));
             else if ("busy".equals(ty)) NativeCall.onBusy(inner.optString("callId"));
-            else if ("accept".equals(ty)) NativeCall.onAccept(inner.optString("callId"));
+            else if ("accept".equals(ty)) { NativeCall.lateAccept(inner.optString("callId"), inner.optString("from")); NativeCall.onAccept(inner.optString("callId")); }
             else if ("ring".equals(ty)) NativeSignal.showRing(inner);
             else if ("cam".equals(ty)) NativeCallActivity.onRemoteCam(inner.optBoolean("on", true), inner.optString("avatar", ""));
             else if ("to_group".equals(ty)) GroupCall.onToGroup(inner);
@@ -821,6 +821,20 @@ jobs:
                   }
                 } catch (Exception e) { Log.w(TAG, "accept: " + e); }
               }).start();
+              /* no offer comes: maybe the caller hung up just before we answered. Close the page then, instead of staying black */
+              new Thread(() -> {
+                for (long wait : new long[]{0L, 2000L, 3000L, 5000L}) {
+                  try { Thread.sleep(wait); } catch (InterruptedException e) { return; }
+                  if (!cid.equals(callId) || !lastOfferSdp.isEmpty()) return;
+                  if (!cancelled(cid)) continue;
+                  new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (!cid.equals(callId) || !lastOfferSdp.isEmpty()) return;
+                    try { android.widget.Toast.makeText(NativeSignal.appCtx, "The call has ended", android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { }
+                    NativeCallActivity.endNowQuiet();
+                  });
+                  return;
+                }
+              }).start();
               new Thread(() -> {
                 try { loadIce(accessToken); factory(ctx); } catch (Throwable t) { Log.w(TAG, "answer prep: " + t); }
                 iceReady = true;
@@ -1090,6 +1104,49 @@ jobs:
                   try (Response r = http.newCall(rq).execute()) { }
                 } catch (Exception e) { }
               }).start();
+            }
+
+            /* ---- a call of ours that ended before the other side answered ---- */
+            /* our own calls that are over: an "accept" that comes for one of them is answered with "end" */
+            static final java.util.Set<String> endedOut = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+            /* every way we stop calling must tell the other phone, otherwise it rings on and answering shows a black page:
+               the message goes out three times, plus a push, plus a row in the database that a ringing phone looks at */
+            static void cancelOut() {
+              final String to = peerId, cid = callId, me = myId;
+              if (!isCaller || to == null || cid == null) return;
+              endedOut.add(cid);
+              pushEnd(to, cid);
+              final String tk = NativeSignal.token != null ? NativeSignal.token : token;
+              new Thread(() -> {
+                try {
+                  Request rq = new Request.Builder().url("https://" + HOST + "/rest/v1/call_cancels")
+                    .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + tk).addHeader("Prefer", "return=minimal")
+                    .post(RequestBody.create(new JSONObject().put("call_id", cid).toString(), okhttp3.MediaType.parse("application/json"))).build();
+                  try (Response r = http.newCall(rq).execute()) { }
+                } catch (Exception e) { Log.w(TAG, "cancel row " + e); }
+              }).start();
+              new Thread(() -> {
+                for (long wait : new long[]{0L, 800L, 1700L}) {
+                  try { Thread.sleep(wait); sayEnd(to, cid, me); } catch (Exception e) { }
+                }
+              }).start();
+            }
+            static void sayEnd(String to, String cid, String me) throws Exception {
+              NativeSignal.sendTo(to, new JSONObject().put("type", "end").put("callId", cid).put("from", me == null ? "" : me));
+            }
+            /* they answered a call that we had already given up: tell them, so their page closes at once */
+            static void lateAccept(String cid, String from) {
+              if (cid == null || from == null || from.isEmpty() || cid.equals(callId) || !endedOut.contains(cid)) return;
+              try { sayEnd(from, cid, NativeSignal.userId); } catch (Exception e) { }
+            }
+            /* did the caller already hang up? (the row written above, or by the web app) */
+            static boolean cancelled(String cid) {
+              try {
+                Request rq = new Request.Builder()
+                  .url("https://" + HOST + "/rest/v1/call_cancels?select=call_id&call_id=eq." + java.net.URLEncoder.encode(cid, "UTF-8"))
+                  .addHeader("apikey", NativeSignal.KEY).addHeader("Authorization", "Bearer " + NativeSignal.KEY).build();
+                try (Response r = http.newCall(rq).execute()) { return r.isSuccessful() && r.body() != null && r.body().string().contains(cid); }
+              } catch (Exception e) { return false; }
             }
 
             static void setMuted(boolean m) { if (aTrack != null) aTrack.setEnabled(!m); }
@@ -1363,7 +1420,7 @@ jobs:
               new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                 if (callId != null && cid.equals(callId) && !outReady) {
                   try { android.widget.Toast.makeText(NativeSignal.appCtx, "Could not start the call. Try again.", android.widget.Toast.LENGTH_LONG).show(); } catch (Exception e) { }
-                  end();
+                  cancelOut(); end();
                 }
               }, 15000L);
               NativeCallActivity.status("Calling...");
@@ -1388,7 +1445,7 @@ jobs:
                   if (callId == null || !cid.equals(callId)) return; /* hung up while preparing */
                   buildPc(ctx, video);
                 }
-                if (pc == null) { Log.w(TAG, "pc null"); if (callId != null && cid.equals(callId)) end(); return; }
+                if (pc == null) { Log.w(TAG, "pc null"); if (callId != null && cid.equals(callId)) { cancelOut(); end(); } return; }
                 outReady = true;
                 pc.createOffer(new SdpObserverAdapter() {
                   public void onCreateSuccess(final SessionDescription o0) {
@@ -1398,7 +1455,7 @@ jobs:
                     }, o);
                   }
                 }, new MediaConstraints());
-                } catch (Throwable t) { Log.w(TAG, "startOutgoing: " + t); if (callId != null && cid.equals(callId)) end(); }
+                } catch (Throwable t) { Log.w(TAG, "startOutgoing: " + t); if (callId != null && cid.equals(callId)) { cancelOut(); end(); } }
               }).start();
             }
 
@@ -1407,7 +1464,7 @@ jobs:
                 try {
                 long t0 = System.currentTimeMillis();
                 while (callId != null && cid.equals(callId) && !outAccepted && !outBusy) {
-                  if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); end(); return; }
+                  if (System.currentTimeMillis() - t0 > 45000L) { NativeCallActivity.status("No answer"); cancelOut(); end(); return; }
                   try { sendTo(new JSONObject().put("type", "ring").put("callId", cid).put("kind", video ? "video" : "audio").put("name", NativeCallActivity.myName).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId).put("to", peerId == null ? "" : peerId)); } catch (Exception e) { }
                   try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                 }
@@ -1478,6 +1535,7 @@ jobs:
             public static synchronized void end() {
               if (ScreenShare.on && !ScreenShare.forGroup) { final String keep = callId; callId = null; ScreenShare.stop(NativeSignal.appCtx); callId = keep; }
               stopRingback();
+              if (isCaller && callId != null) endedOut.add(callId);
               try { if (cam != null) { cam.stopCapture(); cam.dispose(); } } catch (Exception e) { }
               cam = null;
               if (pc != null) { pc.close(); pc = null; }
@@ -1950,7 +2008,8 @@ jobs:
               try { if (NativeSignal.appCtx != null) NativeSignal.appCtx.stopService(new android.content.Intent(NativeSignal.appCtx, CallService.class)); } catch (Exception e) { }
             }
             static void endNow() {
-              try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "end").put("callId", NativeCall.callId)); } catch (Exception e) { }
+              if (NativeCall.isCaller && !NativeCall.outAccepted) NativeCall.cancelOut();
+              else try { if (NativeCall.callId != null) NativeCall.sendTo(new org.json.JSONObject().put("type", "end").put("callId", NativeCall.callId)); } catch (Exception e) { }
               NativeCall.end();
               closeScreen();
               try { if (NativeSignal.appCtx != null) NativeSignal.appCtx.stopService(new android.content.Intent(NativeSignal.appCtx, CallService.class)); } catch (Exception e) { }
@@ -2693,7 +2752,8 @@ jobs:
             void hangUp() {
               try {
                 if (NativeCall.callId != null)
-                  NativeCall.sendTo(new JSONObject().put("type", "end").put("callId", NativeCall.callId));
+                  if (NativeCall.isCaller && !NativeCall.outAccepted) NativeCall.cancelOut();
+                  else NativeCall.sendTo(new JSONObject().put("type", "end").put("callId", NativeCall.callId));
               } catch (Exception e) { }
               NativeCall.end();
               finish();
