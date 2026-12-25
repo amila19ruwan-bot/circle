@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=24">
+<link rel="stylesheet" href="style.css?v=25">
 <link rel="stylesheet" href="style-v34.css?v=66">
 <link rel="stylesheet" href="reels.css?v=29">
 <style>.remrow{display:flex;align-items:center;gap:8px;margin:2px 2px 10px;font-size:15px;cursor:pointer}.remrow input{width:18px;height:18px;margin:0}.remrow.hidden{display:none}</style>
@@ -87,15 +87,11 @@
       <button class="hb" id="hb-search" onclick="go('search')" aria-label="Search people"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
       <button class="hb" id="hb-chat" onclick="go('inbox')" aria-label="Messages"><svg viewBox="0 0 24 24"><path class="solid" d="M12 3C6.8 3 3 6.6 3 11c0 2.300 1.100 4.400 2.900 5.800L5 21l4.100-2.100c.9.200 1.900.3 2.900.3 5.200 0 9-3.600 9-8.100S17.200 3 12 3z"/><circle cx="8.300" cy="11.200" r="1.200" class="dotc"/><circle cx="12" cy="11.200" r="1.200" class="dotc"/><circle cx="15.700" cy="11.200" r="1.200" class="dotc"/></svg><span id="mbadge" class="badge hidden"></span></button>
       <button class="hb" id="hb-new" onclick="newChat()" aria-label="New message"><svg viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.500 2.500a2.100 2.100 0 0 1 3 3L12 15l-4 1 1-4z"/></svg></button>
+      <button class="hb" id="hb-menu" onclick="openInboxMenu()" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="badge frb hidden"></span></button>
       <span class="hav" id="h-av"></span>
     </div>
   </header>
   <main id="main"></main>
-  <div class="fab" aria-label="Notifications and settings">
-    <button class="fab-bell" onclick="go('friends')" aria-label="Friend requests"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span class="badge frb hidden"></span></button>
-    <i></i>
-    <button class="fab-set" onclick="openSettings()" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.100a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.100a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.100a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.100a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg></button>
-  </div>
   <nav>
     <button id="t-home" onclick="go('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
     <button id="t-friends" onclick="go('friends')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17" cy="9" r="2.5"/><path d="M18 14c2.5.4 4 2.2 4 5"/></svg>Friends<span class="badge frb hidden"></span></button>
@@ -114,7 +110,7 @@ window.onerror = (m, s, l) => showErr("Error: " + m + " (line " + l + ")");
 window.addEventListener("load", () => { if (typeof boot === "undefined") showErr("app.js did not load fully. Upload app.js again."); });
 </script>
 <script src="i18n.js?v=7"></script>
-<script src="app.js?v=94"></script>
+<script src="app.js?v=95"></script>
 <script src="reels.js?v=35"></script>
 <script src="calls.js?v=97"></script>
 <script src="groupcall.js?v=6"></script>

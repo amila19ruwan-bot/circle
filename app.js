@@ -1448,6 +1448,14 @@ function flipCfg(key){
     setPresence(); if (cfg.online) beat();
   }
 }
+/* Messages page: the three lines at the top right */
+function openInboxMenu(){
+  const n = document.querySelector("#hb-menu .frb"), c = n && !n.classList.contains("hidden") ? n.textContent : "";
+  sheet([
+    { label: `<span>🔔</span> <span>Friend requests</span>${c ? ` <b class="mcount">${esc(c)}</b>` : ""}`, fn: () => go("friends") },
+    { label: `<span>⚙️</span> <span>Settings</span>`, fn: openSettings }
+  ]);
+}
 function openSettings(){ navTo({ t: "settings" }); }
 function chips(key, map, kind){ return `<div class="chips">${Object.entries(map).map(([k, v]) => `<button class="chip${cfg[key] === k ? " on" : ""}" onclick="pickCfg('${key}','${k}','${kind}')">${v[0]}</button>`).join("")}</div>`; }
 function swRow(key, label, sub){ return `<div class="swrow" onclick="flipCfg('${key}')"><div><b>${label}</b><small>${sub}</small></div><span class="sw${cfg[key] ? " on" : ""}"><i></i></span></div>`; }
