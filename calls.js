@@ -287,6 +287,7 @@ async function onSig(p){
   if ((p.type === "cancel" || p.type === "end") && p.callId) endedCalls.add(p.callId);
   if (waitC && waitC.p.callId === p.callId && (p.type === "cancel" || p.type === "end")) return waitClose();
   if (!call || call.id !== p.callId || call.peer !== p.from) return;
+  if ((p.type === "ringing" || p.type === "waiting") && call.caller && call.state === "calling") peerSong(call);
   if (p.type === "ringing" && call.state === "calling"){ call.ringSeen = true; setSt("Ringing…"); if (p.pre && call.caller && !call.pre){ call.pre = true; prepOffer(); } }
   else if (p.type === "waiting" && call.caller && call.state === "calling") setSt("On another call · please wait");
   else if (p.type === "accept" && call.caller && call.state === "calling") beginCaller();
@@ -893,10 +894,11 @@ function ringLoop(dir){
   };
   go();
   call.ringI = setInterval(go, dir === "in" ? 2200 : 3200);
-  if (dir === "out") peerSong(call);
 }
-/* the song the other person chose for their callers: it takes over from the normal tone when it is ready, until they answer */
+/* the song the other person chose for their callers: it takes over from the normal tone when their phone really rings
+   (a phone that is off never says "ringing", so the song is not heard then), until they answer */
 async function peerSong(c){
+  if (c.songOn) return; c.songOn = true;
   const off = () => call !== c || c.state !== "calling" || !c.ringI;
   try {
     const { data: s } = await sb.rpc("caller_song", { p_user: c.peer });

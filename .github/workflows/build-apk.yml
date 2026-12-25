@@ -522,6 +522,7 @@ jobs:
             if ("end".equals(ty) || "cancel".equals(ty) || "decline".equals(ty)) NativeSignal.cancelRing(inner.optString("callId", ""));
             if ("offer".equals(ty)) NativeCall.onOffer(appCtx, inner);
             else if ("ice".equals(ty)) NativeCall.onIce(inner);
+            else if ("ringing".equals(ty)) NativeCall.onRinging(inner.optString("callId"));
             else if ("waiting".equals(ty)) NativeCall.onWaiting(inner.optString("callId"));
             else if ("busy".equals(ty)) NativeCall.onBusy(inner.optString("callId"));
             else if ("accept".equals(ty)) { NativeCall.lateAccept(inner.optString("callId"), inner.optString("from")); NativeCall.onAccept(inner.optString("callId")); }
@@ -632,6 +633,8 @@ jobs:
               return;
             }
             if (CallHelper.isDone(id)) return; /* already ended, declined or told "busy" */
+            /* tell the caller that this phone rings (with every ring message, so one lost answer does not matter): their song starts now */
+            try { sendTo(from, new org.json.JSONObject().put("type", "ringing").put("callId", id).put("from", NativeSignal.userId == null ? "" : NativeSignal.userId)); } catch (Exception e) { }
             /* set the call type now: the call screen reads it on open, and a leftover value from the last call made it start on the speaker */
             NativeCallActivity.audioOnly = !"video".equals(inner.optString("kind", "audio"));
             CallHelper.lastRing = new String[]{id, from, inner.optString("name", ""), inner.optString("kind", "audio")};
@@ -1301,6 +1304,13 @@ jobs:
             /* the song the other person chose for their callers. The normal tone plays until the song is ready,
                and goes on when there is no song or the internet is slow, so the call itself never waits for it. */
             static volatile android.media.MediaPlayer songP = null; /* changed on the main thread only */
+            static volatile boolean outRinging = false; /* the other phone said that it is ringing: only then the song plays (never for a phone that is off) */
+            static java.io.File songF = null; /* the song of this call, ready to play; main thread only */
+            static void onRinging(final String cid) {
+              if (cid == null || !cid.equals(songCid) || outRinging) return;
+              outRinging = true;
+              ringH.post(() -> { if (songF != null) playSong(cid, songF); });
+            }
             static volatile String songCid = null; /* the call that is ringing now; null = no song may play */
             static void loadSong(final String cid, final String peer, final String accessToken) {
               final Context ctx = NativeSignal.appCtx;
@@ -1319,7 +1329,7 @@ jobs:
                   }
                   if (sg == null || !sg.optString("url", "").startsWith("https://")) return;
                   final java.io.File f = songFile(ctx, peer, sg.optString("url", ""), sg.optDouble("from", 0), sg.optDouble("len", 30));
-                  if (f != null) ringH.post(() -> playSong(cid, f));
+                  if (f != null) ringH.post(() -> { if (!songWanted(cid)) return; songF = f; if (outRinging) playSong(cid, f); });
                 } catch (Throwable t) { Log.w(TAG, "caller song " + t); }
               }).start();
             }
@@ -1407,6 +1417,7 @@ jobs:
               audioMode(ctx, video);
               diagRoute("start");
               startRingback();
+              outRinging = false; ringH.post(() -> songF = null);
               songCid = cid;
               loadSong(cid, peer, accessToken);
               /* the call notification from the start, so a dialing call can be found from the top bar and recents */
@@ -1474,6 +1485,7 @@ jobs:
             /* the other person is in a call and sees our call in a small box: we wait, the song goes on */
             static void onWaiting(final String cid) {
               if (callId == null || !callId.equals(cid) || !isCaller || outAccepted || outBusy) return;
+              onRinging(cid);
               if (!WAITING.equals(NativeCallActivity.last)) NativeCallActivity.status(WAITING);
             }
             static final String WAITING = "On another call \u00B7 please wait";
@@ -1971,6 +1983,7 @@ jobs:
               else if (t.equals("On another call")) rank = 5;
               else if (t.equals("No answer") || t.startsWith("No camera") || t.startsWith("Camera error")) rank = 0;
               else return; /* internal steps (signal, ice, camera) are not shown */
+              if (t.equals("Ringing") && t.equals(last)) return; /* comes every second: nothing to redraw */
               /* once connected, keep the timer; never go back from Connecting to Ringing */
               if (connectedAt > 0 && rank != 4) return;
               if (rank > 0 && rank < phase) return;
