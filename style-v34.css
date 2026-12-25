@@ -251,3 +251,14 @@ html.in-call, html.in-call body, html.in-call #main { overscroll-behavior-y: non
 /* call line in the chat list: calls made or answered green, missed calls red */
 .crow .last .clast.cok{color:#16a34a}
 .crow .last .clast.cmiss{color:#e5334b;font-weight:600}
+
+/* caller song: one bar, drag either end (or the middle) to choose the part */
+.cs-top{display:flex;justify-content:space-between;margin:14px 0 8px}
+.cs-bar{position:relative;height:64px;margin:0 16px 10px;background:rgba(47,107,255,.10);touch-action:none;user-select:none;-webkit-user-select:none;direction:ltr;cursor:pointer}
+.cs-bar canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cs-sel{position:absolute;top:-3px;bottom:-3px;background:rgba(236,72,153,.22);border-top:3px solid #ec4899;border-bottom:3px solid #ec4899;box-sizing:border-box;cursor:grab}
+.cs-h{position:absolute;top:-3px;bottom:-3px;width:16px;background:#ec4899;cursor:ew-resize;touch-action:none}
+.cs-h.l{right:100%;border-radius:8px 0 0 8px}.cs-h.r{left:100%;border-radius:0 8px 8px 0}
+.cs-h:before{content:"";position:absolute;top:-8px;bottom:-8px;width:36px}.cs-h.l:before{right:0}.cs-h.r:before{left:0}
+.cs-h:after{content:"";position:absolute;left:7px;top:50%;height:20px;margin-top:-10px;width:2px;background:#fff;border-radius:2px}
+#cs-pos{position:absolute;top:0;bottom:0;width:2px;background:#1d2a8a;opacity:0;pointer-events:none}
