@@ -476,15 +476,16 @@
       try { localStorage.setItem("circle_upd_hide", JSON.stringify({ v: latest, until: Date.now() + 6 * 3600000 })); } catch (e) {}
       d.remove();
     };
-    document.getElementById("upd-go").onclick = () => {
+    document.getElementById("upd-go").onclick = async () => {
       const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
       try {
         if (N && N.installUpdate) {
           /* start one download only; the button stays disabled until the download has finished */
           let busy = false; try { busy = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
-          if (!busy) N.installUpdate(url);
           b.disabled = true; b.textContent = "Please wait…";
           t.textContent = "Please wait… the update is getting ready";
+          /* the bar may have been on the screen for a while: always install the newest one there is now */
+          if (!busy) { try { url = (await newest()).url; } catch (e) {} N.installUpdate(url); }
           const poll = setInterval(() => {
             let on = false; try { on = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
             if (on || !document.getElementById("upd-go")) return;
