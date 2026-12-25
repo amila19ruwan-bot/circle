@@ -455,10 +455,11 @@
   window.addEventListener("resize", sync);
 })();
 
-/* ---------- v16: APK update prompt (checks the newest GitHub release) ---------- */
+/* ---------- v16: APK update prompt (asks Circle's own site for the newest version; GitHub only as a backup) ---------- */
 (function () {
   const REPO = "amila19ruwan-bot/circle";
-  let lastCheck = 0;
+  const SITE = "https://circle-indol-tau.vercel.app/api/version";
+  let lastOk = 0, tries = 0, timer = null;
   /* the banner stays until the app is actually updated (no "Later"); Update downloads and installs inside the app */
   function banner(latest, url) {
     const N = window.CircleNative;
@@ -470,20 +471,21 @@
       '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
       '<button id="upd-x" aria-label="Close" style="border:0;background:transparent;color:#fff;font:700 20px system-ui,sans-serif;padding:0 4px">×</button>';
     document.body.appendChild(d);
-    /* close: hides the banner and stays hidden for 6 hours */
+    /* close: this version stays hidden for 6 hours; a newer one shows at once */
     document.getElementById("upd-x").onclick = () => {
-      try { localStorage.setItem("circle_upd_hide", String(Date.now() + 6 * 3600000)); } catch (e) {}
+      try { localStorage.setItem("circle_upd_hide", JSON.stringify({ v: latest, until: Date.now() + 6 * 3600000 })); } catch (e) {}
       d.remove();
     };
-    document.getElementById("upd-go").onclick = () => {
+    document.getElementById("upd-go").onclick = async () => {
       const b = document.getElementById("upd-go"), t = document.getElementById("upd-txt");
       try {
         if (N && N.installUpdate) {
           /* start one download only; the button stays disabled until the download has finished */
           let busy = false; try { busy = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
-          if (!busy) N.installUpdate(url);
           b.disabled = true; b.textContent = "Please wait…";
           t.textContent = "Please wait… the update is getting ready";
+          /* the bar may have been on the screen for a while: always install the newest one there is now */
+          if (!busy) { try { url = (await newest()).url; } catch (e) {} N.installUpdate(url); }
           const poll = setInterval(() => {
             let on = false; try { on = !!(N.isUpdating && N.isUpdating()); } catch (e) {}
             if (on || !document.getElementById("upd-go")) return;
@@ -497,28 +499,41 @@
       } catch (e) {}
     };
   }
-  async function check() {
-    const N = window.CircleNative;
-    if (!N || !N.getVersionCode || !N.openUrl) return;
-    if (Date.now() - lastCheck < 3600000) return;
-    try { if (Date.now() < Number(localStorage.getItem("circle_upd_hide") || 0)) return; } catch (e) {}
-    lastCheck = Date.now();
-    try {
-      const cur = Number(N.getVersionCode());
-      if (!cur) return;
-      const r = await fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
-      if (!r.ok) return;
-      const j = await r.json();
-      const m = /^apk-(\d+)$/.exec(j.tag_name || "");
-      if (!m) return;
-      const latest = Number(m[1]);
-      if (latest <= cur) return;
-      const a = (j.assets || []).find(x => /\.apk$/i.test(x.name || ""));
-      banner(latest, a ? a.browser_download_url : "https://github.com/" + REPO + "/releases/latest/download/Circle.apk");
-    } catch (e) {}
+  function installed() { const N = window.CircleNative; try { return N && N.getVersionCode && N.openUrl ? Number(N.getVersionCode()) || 0 : 0; } catch (e) { return 0; } }
+  async function ask(url, opt) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
+    try { const r = await fetch(url, Object.assign({ signal: c.signal }, opt)); if (!r.ok) throw new Error("answer " + r.status); return await r.json(); }
+    finally { clearTimeout(t); }
   }
+  /* { version, url } of the newest app; throws when neither place answers */
+  async function newest() {
+    try { const j = await ask(SITE); if (Number(j.version) > 0 && /^https:\/\/github\.com\//.test(j.url)) return { version: Number(j.version), url: j.url }; } catch (e) {}
+    const j = await ask("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+    const m = /^apk-(\d+)$/.exec(j.tag_name || "");
+    if (!m) throw new Error("no release");
+    return { version: Number(m[1]), url: "https://github.com/" + REPO + "/releases/download/" + j.tag_name + "/Circle.apk" };
+  }
+  function hidden(v) { try { const h = JSON.parse(localStorage.getItem("circle_upd_hide") || "null"); return !!h && h.v >= v && Date.now() < h.until; } catch (e) { return false; } }
+  async function check() {
+    const cur = installed();
+    if (!cur || document.hidden || Date.now() - lastOk < 15 * 60000) return;
+    clearTimeout(timer);
+    try {
+      const n = await newest();
+      lastOk = Date.now(); tries = 0;
+      if (n.version > cur && !hidden(n.version)) banner(n.version, n.url);
+    } catch (e) { if (++tries <= 10) timer = setTimeout(check, 60000); } /* no answer: again in a minute */
+  }
+  /* Settings > Check for a new version */
+  window.circleInstalled = installed;
+  window.circleCheckUpdate = async function () {
+    const cur = installed(), n = await newest();
+    lastOk = Date.now();
+    if (n.version > cur) { try { localStorage.removeItem("circle_upd_hide"); } catch (e) {} banner(n.version, n.url); }
+    return { cur, latest: n.version };
+  };
   setTimeout(check, 4000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(check, 1500); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { tries = 0; setTimeout(check, 1500); } });
 })();
 
 /* ---------- 7: self-view box can be dragged anywhere on the call screen (this page only) ---------- */
