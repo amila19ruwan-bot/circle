@@ -19,7 +19,7 @@
 #call-ui.cl-in .cl-b.red{box-shadow:0 0 26px rgba(229,51,75,.6)}
 #call-ui.cl-in .cl-b.grn{box-shadow:0 0 26px rgba(31,180,90,.65)}
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-lv{inset:0;right:0;top:0;width:100%;height:100%;border-radius:0;border:0}
-#call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-mid{z-index:4;justify-content:flex-start;flex:0;align-self:flex-start;align-items:flex-start;text-align:left;padding-top:calc(env(safe-area-inset-top,0px) + 20px)}
+#call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-mid{z-index:4;justify-content:flex-start;flex:0;align-self:flex-start;align-items:flex-start;text-align:left;padding-top:calc(var(--sat) + 20px)}
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-mid .av{display:none}
 #call-ui.cl-vid:not(.cl-on):not(.cl-in) .cl-btns{z-index:5}
 #call-ui:not(.cl-vid){background:#0d0d12!important}
@@ -466,7 +466,7 @@
     if (document.getElementById("upd-bar")) return;
     const d = document.createElement("div");
     d.id = "upd-bar";
-    d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
+    d.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(var(--sab) + 92px);z-index:99998;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d2a8f;color:#fff;box-shadow:0 8px 28px rgba(20,30,120,.45);font:500 15px system-ui,sans-serif";
     d.innerHTML = '<span id="upd-txt" style="flex:1">A new version of Circle is available</span>' +
       '<button id="upd-go" style="border:0;border-radius:12px;padding:9px 16px;background:#fff;color:#1d2a8f;font:600 14px system-ui,sans-serif">Update</button>' +
       '<button id="upd-x" aria-label="Close" style="border:0;background:transparent;color:#fff;font:700 20px system-ui,sans-serif;padding:0 4px">×</button>';

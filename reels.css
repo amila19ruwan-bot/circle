@@ -19,7 +19,7 @@
 .rl-who b{font-size:15px}
 .rl-who small{opacity:.8;font-size:12px}
 .rl-info p{margin:8px 0 0;font-size:14.5px;line-height:1.35;word-break:break-word;max-height:4.2em;overflow:hidden}
-.rl-add,.rl-mute{position:absolute;top:calc(12px + env(safe-area-inset-top));z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;backdrop-filter:blur(6px)}
+.rl-add,.rl-mute{position:absolute;top:calc(12px + var(--sat));z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;backdrop-filter:blur(6px)}
 .rl-add{right:12px}
 .rl-mute{left:12px}
 .rl-mute svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -27,7 +27,7 @@
 /* comments sheet */
 #rl-sheet{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;justify-content:flex-end}
 .rls-bg{position:absolute;inset:0;background:rgba(0,0,0,.45)}
-.rls{position:relative;background:#fff;border-radius:26px 26px 0 0;max-height:72%;height:72%;display:flex;flex-direction:column;max-width:520px;width:100%;margin:0 auto;padding-bottom:env(safe-area-inset-bottom)}
+.rls{position:relative;background:#fff;border-radius:26px 26px 0 0;max-height:72%;height:72%;display:flex;flex-direction:column;max-width:520px;width:100%;margin:0 auto;padding-bottom:var(--sab)}
 .rls-h{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line);font-size:16px}
 .rls-h button{border:0;background:none;font-size:20px;min-width:44px;min-height:44px;color:var(--mute)}
 .rls-list{flex:1;overflow-y:auto;padding:10px 16px}
@@ -61,17 +61,17 @@
 .hr-acts .rxe{font-size:20px;line-height:1;font-weight:400}
 .rl-e{font-size:32px;line-height:1;font-weight:400;filter:drop-shadow(0 1px 4px rgba(0,0,0,.5))}
 .rl-b.on span{color:#fff}
-.rl-menu{position:absolute;top:calc(12px + env(safe-area-inset-top));right:66px;z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;font-size:24px;line-height:1;letter-spacing:1px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
-.rl-back{display:none;position:absolute;top:calc(12px + env(safe-area-inset-top));left:12px;z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;font-size:32px;line-height:1;padding-bottom:4px;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+.rl-menu{position:absolute;top:calc(12px + var(--sat));right:66px;z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;font-size:24px;line-height:1;letter-spacing:1px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+.rl-back{display:none;position:absolute;top:calc(12px + var(--sat));left:12px;z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.38);color:#fff;font-size:32px;line-height:1;padding-bottom:4px;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
 #app.rfull .rl-back{display:flex}
 #app.rfull .rl-mute{left:66px}
 #app.rfull .rl-add{display:none}
 #app.rfull .rl-menu{right:12px}
 #app.rfull nav{display:none}
-#app.rfull .rl-side,#app.rfull .rl-info{bottom:calc(22px + env(safe-area-inset-bottom))}
+#app.rfull .rl-side,#app.rfull .rl-info{bottom:calc(22px + var(--sab))}
 /* settings sheet */
 #rl-menu{position:fixed;inset:0;z-index:310;display:flex;flex-direction:column;justify-content:flex-end}
-.rlm{position:relative;background:#fff;border-radius:26px 26px 0 0;max-width:520px;width:100%;margin:0 auto;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+.rlm{position:relative;background:#fff;border-radius:26px 26px 0 0;max-width:520px;width:100%;margin:0 auto;padding-bottom:calc(14px + var(--sab))}
 .rlm-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;background:none;padding:16px 20px;text-align:left;font-size:16px;font-weight:700;color:var(--ink)}
 .rlm-row small{display:block;margin-top:3px;font-size:13px;font-weight:400;color:var(--mute)}
 .sw{flex:none;width:52px;height:30px;border-radius:15px;background:#C9D0DE;position:relative;transition:background .2s}

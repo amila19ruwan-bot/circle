@@ -67,16 +67,16 @@ let callCh = null, callPeerCh = {}, call = null, callStarting = false;
 
 const CL_CSS = `
 #call-ui{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;color:#fff;
-  background:#0d0d12;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);overflow:hidden}
+  background:#0d0d12;padding:var(--sat) 0 var(--sab);overflow:hidden}
 #call-ui video{background:#000}
 #call-ui .cl-rv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#call-ui .cl-lv{position:absolute;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);width:96px;height:136px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3;transform:scaleX(-1)}
+#call-ui .cl-lv{position:absolute;right:14px;top:calc(var(--sat) + 14px);width:96px;height:136px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.6);z-index:3;transform:scaleX(-1)}
 #call-ui .cl-poff{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:#0d0d12}
 #call-ui .cl-mid{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px;text-shadow:0 1px 8px rgba(0,0,0,.35)}
 #call-ui .cl-mid .av{width:128px;height:128px;border-radius:50%;object-fit:cover;font-size:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;box-shadow:0 0 0 6px rgba(255,255,255,.18)}
 #call-ui .cl-name{font-size:26px;font-weight:700}
 #call-ui .cl-st{font-size:16px;opacity:.9}
-#call-ui.cl-vid.cl-on .cl-mid{justify-content:flex-start;flex:0;padding-top:calc(env(safe-area-inset-top,0px) + 20px);align-self:flex-start;align-items:flex-start;text-align:left}
+#call-ui.cl-vid.cl-on .cl-mid{justify-content:flex-start;flex:0;padding-top:calc(var(--sat) + 20px);align-self:flex-start;align-items:flex-start;text-align:left}
 #call-ui.cl-vid.cl-on .cl-mid .av{display:none}
 #call-ui .cl-btns{position:relative;z-index:3;display:flex;gap:18px;justify-content:center;padding:18px 16px 34px;width:100%}
 #call-ui .cl-b{width:62px;height:62px;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
@@ -87,7 +87,7 @@ const CL_CSS = `
 /* v79: floating window (video AND voice). Own class cl-fl so the app's #call-ui.cl-min styles can never hide it.
    Drag it anywhere; tap it once to show two buttons: end call + full screen. */
 #call-ui.cl-fl{display:block !important;visibility:visible !important;opacity:1 !important;pointer-events:auto !important;transform:none !important;
-  position:fixed !important;inset:auto;right:12px;bottom:auto;left:auto;top:calc(env(safe-area-inset-top,0px) + 70px);
+  position:fixed !important;inset:auto;right:12px;bottom:auto;left:auto;top:calc(var(--sat) + 70px);
   width:112px !important;height:160px !important;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:0 !important;
   z-index:2147483000 !important;touch-action:none;user-select:none;-webkit-user-select:none}
 #call-ui.cl-fl .cl-btns,#call-ui.cl-fl .cl-lv{display:none !important}

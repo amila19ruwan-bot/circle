@@ -2965,7 +2965,39 @@ jobs:
             @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
+              fullScreen();
               showSplash();
+            }
+
+            /* ---- the page fills the whole screen, also behind the clock and the gesture bar (like Facebook) ----
+               The page gets the height of both bars, so nothing important sits under them. */
+            private volatile String insetsCss = "";
+            private void fullScreen() {
+              final android.view.Window w = getWindow();
+              androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false);
+              w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+              w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+              w.setStatusBarColor(Color.TRANSPARENT);
+              /* phones with the three buttons get a soft shade behind them, so they stay visible (Android 10+ does it itself) */
+              w.setNavigationBarColor(android.os.Build.VERSION.SDK_INT >= 29 ? Color.TRANSPARENT : 0x66000000);
+              androidx.core.view.WindowInsetsControllerCompat ic = androidx.core.view.WindowCompat.getInsetsController(w, w.getDecorView());
+              ic.setAppearanceLightStatusBars(false); /* white clock on the blue top */
+              ic.setAppearanceLightNavigationBars(false);
+              final android.view.View root = findViewById(android.R.id.content);
+              androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root, (v, in) -> {
+                androidx.core.graphics.Insets bars = in.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
+                int kb = in.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom;
+                boolean typing = kb > bars.bottom;
+                v.setPadding(bars.left, 0, bars.right, typing ? kb : 0); /* the page ends above the keyboard */
+                float d = getResources().getDisplayMetrics().density;
+                insetsCss = Math.round(bars.top / d) + "," + (typing ? 0 : Math.round(bars.bottom / d));
+                sendInsets();
+                return androidx.core.view.WindowInsetsCompat.CONSUMED;
+              });
+              androidx.core.view.ViewCompat.requestApplyInsets(root);
+            }
+            private void sendInsets() {
+              try { if (!insetsCss.isEmpty()) getBridge().getWebView().evaluateJavascript("window.circleInsets&&circleInsets(" + insetsCss + ")", null); } catch (Exception e) { }
             }
 
             private boolean backPatched = false;
@@ -2978,6 +3010,7 @@ jobs:
               super.onResume();
               try { CallHelper.CallRingService.stop(getApplicationContext()); } catch (Exception e) { }
               NativeSignal.foreground = true;
+              sendInsets();
               /* diagnostic: shows the call socket state every time the app is opened */
               NativeSignal.sigToast("app open: ws=" + NativeSignal.wsOpen + " joined=" + NativeSignal.ownJoined + " uid=" + (NativeSignal.userId == null ? "none" : "ok"));
               /* a call is still going but its screen is closed (swiped away): opening the app brings the call page back */
@@ -3152,6 +3185,9 @@ jobs:
               webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
                 public boolean callBusy() { return CallHelper.busyNow(); }
+
+                @JavascriptInterface
+                public String insets() { return insetsCss; }
 
                 @JavascriptInterface
                 public boolean startOutgoing(String peer, String cid, boolean video, String myId, String peerName, String myName, String peerAvatarUrl) {
@@ -3585,6 +3621,7 @@ jobs:
               parent.addView(swipe, index, lp);
               /* true = the content can still scroll up, so do NOT start a refresh */
               swipe.setOnChildScrollUpCallback((p, c) -> !atTop || webView.getScrollY() > 0);
+              swipe.setProgressViewEndTarget(false, (int) (110 * getResources().getDisplayMetrics().density)); /* the refresh circle stops below the clock */
               /* a longer pull before it refreshes, like other apps */
               swipe.setDistanceToTriggerSync((int) (170 * getResources().getDisplayMetrics().density));
               swipe.setOnRefreshListener(() -> {
